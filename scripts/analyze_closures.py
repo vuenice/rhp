@@ -5,6 +5,8 @@ import re
 import json
 from collections import defaultdict
 
+import utils.transport
+import utils.session
 # PHP Tokenizer Regex
 PHP_TOKEN_SPEC = [
     ('OPEN_TAG', r'<\?(?:php|=)?'),
