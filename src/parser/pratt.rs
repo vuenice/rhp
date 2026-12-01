@@ -313,63 +313,16 @@ impl<'s> CombinatorStream<'s> {
                     spanned.span,
                 ))
             }
-            Token::SingleQuotedString(_) => {
-                let value = spanned
-                    .token
-                    .unescape_utf8_string()
-                    .map_err(|e| ParseError::new(ParseErrorKind::Custom { message: e }, spanned.span))?;
-                Ok(Expr::new(
-                    ExprKind::Literal(Literal::String {
-                        raw: spanned.token.as_str(),
-                        value,
-                    }),
-                    spanned.span,
-                ))
+            Token::SingleQuotedString(_) | Token::DoubleQuotedString(_) => {
+                self.parse_quoted_string_literal(&spanned)
             }
-            Token::BacktickString(raw) => {
-                if spanned.token.has_interpolation() {
-                    let parts = parse_heredoc_interpolation(raw, spanned.span, self.file_id)?;
-                    Ok(Expr::new(
-                        ExprKind::Literal(Literal::InterpolatedString { raw, parts }),
-                        spanned.span,
-                    ))
-                } else {
-                    let value = spanned
-                        .token
-                        .unescape_utf8_string()
-                        .map_err(|e| ParseError::new(ParseErrorKind::Custom { message: e }, spanned.span))?;
-                    Ok(Expr::new(
-                        ExprKind::Literal(Literal::String {
-                            raw: spanned.token.as_str(),
-                            value,
-                        }),
-                        spanned.span,
-                    ))
-                }
-            }
-            Token::DoubleQuotedString(raw) => {
-                if spanned.token.has_interpolation() {
-                    let parts = parse_string_interpolation(raw, spanned.span, self.file_id)?;
-                    Ok(Expr::new(
-                        ExprKind::Literal(Literal::InterpolatedString { raw, parts }),
-                        spanned.span,
-                    ))
-                } else {
-                    let value = spanned
-                        .token
-                        .unescape_utf8_string()
-                        .map_err(|e| ParseError::new(ParseErrorKind::Custom { message: e }, spanned.span))?;
-                    Ok(Expr::new(
-                        ExprKind::Literal(Literal::String { raw, value }),
-                        spanned.span,
-                    ))
-                }
+            Token::BacktickString(_) | Token::BacktickBytes(_) => {
+                self.parse_raw_backtick_literal(&spanned)
             }
             Token::SingleQuotedBytes(_) | Token::DoubleQuotedBytes(_) => {
-                let value = spanned
-                    .token
-                    .unescape_bytes()
-                    .map_err(|e| ParseError::new(ParseErrorKind::Custom { message: e }, spanned.span))?;
+                let value = spanned.token.unescape_bytes().map_err(|e| {
+                    ParseError::new(ParseErrorKind::Custom { message: e }, spanned.span)
+                })?;
                 Ok(Expr::new(
                     ExprKind::Literal(Literal::Bytes {
                         raw: spanned.token.as_str(),
@@ -2171,6 +2124,48 @@ impl<'s> CombinatorStream<'s> {
         }
         err
     }
+
+    fn parse_quoted_string_literal(&mut self, spanned: &SpannedToken<'s>) -> Result<Expr<'s>, ParseError> {
+        let raw = spanned.token.as_str();
+        let inner = spanned.token.raw_string_content().unwrap_or("");
+        if spanned.token.has_interpolation() {
+            let parts = parse_quote_interpolation(inner, spanned.span, self.file_id)?;
+            Ok(Expr::new(
+                ExprKind::Literal(Literal::InterpolatedString { raw, parts }),
+                spanned.span,
+            ))
+        } else {
+            let value = spanned.token.unescape_utf8_string().map_err(|e| {
+                ParseError::new(ParseErrorKind::Custom { message: e }, spanned.span)
+            })?;
+            Ok(Expr::new(
+                ExprKind::Literal(Literal::String { raw, value }),
+                spanned.span,
+            ))
+        }
+    }
+
+    fn parse_raw_backtick_literal(&mut self, spanned: &SpannedToken<'s>) -> Result<Expr<'s>, ParseError> {
+        let raw = spanned.token.as_str();
+        let inner = spanned.token.raw_string_content().unwrap_or("");
+        let value = crate::lexer::token::strip_closing_indent(inner).map_err(|e| {
+            ParseError::new(ParseErrorKind::Custom { message: e }, spanned.span)
+        })?;
+        if matches!(spanned.token, Token::BacktickBytes(_)) {
+            Ok(Expr::new(
+                ExprKind::Literal(Literal::Bytes {
+                    raw,
+                    value: value.into_bytes(),
+                }),
+                spanned.span,
+            ))
+        } else {
+            Ok(Expr::new(
+                ExprKind::Literal(Literal::String { raw, value }),
+                spanned.span,
+            ))
+        }
+    }
 }
 
 /// `->` and `?->` are not allowed on a direct literal, a grouped literal, or `array()`.
@@ -2312,6 +2307,7 @@ fn infix_binding_power(token: &Token<'_>) -> Option<(u8, u8)> {
 
         _ => None,
     }
+
 }
 
 /// Convert token to BinaryOp if applicable.
@@ -2366,372 +2362,159 @@ fn to_assign_op(token: &Token<'_>) -> Option<AssignOp> {
     }
 }
 
-/// Mini-parser for double-quoted string interpolation (`"user={$id}"` or `"hello $name"`).
-fn parse_string_interpolation<'s>(
-    raw: &'s str,
+/// Interpolate `{$expr}` in a quote or `"""` body.
+///
+/// `{` must be immediately followed by `$`. A bare `$` and `{ $expr }` stay literal.
+/// `\{` is a literal brace. When the closer sits on its own line, that indent is stripped.
+fn parse_quote_interpolation<'s>(
+    inner: &'s str,
     span: Span,
     file_id: usize,
 ) -> Result<Vec<StringPart<'s>>, ParseError> {
-    let mut parts = Vec::new();
-    // Strip surrounding quotes
-    let inner = if raw.len() >= 2 {
-        &raw[1..raw.len() - 1]
-    } else {
-        raw
-    };
-
-    let mut current_lit = String::new();
+    let indent = crate::lexer::token::closing_indent(inner);
     let bytes = inner.as_bytes();
-    let mut i = 0;
+    let mut i = 0usize;
+    if indent.is_some() {
+        if inner[i..].starts_with("\r\n") {
+            i = 2;
+        } else if inner[i..].starts_with('\n') || inner[i..].starts_with('\r') {
+            i = 1;
+        }
+    }
+
+    let mut parts = Vec::new();
+    let mut literal_buf = String::new();
+    let mut at_line_start = true;
+
+    let err = |message: String| ParseError::new(ParseErrorKind::Custom { message }, span);
 
     while i < bytes.len() {
-        let mut has_curly = false;
-        let mut start_expr = i + 1;
-        if bytes[i] == b'{' {
-            let mut p = i + 1;
-            while p < bytes.len() && (bytes[p] == b' ' || bytes[p] == b'\t') {
-                p += 1;
+        if at_line_start {
+            if let Some(indent) = indent {
+                if inner[i..] == *indent {
+                    break;
+                }
+                if !inner[i..].starts_with(indent) {
+                    return Err(err(
+                        "closing-quote indent is not a prefix of every line in this string".to_string(),
+                    ));
+                }
+                i += indent.len();
             }
-            if p < bytes.len() && bytes[p] == b'$' {
-                has_curly = true;
-                start_expr = p;
+            at_line_start = false;
+            if i >= bytes.len() {
+                break;
             }
         }
-        if has_curly {
-            if !current_lit.is_empty() {
-                parts.push(StringPart::Literal(std::mem::take(&mut current_lit)));
-            }
-            // Find closing '}'
-            let mut j = start_expr;
-            while j < bytes.len() && bytes[j] != b'}' {
-                j += 1;
-            }
-            if j < bytes.len() {
-                let expr_str = inner[i + 1..j].trim();
-                let tokens = Lexer::tokenize_with_file_id(expr_str, file_id)
-                    .map_err(|e| ParseError::new(ParseErrorKind::Lex(e.error), span))?;
-                let mut stream = CombinatorStream::new(tokens, file_id);
-                let expr = stream.parse_expr_lowest()?;
-                parts.push(StringPart::Expr(expr));
-                i = j + 1;
-                continue;
-            }
-        } else if bytes[i] == b'$' {
-            if !current_lit.is_empty() {
-                parts.push(StringPart::Literal(std::mem::take(&mut current_lit)));
-            }
-            let start_var = i;
-            if i + 1 >= bytes.len()
-                || !(bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'_' || bytes[i + 1] >= 0x7f)
-            {
-                let var_span = Span::new(
-                    file_id,
-                    span.start + 1 + start_var,
-                    span.start + 1 + (i + 2).min(bytes.len()),
-                    span.line,
-                    span.col,
-                );
-                return Err(ParseError::new(
-                    ParseErrorKind::Lex(crate::lexer::error::LexError::InvalidVariableIdentifier(
-                        "Variable names must start with a letter or underscore, followed by alphanumeric characters (e.g., $varName).".to_string(),
-                    )),
-                    var_span,
+
+        if is_tight_interpolation(bytes, i) {
+            flush_literal(&mut parts, &mut literal_buf).map_err(err)?;
+            let expr_end = match find_interpolation_end(bytes, i) {
+                Some(end) => end,
+                None => {
+                    return Err(err(
+                        "Unterminated string interpolation: expected `}` after `{$`.".to_string(),
+                    ));
+                }
+            };
+            let expr_str = inner[i + 1..expr_end].trim();
+            if expr_str.is_empty() {
+                return Err(err(
+                    "Empty string interpolation: expected an expression inside `{$...}`.".to_string(),
                 ));
             }
-            let mut j = i + 1;
-            while j < bytes.len()
-                && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_' || bytes[j] >= 0x7f)
-            {
-                j += 1;
-            }
-            let var_str = &inner[start_var..j];
-            let var_span = Span::new(file_id, span.start + 1 + start_var, span.start + 1 + j, span.line, span.col);
-            let var_expr = Expr::new(
-                ExprKind::Variable(Variable::new(var_str, var_span)),
-                var_span,
-            );
-            parts.push(StringPart::Expr(var_expr));
-            i = j;
+            let tokens = Lexer::tokenize_with_file_id(expr_str, file_id)
+                .map_err(|e| ParseError::new(ParseErrorKind::Lex(e.error), span))?;
+            let mut stream = CombinatorStream::new(tokens, file_id);
+            let expr = stream.parse_expr_lowest()?;
+            parts.push(StringPart::Expr(expr));
+            i = expr_end + 1;
             continue;
-        } else if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            match bytes[i + 1] {
-                b'n' => { current_lit.push('\n'); i += 2; }
-                b'r' => { current_lit.push('\r'); i += 2; }
-                b't' => { current_lit.push('\t'); i += 2; }
-                b'\\' => { current_lit.push('\\'); i += 2; }
-                b'"' => { current_lit.push('"'); i += 2; }
-                b'`' => { current_lit.push('`'); i += 2; }
-                b'$' => { current_lit.push('$'); i += 2; }
-                b'{' => { current_lit.push('{'); i += 2; }
-                b'}' => { current_lit.push('}'); i += 2; }
-                b'0' => { current_lit.push('\0'); i += 2; }
-                b'u' => {
-                    if i + 2 < bytes.len() && bytes[i + 2] == b'{' {
-                        let mut k = i + 3;
-                        let mut hex = String::new();
-                        while k < bytes.len() && bytes[k] != b'}' && (bytes[k] as char).is_ascii_hexdigit() {
-                            hex.push(bytes[k] as char);
-                            k += 1;
-                        }
-                        if k < bytes.len() && bytes[k] == b'}' && !hex.is_empty() {
-                            if let Ok(cp) = u32::from_str_radix(&hex, 16) {
-                                if let Some(ch) = char::from_u32(cp) {
-                                    current_lit.push(ch);
-                                    i = k + 1;
-                                    continue;
-                                }
-                            }
-                        }
-                        return Err(ParseError::new(
-                            ParseErrorKind::Custom {
-                                message: "Invalid Unicode escape sequence in string literal".to_string(),
-                            },
-                            span,
-                        ));
-                    } else {
-                        current_lit.push('\\');
-                        current_lit.push('u');
-                        i += 2;
-                    }
-                }
-                b'x' | b'X' => {
-                    let mut hex = String::new();
-                    let mut k = i + 2;
-                    while k < bytes.len() && k < i + 4 && (bytes[k] as char).is_ascii_hexdigit() {
-                        hex.push(bytes[k] as char);
-                        k += 1;
-                    }
-                    if let Ok(b) = u8::from_str_radix(&hex, 16) {
-                        if b > 0x7F {
-                            return Err(ParseError::new(
-                                ParseErrorKind::Custom {
-                                    message: format!(
-                                        "Invalid UTF-8 escape '\\x{}' in string literal. Use a bytes literal b\"...\" instead.",
-                                        hex
-                                    ),
-                                },
-                                span,
-                            ));
-                        }
-                        current_lit.push(b as char);
-                        i = k;
-                        continue;
-                    } else {
-                        current_lit.push('\\');
-                        current_lit.push('x');
-                        i += 2;
-                    }
-                }
-                other => {
-                    current_lit.push('\\');
-                    current_lit.push(other as char);
-                    i += 2;
-                }
-            }
-            continue;
-        } else {
-            current_lit.push(bytes[i] as char);
-            i += 1;
         }
+
+        if bytes[i] == b'\n' || bytes[i] == b'\r' {
+            let after = if bytes[i] == b'\r' && bytes.get(i + 1) == Some(&b'\n') {
+                i + 2
+            } else {
+                i + 1
+            };
+            if let Some(indent) = indent {
+                if inner[after..] == *indent {
+                    break;
+                }
+            }
+            literal_buf.push_str(&inner[i..after]);
+            i = after;
+            at_line_start = true;
+            continue;
+        }
+
+        let ch = inner[i..].chars().next().unwrap();
+        literal_buf.push(ch);
+        i += ch.len_utf8();
     }
 
-    if !current_lit.is_empty() {
-        parts.push(StringPart::Literal(current_lit));
-    }
-
+    flush_literal(&mut parts, &mut literal_buf).map_err(err)?;
     Ok(parts)
 }
 
-/// Mini-parser for markdown heredoc string interpolation (e.g. ```` ```html ... {$name} ... ``` ````).
-///
-/// Rules:
-/// - Variables can ONLY be interpolated inside curly braces: `{$var}` or `{ $var }`.
-/// - Bare `$var` without curly braces is preserved as literal text.
-/// - Unmatched or non-variable `{` (e.g. CSS/JSON) is preserved as literal `{`.
-/// - Escapes `\n`, `\r`, `\t`, `\\`, `\"`, `\``, `\$`, `\{`, `\0`, `\u{...}`, `\x..` are unescaped like PHP double quotes.
-fn parse_heredoc_interpolation<'s>(
-    raw: &'s str,
-    span: Span,
-    file_id: usize,
-) -> Result<Vec<StringPart<'s>>, ParseError> {
-    let mut parts = Vec::new();
-    let inner = if raw.starts_with("```") && raw.ends_with("```") && raw.len() >= 6 {
-        let mut s = &raw[3..raw.len() - 3];
-        if let Some(nl_pos) = s.find('\n') {
-            let tag = s[..nl_pos].trim_end_matches('\r');
-            if tag.chars().all(|c| c.is_ascii_alphabetic()) {
-                s = &s[nl_pos + 1..];
-            }
-        }
-        if let Some(last_nl) = s.rfind('\n') {
-            let trailing_after_nl = &s[last_nl + 1..];
-            if trailing_after_nl.chars().all(|c| c == ' ' || c == '\t') {
-                let mut end = last_nl;
-                if end > 0 && s.as_bytes()[end - 1] == b'\r' {
-                    end -= 1;
-                }
-                s = &s[..end];
-            }
-        } else if s.ends_with("\r\n") {
-            s = &s[..s.len() - 2];
-        } else if s.ends_with('\n') {
-            s = &s[..s.len() - 1];
-        }
-        s
-    } else if raw.len() >= 2 {
-        &raw[1..raw.len() - 1]
-    } else {
-        raw
-    };
-
-    let mut current_lit = String::new();
-    let bytes = inner.as_bytes();
-    let mut i = 0;
-
-    while i < bytes.len() {
-        if bytes[i] == b'{' {
-            let mut p = i + 1;
-            while p < bytes.len() && (bytes[p] == b' ' || bytes[p] == b'\t') {
-                p += 1;
-            }
-            if p < bytes.len() && bytes[p] == b'$' {
-                // Find matching '}'
-                let mut depth = 1;
-                let mut j = p;
-                let mut in_quote = None;
-                let mut escaped = false;
-                while j < bytes.len() {
-                    let b = bytes[j];
-                    if escaped {
-                        escaped = false;
-                        j += 1;
-                        continue;
-                    }
-                    if b == b'\\' {
-                        escaped = true;
-                        j += 1;
-                        continue;
-                    }
-                    if let Some(q) = in_quote {
-                        if b == q {
-                            in_quote = None;
-                        }
-                    } else if b == b'\'' || b == b'"' {
-                        in_quote = Some(b);
-                    } else if b == b'{' {
-                        depth += 1;
-                    } else if b == b'}' {
-                        depth -= 1;
-                        if depth == 0 {
-                            break;
-                        }
-                    }
-                    j += 1;
-                }
-
-                if j < bytes.len() && depth == 0 {
-                    if !current_lit.is_empty() {
-                        parts.push(StringPart::Literal(std::mem::take(&mut current_lit)));
-                    }
-                    let expr_str = inner[i + 1..j].trim();
-                    let tokens = Lexer::tokenize_with_file_id(expr_str, file_id)
-                        .map_err(|e| ParseError::new(ParseErrorKind::Lex(e.error), span))?;
-                    let mut stream = CombinatorStream::new(tokens, file_id);
-                    let expr = stream.parse_expr_lowest()?;
-                    parts.push(StringPart::Expr(expr));
-                    i = j + 1;
-                    continue;
-                }
-            }
-            // Not a curly variable interpolation; treat '{' as literal
-            current_lit.push('{');
-            i += 1;
-            continue;
-        } else if bytes[i] == b'\\' && i + 1 < bytes.len() {
-            match bytes[i + 1] {
-                b'n' => { current_lit.push('\n'); i += 2; }
-                b'r' => { current_lit.push('\r'); i += 2; }
-                b't' => { current_lit.push('\t'); i += 2; }
-                b'\\' => { current_lit.push('\\'); i += 2; }
-                b'"' => { current_lit.push('"'); i += 2; }
-                b'`' => { current_lit.push('`'); i += 2; }
-                b'$' => { current_lit.push('$'); i += 2; }
-                b'{' => { current_lit.push('{'); i += 2; }
-                b'}' => { current_lit.push('}'); i += 2; }
-                b'0' => { current_lit.push('\0'); i += 2; }
-                b'u' => {
-                    if i + 2 < bytes.len() && bytes[i + 2] == b'{' {
-                        let mut k = i + 3;
-                        let mut hex = String::new();
-                        while k < bytes.len() && bytes[k] != b'}' && (bytes[k] as char).is_ascii_hexdigit() {
-                            hex.push(bytes[k] as char);
-                            k += 1;
-                        }
-                        if k < bytes.len() && bytes[k] == b'}' && !hex.is_empty() {
-                            if let Ok(cp) = u32::from_str_radix(&hex, 16) {
-                                if let Some(ch) = char::from_u32(cp) {
-                                    current_lit.push(ch);
-                                    i = k + 1;
-                                    continue;
-                                }
-                            }
-                        }
-                        return Err(ParseError::new(
-                            ParseErrorKind::Custom {
-                                message: "Invalid Unicode escape sequence in string literal".to_string(),
-                            },
-                            span,
-                        ));
-                    } else {
-                        current_lit.push('\\');
-                        current_lit.push('u');
-                        i += 2;
-                    }
-                }
-                b'x' | b'X' => {
-                    let mut hex = String::new();
-                    let mut k = i + 2;
-                    while k < bytes.len() && k < i + 4 && (bytes[k] as char).is_ascii_hexdigit() {
-                        hex.push(bytes[k] as char);
-                        k += 1;
-                    }
-                    if let Ok(b) = u8::from_str_radix(&hex, 16) {
-                        if b > 0x7F {
-                            return Err(ParseError::new(
-                                ParseErrorKind::Custom {
-                                    message: format!(
-                                        "Invalid UTF-8 escape '\\x{}' in string literal. Use a bytes literal b\"...\" instead.",
-                                        hex
-                                    ),
-                                },
-                                span,
-                            ));
-                        }
-                        current_lit.push(b as char);
-                        i = k;
-                        continue;
-                    } else {
-                        current_lit.push('\\');
-                        current_lit.push('x');
-                        i += 2;
-                    }
-                }
-                other => {
-                    current_lit.push('\\');
-                    current_lit.push(other as char);
-                    i += 2;
-                }
-            }
-            continue;
-        } else {
-            current_lit.push(bytes[i] as char);
-            i += 1;
-        }
+fn flush_literal(parts: &mut Vec<StringPart<'_>>, literal_buf: &mut String) -> Result<(), String> {
+    if literal_buf.is_empty() {
+        return Ok(());
     }
-
-    if !current_lit.is_empty() {
-        parts.push(StringPart::Literal(current_lit));
+    let unescaped = Token::unescape_quoted_content(literal_buf)?;
+    literal_buf.clear();
+    if !unescaped.is_empty() {
+        parts.push(StringPart::Literal(unescaped));
     }
+    Ok(())
+}
 
-    Ok(parts)
+fn is_tight_interpolation(bytes: &[u8], i: usize) -> bool {
+    if i >= bytes.len() || bytes[i] != b'{' || i + 1 >= bytes.len() || bytes[i + 1] != b'$' {
+        return false;
+    }
+    let mut slashes = 0usize;
+    let mut k = i;
+    while k > 0 && bytes[k - 1] == b'\\' {
+        slashes += 1;
+        k -= 1;
+    }
+    slashes % 2 == 0
+}
+
+fn find_interpolation_end(bytes: &[u8], open: usize) -> Option<usize> {
+    let mut depth = 1usize;
+    let mut j = open + 1;
+    let mut in_quote: Option<u8> = None;
+    let mut escaped = false;
+    while j < bytes.len() {
+        let b = bytes[j];
+        if escaped {
+            escaped = false;
+            j += 1;
+            continue;
+        }
+        if b == b'\\' {
+            escaped = true;
+            j += 1;
+            continue;
+        }
+        if let Some(q) = in_quote {
+            if b == q {
+                in_quote = None;
+            }
+        } else if b == b'\'' || b == b'"' || b == b'`' {
+            in_quote = Some(b);
+        } else if b == b'{' {
+            depth += 1;
+        } else if b == b'}' {
+            depth -= 1;
+            if depth == 0 {
+                return Some(j);
+            }
+        }
+        j += 1;
+    }
+    None
 }

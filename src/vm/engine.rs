@@ -2630,6 +2630,14 @@ impl VM {
                     let staged = self.drain_staged_args(part_count as usize);
                     let mut out = String::new();
                     for item in staged {
+                        if item.value.is_bytes() {
+                            return Err(RuntimeError::new(
+                                RuntimeErrorKind::Custom {
+                                    message: "Cannot interpolate a bytes value into a string. Decode it to a string first.".to_string(),
+                                },
+                                span,
+                            ));
+                        }
                         out.push_str(&item.value.to_php_string());
                     }
                     self.registers[base_reg + dst.index()] = PhpValue::string(out);

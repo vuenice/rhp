@@ -495,21 +495,19 @@ fn test_string_quoting_and_backticks() {
         Some(r#"raw "double" and 'single' quotes"#.to_string())
     );
 
-    let markdown_html = Lexer::tokenize("```html\n<div>hello</div>\n```").expect("Triple backtick HTML");
+    let raw_fence = Lexer::tokenize("```html\n<div>hello</div>\n```").expect("Triple backtick");
     assert_eq!(
-        markdown_html[0].token,
+        raw_fence[0].token,
         Token::BacktickString("```html\n<div>hello</div>\n```")
     );
     assert_eq!(
-        markdown_html[0].token.raw_string_content(),
-        Some("<div>hello</div>")
+        raw_fence[0].token.raw_string_content(),
+        Some("html\n<div>hello</div>\n")
     );
+    assert!(!raw_fence[0].token.has_interpolation());
 
-    let markdown_sql = Lexer::tokenize("```sql\nSELECT * FROM users\n```").expect("Triple backtick SQL");
-    assert_eq!(
-        markdown_sql[0].token.raw_string_content(),
-        Some("SELECT * FROM users")
-    );
+    let single = Lexer::tokenize(r#"'Hello {$name}'"#).expect("single quote interpolation");
+    assert!(single[0].token.has_interpolation());
 }
 
 #[test]

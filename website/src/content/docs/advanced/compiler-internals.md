@@ -149,7 +149,7 @@ pub fn parse_expr(&mut self, min_bp: u8) -> Result<Expr<'s>, ParseError> {
   * Null-coalesce: `$a ?? $b ?? $c` parses as `$a ?? ($b ?? $c)`.
 * **Fluent Chaining & Scope Resolution:** High binding power (`100`) binds collection expressions and variables, chaining subsequent `->map(...)` and `->filter(...)` calls cleanly without parentheses.
 * **Array Destructuring:** Prefix `[` detects lvalue target lists (`[$user, $posts] = Future::all([...])`).
-* **Double-Quoted String Interpolation:** `"user={$id}"` is tokenized and decomposed into `Literal::InterpolatedString` with discrete `StringPart::Literal` and `StringPart::Expr` chunks.
+* **Quote Interpolation:** `'user={$id}'`, `"user={$id}"`, and `"""` strings decompose into `Literal::InterpolatedString`. A backtick is raw text, not a shell command, and stays one literal.
 * **Static Facade Protection:** Instantiating static facades (`new Int()`, `new Arr()`, `new Str()`) triggers an immediate compile-time `ParseErrorKind::StaticFacadeInstantiationForbidden` error:
   ```text
   Fatal Error: Cannot instantiate static facade class 'Int'. Use static methods directly.
