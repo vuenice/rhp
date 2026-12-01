@@ -3436,21 +3436,7 @@ fn dispatch_sys(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "echo" => {
-            let text = crate::vm::format::format_sys_args(args);
-            print!("{}", text);
-            use std::io::Write;
-            let _ = std::io::stdout().flush();
-            Ok(PhpValue::Null)
-        }
-        "print" => {
-            let mut text = crate::vm::format::format_sys_args(args);
-            text.push('\n');
-            print!("{}", text);
-            use std::io::Write;
-            let _ = std::io::stdout().flush();
-            Ok(PhpValue::Null)
-        }
+        "halt" => Err(RuntimeErrorKind::Halt),
         "print_r" => {
             if let Some(arg) = args.first() {
                 let return_output = args.get(1).map(|v| v.is_truthy()).unwrap_or(false);
@@ -3464,7 +3450,7 @@ fn dispatch_sys(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             Ok(PhpValue::Null)
         }
-        "dump" | "dd" => {
+        "dump" => {
             for arg in args {
                 println!("{}", arg.to_print_r());
             }
@@ -9472,6 +9458,21 @@ pub fn dispatch_validate(method: &str, args: &[PhpValue]) -> FacadeResult {
 
 pub fn dispatch_debug(method: &str, args: &[PhpValue]) -> FacadeResult {
     match method {
+        "print" => {
+            let text = crate::vm::format::format_sys_args(args);
+            print!("{}", text);
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            Ok(PhpValue::Null)
+        }
+        "println" => {
+            let mut text = crate::vm::format::format_sys_args(args);
+            text.push('\n');
+            print!("{}", text);
+            use std::io::Write;
+            let _ = std::io::stdout().flush();
+            Ok(PhpValue::Null)
+        }
         "dump" => {
             for arg in args {
                 println!("{}", arg.to_print_r());
@@ -9482,7 +9483,7 @@ pub fn dispatch_debug(method: &str, args: &[PhpValue]) -> FacadeResult {
             for arg in args {
                 println!("{}", arg.to_print_r());
             }
-            std::process::exit(1);
+            dispatch_sys("halt", &[])
         }
         "format" => {
             let val = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {

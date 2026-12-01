@@ -936,7 +936,7 @@ pub fn infer_expression_type_name(
                         "os" | "version" => Some("string".to_string()),
                         "timestamp" => Some("int".to_string()),
                         "disk_free_space" | "diskFreeSpace" | "diskfreespace" | "disk_total_space" | "diskTotalSpace" => Some("float".to_string()),
-                        "print" | "echo" | "dd" | "dump" | "clearstatcache" | "clearStatCache" => Some("void".to_string()),
+                        "dump" | "clearstatcache" | "clearStatCache" | "halt" => Some("void".to_string()),
                         _ => None,
                     },
                     "Int" => Some("int".to_string()),

@@ -363,6 +363,10 @@ pub fn migrate_source_with_options_and_context(
     warnings.extend(echo_warnings);
     current = after_resp;
 
+    // Step 0.00091: echo → print(), print → println(), Sys::echo/print/dd → Debug
+    let (after_debug_io, _) = migrate_debug_output(&current);
+    current = after_debug_io;
+
     // Step 0.00092: Replace .php and .phtml references in string literals with .rhp / .rade.rhp
     let (after_exts, _) = migrate_php_extension_strings(&current, None);
     current = after_exts;
@@ -463,12 +467,9 @@ pub fn migrate_source_with_options_and_context(
     cookie_set_count += s_count;
     current = after_sessions;
 
-    // Step 2.9: Convert adjacent dot concatenations to string interpolation (reducing dot operators)
-    let (after_interp, interp_c) = interpolate_adjacent_concat_variables(&current, file_name);
-    dot_concat_count += interp_c;
-    current = after_interp;
-
-    // Step 3: Replace dot concatenation (. and .=) with + and +=
+    // Step 3: Replace dot concatenation (. and .=) with + and +=.
+    // Template interpolation is a style lint, not part of PHP migration.
+    // Docs and migrate tests keep `"Hello, " . $name` as `"Hello, " + $name`.
     let (after_dots, d_count) = replace_dot_operators_with_file(&current, file_name);
     dot_concat_count += d_count;
     current = after_dots;
@@ -1309,6 +1310,9 @@ pub fn migrate_project_in_stages(
         item.warnings.extend(echo_w);
         item.current_content = after_resp;
 
+        let (after_debug_io, _) = migrate_debug_output(&item.current_content);
+        item.current_content = after_debug_io;
+
         // Replace .php and .phtml references in string literals with .rhp / .rade.rhp
         let (after_exts, _) = migrate_php_extension_strings(&item.current_content, Some(&project_view_targets));
         item.current_content = after_exts;
@@ -1390,12 +1394,7 @@ pub fn migrate_project_in_stages(
         item.cookie_set_count += sess_c;
         item.current_content = after_sess;
 
-        // Interpolate adjacent variables with strings before replacing remaining dot operators
-        let (after_interp, interp_c) = interpolate_adjacent_concat_variables(&item.current_content, &item.file_name);
-        item.dot_concat_count += interp_c;
-        item.current_content = after_interp;
-
-        // Dot concatenation
+        // Dot concatenation (`.` / `.=` -> `+` / `+=`). Style interpolation stays in the linter.
         let (after_dots, dot_c) = replace_dot_operators_with_file(&item.current_content, &item.file_name);
         item.dot_concat_count += dot_c;
         item.current_content = after_dots;
@@ -10597,6 +10596,163 @@ fn find_top_level_code_start(source: &str) -> usize {
         }
     }
     0
+}
+
+// =========================================================================
+// Step 0.00091: echo → print(), print → println(), Sys output → Debug
+// =========================================================================
+
+fn migrate_replace_facade_method(source: &str, from: &str, to: &str) -> (String, usize) {
+    let mask = build_code_mask(source);
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+    let mut edits: Vec<TextEdit> = Vec::new();
+    let mut i = 0;
+    while i + from.len() <= n {
+        if mask[i] && &source[i..i + from.len()] == from {
+            let after = i + from.len();
+            let boundary_ok = after >= n || !is_migrate_word_byte(bytes[after]);
+            if boundary_ok {
+                edits.push(TextEdit {
+                    start: i,
+                    end: after,
+                    replacement: to.to_string(),
+                });
+                i = after;
+                continue;
+            }
+        }
+        i += 1;
+    }
+    apply_text_edits(source, edits)
+}
+
+fn apply_text_edits(source: &str, mut edits: Vec<TextEdit>) -> (String, usize) {
+    if edits.is_empty() {
+        return (source.to_string(), 0);
+    }
+    let count = edits.len();
+    edits.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| b.end.cmp(&a.end)));
+    let mut result = source.to_string();
+    for edit in edits {
+        result.replace_range(edit.start..edit.end, &edit.replacement);
+    }
+    (result, count)
+}
+
+fn preceded_by_function_keyword(source: &str, pos: usize) -> bool {
+    let before = source[..pos].trim_end();
+    if before.ends_with("function") {
+        let prefix_len = before.len() - "function".len();
+        return prefix_len == 0
+            || (!source.as_bytes()[prefix_len - 1].is_ascii_alphanumeric()
+                && source.as_bytes()[prefix_len - 1] != b'_');
+    }
+    false
+}
+
+fn scan_statement_semicolon(source: &str, mask: &[bool], start: usize) -> Option<usize> {
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+    let mut depth: i32 = 0;
+    let mut i = start;
+    while i < n {
+        if !mask[i] {
+            i += 1;
+            continue;
+        }
+        match bytes[i] {
+            b'(' | b'[' | b'{' => depth += 1,
+            b')' | b']' | b'}' => depth -= 1,
+            b';' if depth == 0 => return Some(i),
+            _ => {}
+        }
+        i += 1;
+    }
+    None
+}
+
+/// Rewrites output calls after controller echoes have already become returns.
+/// Order: `Sys::print` → `Debug::println`, bare `print` → `println`, then `echo` → `print`.
+pub fn migrate_debug_output(source: &str) -> (String, usize) {
+    let (mut current, mut count) = migrate_replace_facade_method(source, "Sys::print", "Debug::println");
+    let (next, c) = migrate_replace_facade_method(&current, "Sys::echo", "Debug::print");
+    count += c;
+    current = next;
+    let (next, c) = migrate_replace_facade_method(&current, "Sys::dd", "Debug::dd");
+    count += c;
+    current = next;
+
+    let mask = build_code_mask(&current);
+    let bytes = current.as_bytes();
+    let n = bytes.len();
+    let mut edits: Vec<TextEdit> = Vec::new();
+    let mut i = 0;
+    while i < n {
+        if is_standalone_keyword_at(&current, &mask, i, "print") && !preceded_by_function_keyword(&current, i) {
+            let mut p = i + 5;
+            while p < n && (bytes[p] == b' ' || bytes[p] == b'\t') {
+                p += 1;
+            }
+            if p < n && bytes[p] == b'(' && mask[p] {
+                edits.push(TextEdit {
+                    start: i,
+                    end: i + 5,
+                    replacement: "println".to_string(),
+                });
+            } else if let Some(semi) = scan_statement_semicolon(&current, &mask, p) {
+                let expr = current[p..semi].trim();
+                if !expr.is_empty() {
+                    edits.push(TextEdit {
+                        start: i,
+                        end: semi,
+                        replacement: format!("println({expr})"),
+                    });
+                }
+            }
+            i += 5;
+            continue;
+        }
+        if is_standalone_keyword_at(&current, &mask, i, "echo") && !preceded_by_function_keyword(&current, i) {
+            let mut p = i + 4;
+            while p < n && (bytes[p] == b' ' || bytes[p] == b'\t') {
+                p += 1;
+            }
+            if p < n && bytes[p] == b'!' && mask[p] {
+                let mut q = p + 1;
+                while q < n && (bytes[q] == b' ' || bytes[q] == b'\t') {
+                    q += 1;
+                }
+                if q < n && bytes[q] == b'(' {
+                    edits.push(TextEdit {
+                        start: i,
+                        end: q,
+                        replacement: "print".to_string(),
+                    });
+                }
+            } else if p < n && bytes[p] == b'(' && mask[p] {
+                edits.push(TextEdit {
+                    start: i,
+                    end: i + 4,
+                    replacement: "print".to_string(),
+                });
+            } else if let Some(semi) = scan_statement_semicolon(&current, &mask, p) {
+                let expr = current[p..semi].trim();
+                if !expr.is_empty() {
+                    edits.push(TextEdit {
+                        start: i,
+                        end: semi,
+                        replacement: format!("print({expr})"),
+                    });
+                }
+            }
+            i += 4;
+            continue;
+        }
+        i += 1;
+    }
+    let (rewritten, c) = apply_text_edits(&current, edits);
+    (rewritten, count + c)
 }
 
 // =========================================================================

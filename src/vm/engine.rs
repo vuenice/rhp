@@ -338,7 +338,7 @@ pub struct VM {
     static_properties: HashMap<(String, String), PhpValue>,
     /// Cached evaluated class constants and enum cases (`Class::CONST`).
     class_constants: HashMap<(String, String), PhpValue>,
-    /// Captured standard output from `echo`, `print()`, and `Sys::print()`.
+    /// Captured standard output from `print()`, `println()`, and `dd()`.
     output_buffer: String,
     /// Post-response / post-execution deferred function hooks (`OpCode::Defer`, `Future::defer`).
     defer_queue: Vec<DeferredHook>,
@@ -811,7 +811,7 @@ impl VM {
         self.jit_enabled
     }
 
-    /// Access the captured output emitted by `echo` and `Sys::print` statements.
+    /// Access the captured output emitted by `print()`, `println()`, and `dd()`.
     #[inline]
     pub fn output(&self) -> &str {
         &self.output_buffer
@@ -1312,6 +1312,28 @@ impl VM {
                 self.run_destructors();
                 self.flush_buffers();
                 Ok(val)
+            }
+            Err(err) if matches!(err.kind, RuntimeErrorKind::Halt) => {
+                self.flush_buffers();
+                if let Some(ref hook) = self.exit_hook {
+                    hook(1);
+                    return Err(err);
+                }
+                if let Ok(guard) = crate::vm::facade::EXIT_HOOK.lock() {
+                    if let Some(ref hook) = *guard {
+                        hook(1);
+                        return Err(err);
+                    }
+                }
+                if self.suppress_process_exit {
+                    return Err(err);
+                }
+                if !self.output_buffer.is_empty() {
+                    print!("{}", self.output_buffer);
+                    use std::io::Write;
+                    let _ = std::io::stdout().flush();
+                }
+                std::process::exit(1);
             }
             Err(err) if matches!(err.kind, RuntimeErrorKind::Die(_)) => {
                 let exit_code = match err.kind {
@@ -2986,7 +3008,7 @@ impl VM {
                     let res = match self.exec_facade_call(&facade_name, &method_name, &flat_args, span) {
                         Ok(v) => v,
                         Err(err) => {
-                            if matches!(err.kind, RuntimeErrorKind::Exit(_) | RuntimeErrorKind::Die(_)) {
+                            if matches!(err.kind, RuntimeErrorKind::Exit(_) | RuntimeErrorKind::Die(_) | RuntimeErrorKind::Halt) {
                                 return Err(err);
                             }
                             let (cls, msg) = match &err.kind {
@@ -5623,18 +5645,34 @@ impl VM {
             }
         }
 
-        if facade == "Sys" {
+        if facade == "Debug" {
             match method {
-                "echo" => {
+                "print" => {
                     let text = crate::vm::format::format_sys_args(args);
                     self.output_buffer.push_str(&text);
                     return Ok(PhpValue::Null);
                 }
-                "print" => {
+                "println" => {
                     let mut text = crate::vm::format::format_sys_args(args);
                     text.push('\n');
                     self.output_buffer.push_str(&text);
                     return Ok(PhpValue::Null);
+                }
+                "dd" => {
+                    for arg in args {
+                        self.output_buffer.push_str(&arg.to_print_r());
+                        self.output_buffer.push('\n');
+                    }
+                    return self.exec_facade_call("Sys", "halt", &[], span);
+                }
+                _ => {}
+            }
+        }
+
+        if facade == "Sys" {
+            match method {
+                "halt" => {
+                    return Err(self.make_error(RuntimeErrorKind::Halt, span));
                 }
                 "print_r" => {
                     if let Some(arg) = args.first() {
@@ -5650,7 +5688,7 @@ impl VM {
                     }
                     return Ok(PhpValue::Null);
                 }
-                "dump" | "dd" => {
+                "dump" => {
                     for arg in args {
                         self.output_buffer.push_str(&arg.to_print_r());
                         self.output_buffer.push('\n');
@@ -11856,7 +11894,7 @@ impl VM {
                 ) {
                     Ok(v) => v,
                     Err(err) => {
-                        if matches!(err.kind, RuntimeErrorKind::Exit(_) | RuntimeErrorKind::Die(_)) {
+                        if matches!(err.kind, RuntimeErrorKind::Exit(_) | RuntimeErrorKind::Die(_) | RuntimeErrorKind::Halt) {
                             return Err(err);
                         }
                         let (cls, msg) = match &err.kind {

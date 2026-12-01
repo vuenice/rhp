@@ -431,7 +431,7 @@ string $json = $product->toJson(); // '{"sku":"PROD-100","name":"Ergonomic Desk"
 
 // 5. Zero-Allocation Streaming Iteration
 for ($prop, $val in $product) {
-    Sys::print("{}: {}", $prop, (string)$val);
+    println("{}: {}", $prop, (string)$val);
 }
 ```
 

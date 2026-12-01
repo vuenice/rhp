@@ -285,7 +285,7 @@ fn test_rune_migration_tooling() {
     assert_eq!(migrated, "function test($x) { $r = rune($x); }");
 
     // 2. ctype_* usage notice
-    let ctype_src = "if (ctype_digit($str)) { echo 'digits'; }";
+    let ctype_src = "if (ctype_digit($str)) { print('digits'); }";
     let warnings = check_rune_and_ctype_usage(ctype_src);
     assert_eq!(warnings.len(), 1);
     assert!(warnings[0].contains("ctype_digit"));

@@ -55,7 +55,7 @@ fn test_migrate_get_array_access_replaced() {
     assert_eq!(res.added_lines, Vec::<String>::new());
     assert_eq!(
         res.migrated_content,
-        "$id = Request::query('id');\necho $id;\n"
+        "$id = Request::query('id');\nprint($id);\n"
     );
 }
 
@@ -85,7 +85,7 @@ fn test_migrate_post_array_access_replaced() {
     assert_eq!(res.added_lines, Vec::<String>::new());
     assert_eq!(
         res.migrated_content,
-        "$title = Request::body('title');\necho $title;\n"
+        "$title = Request::body('title');\nprint($title);\n"
     );
 }
 
@@ -111,7 +111,7 @@ fn test_migrate_server_vars_used() {
     assert!(res.migrated_content.contains("$_SERVER['REQUEST_METHOD'] = Request::method();"));
     assert!(res.migrated_content.contains("$_SERVER['REMOTE_ADDR'] = Request::ip();"));
     assert!(res.migrated_content.contains("$_SERVER['HTTP_HOST'] = Request::host();"));
-    assert!(res.migrated_content.contains("echo $method + ' ' + $ip + ' ' + $host;\n"));
+    assert!(res.migrated_content.contains("print($method + ' ' + $ip + ' ' + $host);\n"));
     assert_eq!(res.dot_concat_count, 4);
 }
 
@@ -387,7 +387,7 @@ fn test_cli_migrate_execution() {
     assert!(migrated_content.contains("$user = Request::query('user');"));
     assert!(migrated_content.contains("Cookie::set('pref', 'light');"));
     assert!(migrated_content.contains("$db = $database;"));
-    assert!(migrated_content.contains("echo $user + ' ' + $db;"));
+    assert!(migrated_content.contains("print($user + ' ' + $db);"));
     assert!(!migrated_content.contains("<?php"));
 
     // 3. Test backward-compatible alias `rhp upgrade-php`
@@ -532,7 +532,7 @@ fn test_migrate_removes_opening_and_closing_tags() {
     let res = migrate_source(input, "hello.php");
     assert!(res.modified);
     assert!(res.php_tag_removed);
-    assert_eq!(res.migrated_content, "echo 'Hello, World!';\n");
+    assert_eq!(res.migrated_content, "print('Hello, World!');\n");
 }
 
 #[test]
@@ -565,7 +565,7 @@ fn test_migrate_removes_tags_inline() {
     let res = migrate_source(input, "test.php");
     assert!(res.modified);
     assert!(res.php_tag_removed);
-    assert_eq!(res.migrated_content, "echo 1;\n");
+    assert_eq!(res.migrated_content, "print(1);\n");
 }
 
 #[test]
@@ -670,7 +670,7 @@ fn test_migrate_curl_basic_get_option_a() {
     // Option A generates $response and $res = $response->body()
     assert!(res.migrated_content.contains("$response = Http::get(\"https://api.example.com/items\");"));
     assert!(res.migrated_content.contains("$res = $response->body();"));
-    assert!(res.migrated_content.contains("echo $res;"));
+    assert!(res.migrated_content.contains("print($res);"));
 }
 
 #[test]
@@ -970,7 +970,7 @@ fn test_migrate_declare_ticks_removal() {
     assert_eq!(res.declare_count, 1);
     let expected = concat!(
         "\n",
-        "echo \"Processing\";\n"
+        "print(\"Processing\");\n"
     );
     assert_eq!(res.upgraded_content, expected);
 }
@@ -1412,10 +1412,10 @@ fn test_migrate_list_destructuring_foreach() {
     assert_eq!(res.list_destructure_count, 2);
     let expected = concat!(
         "for ([$id, $name] in $rows) {\n",
-        "    echo $id;\n",
+        "    print($id);\n",
         "}\n",
         "for ($key => [$a, $b] in $data) {\n",
-        "    echo $key;\n",
+        "    print($key);\n",
         "}\n"
     );
     assert_eq!(res.foreach_count, 2);
@@ -1630,7 +1630,7 @@ fn test_migrate_error_suppression_control_flow_and_keywords() {
     assert_eq!(res.error_suppress_count, 2);
     let expected = concat!(
         "if (unlink($file)) {\n",
-        "    echo 1;\n",
+        "    print(1);\n",
         "}\n",
         "return Json::decode($json);\n"
     );

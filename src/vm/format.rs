@@ -3,7 +3,7 @@
 
 use crate::vm::value::PhpValue;
 
-/// Format arguments for `Sys::echo`, `Sys::print`, `Sys::println`, and `Str::format`.
+/// Format arguments for `Debug::print`, `Debug::println`, and `Str::format`.
 pub fn format_sys_args(args: &[PhpValue]) -> String {
     if args.is_empty() {
         return String::new();

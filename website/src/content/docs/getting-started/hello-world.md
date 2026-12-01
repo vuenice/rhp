@@ -19,13 +19,14 @@ string $target = "World";
 string $message = Str::slug("Hello " + $target + " from RHP Engine");
 
 // Standard library output intrinsic
-print("Output: " + $message); //automatically compiled to Sys::print()
-print("RHP Version: " + Sys::version()); //automatically compiled to Sys::print()
+print("Output: " + $message); // lowered to Debug::print()
+println("RHP Version: " + Sys::version()); // lowered to Debug::println()
 ```
 
 > **Automatic Global Function Compilation:**
 > In RHP, opening script tags are not used — files directly begin with statements. The Pratt parser and AST compiler statically resolve and compile global functions:
-> - **System Intrinsics:** Calls to `print()`, `env()`, and `dd()` are automatically lowered to `Sys::print()`, `Sys::env()`, and `Sys::dd()`.
+> - **Debug output:** `print()`, `println()`, and `dd()` lower to `Debug::print()`, `Debug::println()`, and `Debug::dd()`. `dd` means dump and halt and calls `Sys::halt()`.
+> - **System Intrinsics:** `env()` lowers to `Sys::env()`.
 > - **PHP Global Functions:** Global functions of PHP are automatically compiled into `Glob::helperFunctions` (such as `Glob::customHelper()` and static facade dispatches). This eliminates global namespace lookup overhead and delivers zero-cost direct dispatch while retaining familiar PHP syntax.
 
 ---

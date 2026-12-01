@@ -321,7 +321,7 @@ fn test_lexer_file_separation_hash_vs_at() {
     // Directive `@if` inside pure RHP source file must be rejected as an invalid directive
     let rhp_directive_source = r#"
 @if($cond)
-    echo 1;
+    print(1);
 @endif
 "#;
     let parse_err = parse(rhp_directive_source).expect_err("Directives must be rejected in RHP code");
