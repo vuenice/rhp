@@ -803,11 +803,11 @@ fn test_migrate_heredoc_html() {
     assert!(res.modified);
     assert_eq!(res.heredoc_count, 1);
     let expected = concat!(
-        "$html = ```html\n",
+        "$html = \"\"\"\n",
         "<div class=\"card\">\n",
         "    <h1>Title</h1>\n",
         "</div>\n",
-        "```;\n"
+        "\"\"\";\n"
     );
     assert_eq!(res.migrated_content, expected);
 }
@@ -825,11 +825,11 @@ fn test_migrate_heredoc_sql() {
     assert!(res.modified);
     assert_eq!(res.heredoc_count, 1);
     let expected = concat!(
-        "$sql = ```sql\n",
+        "$sql = \"\"\"\n",
         "SELECT id, name\n",
         "FROM users\n",
         "WHERE active = 1\n",
-        "```;\n"
+        "\"\"\";\n"
     );
     assert_eq!(res.migrated_content, expected);
 }
@@ -847,8 +847,8 @@ fn test_migrate_nowdoc_html_and_sql() {
     let res = migrate_source(input, "views.php");
     assert!(res.modified);
     assert_eq!(res.heredoc_count, 2);
-    assert!(res.migrated_content.contains("$html = ```html\n<p>$var_not_interpolated</p>\n```;"));
-    assert!(res.migrated_content.contains("$sql = ```sql\nSELECT * FROM logs;\n```;"));
+    assert!(res.migrated_content.contains("$html = `\n<p>$var_not_interpolated</p>\n`;"));
+    assert!(res.migrated_content.contains("$sql = `\nSELECT * FROM logs;\n`;"));
 }
 
 #[test]
@@ -862,9 +862,9 @@ fn test_migrate_heredoc_generic_eof() {
     assert!(res.modified);
     assert_eq!(res.heredoc_count, 1);
     let expected = concat!(
-        "$txt = ```\n",
+        "$txt = \"\"\"\n",
         "Plain text string\n",
-        "```;\n"
+        "\"\"\";\n"
     );
     assert_eq!(res.migrated_content, expected);
 }
@@ -884,10 +884,10 @@ fn test_migrate_heredoc_indented_php73() {
     assert_eq!(res.heredoc_count, 1);
     let expected = concat!(
         "function getQuery() {\n",
-        "    return ```sql\n",
+        "    return \"\"\"\n",
         "        SELECT id, title\n",
         "        FROM posts\n",
-        "        ```;\n",
+        "        \"\"\";\n",
         "}\n"
     );
     assert_eq!(res.migrated_content, expected);
@@ -904,9 +904,9 @@ fn test_migrate_heredoc_in_function_argument() {
     assert!(res.modified);
     assert_eq!(res.heredoc_count, 1);
     let expected = concat!(
-        "render(```html\n",
+        "render(\"\"\"\n",
         "<button class=\"btn\">Click me</button>\n",
-        "```, 42);\n"
+        "\"\"\", 42);\n"
     );
     assert_eq!(res.migrated_content, expected);
 }

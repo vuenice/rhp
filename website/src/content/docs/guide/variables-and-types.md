@@ -71,24 +71,28 @@ RHP modernizes PHP's `<<<EOD` heredoc and nowdoc syntax into **markdown triple-b
 $user = "Alice";
 $role = "Administrator";
 
-string $query = ```sql
+string $query = """
     SELECT id, username, email
     FROM users
     WHERE role = '{$role}' AND status = 'active'
     ORDER BY created_at DESC
-```;
+    """;
 
-string $template = ```html
+string $template = """
     <div class="user-card">
         <h2>Welcome, {$user}!</h2>
-        <p>Current role: { $role }</p>
         <p>Annual Subscription: $150</p>
     </div>
-```;
+    """;
+
+string $pattern = `\d+\.\d+`;
 ```
 
-* **Curly Variable Interpolation:** Variables inside `{ $var }` or `{$var}` are evaluated and interpolated at runtime.
-* **Literal Dollar Preservation:** Bare dollar symbols (such as `$150` or `$$` in CSS/currencies) are safely preserved as literal text without triggering parse errors or variable resolution. Escape curlies with `\{$var\}` if literal curly interpolation syntax is needed.
+`'` and `"` are the same string. Both process escapes and both interpolate `{$expr}`. The quote you pick only lets you avoid escaping the other one. A backtick is raw text, not a shell command: backslashes stay backslashes, and `{$expr}` is not evaluated. `"""` is the multiline form of a normal string. A backtick fence may span lines; use a longer run of backticks when the text itself contains backticks.
+
+* **Tight curly interpolation:** `{$expr}` is evaluated. There is no space between `{` and `$`. `{ $expr }` stays literal so CSS and JSON are safe.
+* **Literal dollars:** `$150` and `$name` stay text. Escape a brace with `\{` when you need the characters `{$name}`.
+* **Closing indent:** When the closing `"""` or backtick fence sits on its own line, that line's indent is removed from every content line.
 
 #### Shared Fluent Text API
 
@@ -164,7 +168,7 @@ RHP provides versatile quoting strategies to simplify string handling, multi-lin
 
 * **Nested Opposing Quotes:** Single quotes can enclose double quotes without escaping (`'Hello "world"'`), and double quotes can enclose single quotes (`"It's working!"`).
 * **Escaped Quotes:** Backslash escapes `\'` and `\"` are supported inside single- and double-quoted strings.
-* **Raw Backtick Strings:** Enclosing strings in backticks (`` `...` ``) creates raw string literals where escape sequences (like `\n` or `\t`) and quotes are treated as literal characters without interpretation.
+* **Raw Backtick Strings:** A backtick fence is raw text, not a shell command. `\n` stays a backslash and the letter n. Windows paths, JSON, and regular expressions belong here.
 * **Line Ending Normalization:** All newline variations (CRLF `\r\n`, LF `\n`, CR `\r`) are tracked by the lexer and normalized cleanly across platforms.
 
 ```php

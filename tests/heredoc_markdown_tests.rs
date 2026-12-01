@@ -3,157 +3,113 @@ use rhp::lint::format_source;
 use rhp::{run_source, PhpValue};
 
 #[test]
-fn test_heredoc_lexer_alphabetical_tags_only() {
-    // Valid alphabetical tags
-    let html = Lexer::tokenize("```html\n<div>hello</div>\n```").expect("Tokenize HTML tag");
-    assert_eq!(html[0].token, Token::BacktickString("```html\n<div>hello</div>\n```"));
-    assert_eq!(html[0].token.raw_string_content(), Some("<div>hello</div>"));
-
-    let sql = Lexer::tokenize("```sql\nSELECT * FROM users\n```").expect("Tokenize SQL tag");
-    assert_eq!(sql[0].token.raw_string_content(), Some("SELECT * FROM users"));
-
-    let empty = Lexer::tokenize("```\nHello world\n```").expect("Tokenize untagged block");
-    assert_eq!(empty[0].token.raw_string_content(), Some("Hello world"));
-
-    let mixed_case = Lexer::tokenize("```GraphQL\nquery { user }\n```").expect("Tokenize uppercase tag");
-    assert_eq!(mixed_case[0].token.raw_string_content(), Some("query { user }"));
-
-    // Invalid non-alphabetical tags: numbers, hyphens, spaces, quotes
-    let digits = Lexer::tokenize("```html123\nhello\n```");
-    assert!(digits.is_err() || digits.unwrap()[0].token != Token::BacktickString("```html123\nhello\n```"));
-
-    let special = Lexer::tokenize("```html-css\nhello\n```");
-    assert!(special.is_err() || special.unwrap()[0].token != Token::BacktickString("```html-css\nhello\n```"));
-
-    let with_space = Lexer::tokenize("```html \nhello\n```");
-    assert!(with_space.is_err() || with_space.unwrap()[0].token != Token::BacktickString("```html \nhello\n```"));
-
-    let with_quote = Lexer::tokenize("```'html'\nhello\n```");
-    assert!(with_quote.is_err() || with_quote.unwrap()[0].token != Token::BacktickString("```'html'\nhello\n```"));
+fn quotes_interpolate_without_space_and_backticks_are_raw() {
+    let source = r#"
+        $name = "Ada";
+        $price = "Total: $100";
+        $css = "body { $color: red; }";
+        $msg = 'Hello {$name}';
+        $spaced = "Hello { $name }";
+        $escaped = "Hello \{$name}";
+        $path = `C:\new\test`;
+        $re = `\d+\.\d+`;
+        return [$price, $css, $msg, $spaced, $escaped, $path, $re];
+    "#;
+    let value = run_source(source).expect("run");
+    let list = match &value {
+        PhpValue::List(items) | PhpValue::Array(items) => items.borrow().clone(),
+        other => panic!("expected list, got {other:?}"),
+    };
+    let text = |v: &PhpValue| v.to_php_string();
+    assert_eq!(text(&list[0]), "Total: $100");
+    assert_eq!(text(&list[1]), "body { $color: red; }");
+    assert_eq!(text(&list[2]), "Hello Ada");
+    assert_eq!(text(&list[3]), "Hello { $name }");
+    assert_eq!(text(&list[4]), "Hello {$name}");
+    assert_eq!(text(&list[5]), r"C:\new\test");
+    assert_eq!(text(&list[6]), r"\d+\.\d+");
 }
 
 #[test]
-fn test_heredoc_interpolation_and_bare_variables() {
+fn triple_quote_interpolates_and_strips_closing_indent() {
     let source = r#"
-        $name = "Alice";
-        $age = 30;
-        $html = ```html
-            <div>
-                <h1>Hello, {$name}!</h1>
-                <p>Age: { $age }</p>
-                <p>Price: $100</p>
-                <code>body { color: red; }</code>
-                <span>Escaped: \{$name\} and \$age</span>
-            </div>
-        ```;
+        $name = "Ada";
+        $html = """
+            <div>{$name}</div>
+            <p>{ $name }</p>
+            """;
         return $html;
     "#;
-
-    let html = run_source(source).expect("Execution should succeed");
-    let html_str = match &html {
-        PhpValue::String(s) => s.as_ref(),
-        _ => panic!("Expected string, got {:?}", html),
-    };
-
-    // Interpolation inside curly braces works
-    assert!(html_str.contains("Hello, Alice!"));
-    assert!(html_str.contains("Age: 30"));
-
-    // Bare $100 is not interpolated
-    assert!(html_str.contains("Price: $100"));
-
-    // CSS { color: red; } is not treated as interpolation
-    assert!(html_str.contains("body { color: red; }"));
-
-    // Escaped \{$name\} becomes {$name} without interpolating
-    assert!(html_str.contains("Escaped: {$name} and $age"));
+    let html = run_source(source).expect("run");
+    assert_eq!(html.to_php_string(), "<div>Ada</div>\n<p>{ $name }</p>");
 }
 
 #[test]
-fn test_heredoc_escape_sequences() {
+fn multiline_backtick_is_raw_and_strips_closing_indent() {
     let source = r#"
-        $val = "escapes";
-        $block = ```text
-            Line1\nLine2\tTabbed\r\nQuote: \"Backslash: \\ Value: {$val}
-        ```;
+        $name = "Ada";
+        $block = ```
+            \n{$name}
+            ```;
         return $block;
     "#;
-
-    let block = run_source(source).expect("Execution should succeed");
-    let block_str = match &block {
-        PhpValue::String(s) => s.as_ref(),
-        _ => panic!("Expected string, got {:?}", block),
-    };
-
-    assert!(block_str.contains("Line1\nLine2\tTabbed\r\nQuote: \"Backslash: \\ Value: escapes"));
+    let block = run_source(source).expect("run");
+    assert_eq!(block.to_php_string(), r"\n{$name}");
 }
 
 #[test]
-fn test_heredoc_vm_dev_and_build_mode() {
-    let source = concat!(
-        "$msg = \"Success\";\n",
-        "return ```html\n",
-        "<b>{ $msg }</b>\n",
-        "```;\n"
+fn two_backtick_fence_can_hold_one_backtick() {
+    let tokens = Lexer::tokenize("``SELECT `id` FROM t``").expect("fence");
+    assert_eq!(tokens[0].token.raw_string_content(), Some("SELECT `id` FROM t"));
+    assert!(!tokens[0].token.has_interpolation());
+}
+
+#[test]
+fn newline_inside_double_quote_is_unterminated() {
+    assert!(Lexer::tokenize("\"hello\nworld\"").is_err());
+}
+
+#[test]
+fn single_and_double_quotes_report_interpolation() {
+    let double = Lexer::tokenize(r#""Hello {$name}""#).unwrap();
+    let single = Lexer::tokenize(r#"'Hello {$name}'"#).unwrap();
+    assert!(double[0].token.has_interpolation());
+    assert!(single[0].token.has_interpolation());
+    let bare = Lexer::tokenize(r#""Hello $name""#).unwrap();
+    assert!(!bare[0].token.has_interpolation());
+}
+
+#[test]
+fn bytes_prefix_does_not_interpolate_and_plain_string_is_not_bytes() {
+    let raw = Lexer::tokenize(r#"b"{$x}""#).unwrap();
+    assert!(!raw[0].token.has_interpolation());
+    assert_eq!(raw[0].token.unescape_bytes().unwrap(), b"{$x}".to_vec());
+
+    let backtick_bytes = Lexer::tokenize(r"b`\n`").unwrap();
+    assert_eq!(backtick_bytes[0].token, Token::BacktickBytes(r"b`\n`"));
+    assert_eq!(backtick_bytes[0].token.unescape_bytes().unwrap(), br"\n".to_vec());
+
+    let bad = run_source("$b: bytes = \"hi\"; return $b;");
+    assert!(bad.is_err(), "plain string must not become bytes");
+
+    let interp = run_source("$b: bytes = b\"hi\"; return \"x{$b}\";");
+    assert!(interp.is_err(), "bytes must not interpolate into a string");
+}
+
+#[test]
+fn formatter_does_not_rewrite_multiline_string_bodies() {
+    let src = concat!(
+        "$html = \"\"\"\n",
+        "<div>{$name}</div>\n",
+        "\"\"\";\n"
     );
-
-    let res = run_source(source).expect("Execution should succeed");
-    assert_eq!(res.to_php_string(), "<b>Success</b>");
+    let formatted = format_source(src);
+    assert!(formatted.contains("<div>{$name}</div>\n"));
+    assert!(!formatted.contains("\t<div>"));
 }
 
 #[test]
-fn test_linter_adds_tab_and_preserves_newline_separation() {
-    let unformatted = concat!(
-        "$html = ```html\n",
-        "<div class=\"card\">\n",
-        "    <h1>Hello, {$name}</h1>\n",
-        "</div>\n",
-        "```;\n"
-    );
-
-    let formatted = format_source(unformatted);
-    let expected = concat!(
-        "$html = ```html\n",
-        "\t<div class=\"card\">\n",
-        "\t    <h1>Hello, {$name}</h1>\n",
-        "\t</div>\n",
-        "```;\n"
-    );
-
-    assert_eq!(formatted, expected);
-}
-
-#[test]
-fn test_linter_splits_inline_heredoc_into_multiline_with_tabs() {
-    let inline = "$html = ```html <div>hello, {$name}</div> ```;";
-    let formatted = format_source(inline);
-
-    assert!(formatted.starts_with("$html = ```html\n"));
-    assert!(formatted.contains("\t<div>hello, {$name}</div>\n"));
-    assert!(formatted.ends_with("```;\n"));
-}
-
-#[test]
-fn test_linter_heredoc_inside_indented_function() {
-    let unformatted = concat!(
-        "function getCard($name) {\n",
-        "    $html = ```html\n",
-        "<p>User: {$name}</p>\n",
-        "```;\n",
-        "    return $html;\n",
-        "}\n"
-    );
-
-    let formatted = format_source(unformatted);
-
-    assert!(formatted.contains("    $html = ```html\n"));
-    assert!(formatted.contains("\t<p>User: {$name}</p>\n"));
-    assert!(formatted.contains("    ```;\n"));
-    assert!(formatted.contains("    return $html;\n"));
-}
-
-#[test]
-fn test_upgrade_php_heredoc_blocks() {
+fn upgrade_php_heredoc_and_nowdoc() {
     let php = concat!(
         "$str = <<<HTML\n",
         "<div>Hello</div>\n",
@@ -165,11 +121,9 @@ fn test_upgrade_php_heredoc_blocks() {
         "Simple string\n",
         "EOF;\n"
     );
-
     let (upgraded, count) = rhp::lint::upgrade_php::upgrade_heredoc_blocks(php);
     assert_eq!(count, 3);
-    assert!(upgraded.contains("```html\n<div>Hello</div>\n```;"));
-    assert!(upgraded.contains("```sql\nSELECT * FROM users\n```;"));
-    assert!(upgraded.contains("```\nSimple string\n```;"));
+    assert!(upgraded.contains("\"\"\"\n<div>Hello</div>\n\"\"\";"));
+    assert!(upgraded.contains("`\nSELECT * FROM users\n`;"));
+    assert!(upgraded.contains("\"\"\"\nSimple string\n\"\"\";"));
 }
-

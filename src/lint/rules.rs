@@ -52,8 +52,8 @@ pub const ALL_RULES: &[RuleMeta] = &[
         name: "String Style",
         code: "string-style",
         category: RuleCategory::Consistency,
-        description: "Enforces a consistent string style (`style: interpolation`): prefer backtick template string interpolation over concatenation for simple interpolable expressions.",
-        good_example: "$msg = `Hello, {$name}!`;",
+        description: "Enforces a consistent string style (`style: interpolation`): prefer quote interpolation over concatenation for simple interpolable expressions.",
+        good_example: "$msg = \"Hello, {$name}!\";",
         bad_example: "$msg = \"Hello, \" + $name + \"!\";",
     },
     RuleMeta {
@@ -1137,18 +1137,18 @@ function check($flag) {
                 24,
             )
             .with_note("This concatenation contains expressions that support string interpolation")
-            .with_help("Use a backtick template string like `Hello {$name}` instead of concatenation."),
+            .with_help("Use string interpolation like \"Hello {$name}\" instead of concatenation."),
         );
 
         let human = report.to_human();
         assert!(human.contains("note[string-style]: String concatenation can be replaced with interpolation."));
         assert!(human.contains("--> app.rhp:1:8"));
-        assert!(human.contains("= help: Use a backtick template string"));
+        assert!(human.contains("= help: Use string interpolation"));
         assert!(human.contains("= note: Category: Consistency"));
 
         let json = report.to_json();
         assert!(json.contains("\"code\": \"string-style\""));
         assert!(json.contains("\"category\": \"Consistency\""));
-        assert!(json.contains("\"help\": \"Use a backtick template string"));
+        assert!(json.contains("\"help\": \"Use string interpolation"));
     }
 }
