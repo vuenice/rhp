@@ -166,11 +166,12 @@ Arrays can be unpacked directly into variables on the left side of an assignment
 ]);
 ```
 
-### Double-Quoted String Interpolation
-Double-quoted strings containing `$var` or `{$expr}` are broken down by the interpolation mini-parser into discrete AST parts:
+### Quote Interpolation
+`'` , `"` , and `"""` interpolate `{$expr}` only. There is no space between `{` and `$`, and a bare `$var` stays text. Backticks are raw and never interpolate. A backtick is not a shell command.
 
 ```php
 $url = "https://api.example.com/posts?user={$id}&limit={$limit + 10}";
+$pattern = `\d+`;
 ```
 * Generates `Literal::InterpolatedString` with alternating `StringPart::Literal` and `StringPart::Expr` nodes, avoiding runtime regex evaluation.
 

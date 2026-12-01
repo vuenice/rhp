@@ -295,9 +295,9 @@ dd($config, true);
 
 ---
 
-### 9. Heredoc & Nowdoc to Markdown Triple-Backtick Strings
+### 9. Heredoc, Nowdoc, and Shell Backticks
 
-Legacy PHP heredoc/nowdoc blocks (`<<<EOD ... EOD;`) are converted to clean markdown triple-backtick string literals, preserving interior line endings and indentations.
+An interpolating heredoc (`<<<SQL`) becomes `"""`. A nowdoc (`<<<'SQL'`) becomes a raw backtick string. A backtick in RHP is raw text, not a shell command. A PHP shell backtick is rewritten to a comment plus a normal string so the command is not executed.
 
 ````php
 // BEFORE:
@@ -308,11 +308,11 @@ WHERE active = 1
 SQL;
 
 // AFTER:
-$query = ```
+$query = """
 SELECT id, email, created_at
 FROM users
 WHERE active = 1
-```;
+""";
 ````
 
 ---
@@ -688,7 +688,9 @@ When run with `--format=json`, `rhp migrate` outputs structured migration teleme
 | `list($a, $b) = $x` | `[$a, $b] = $x` | Array destructuring |
 | `@unlink($path)` | `unlink($path)` | `@` removed |
 | `var_dump($x)` | `dd($x)` | Dump-and-die |
-| `<<<EOD ... EOD` | ```` ``` ... ``` ```` | Markdown triple backticks |
+| `<<<EOD ... EOD` | `""" ... """` | Multiline string |
+| `<<<'EOD' ... EOD` | `` `...` `` | Raw backtick string |
+| `` `cmd` `` | comment + `"cmd"` | Not a shell command |
 | `$a . $b`, `$a .= $b` | `$a + $b`, `$a += $b` | `+` operator |
 | `$_GET['id']` | `Request::query('id')` | `Request` facade |
 | `$_POST['email']` | `Request::body('email')` | `Request` facade |

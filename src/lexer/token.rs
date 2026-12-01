@@ -35,10 +35,6 @@ fn err_unterminated_double_quote<'s>(_lex: &mut Lexer<'s, Token<'s>>) -> Result<
     Err(LexError::UnterminatedString)
 }
 
-fn err_unterminated_backtick<'s>(_lex: &mut Lexer<'s, Token<'s>>) -> Result<(), LexError> {
-    Err(LexError::UnterminatedString)
-}
-
 fn err_invalid_numeric<'s>(lex: &mut Lexer<'s, Token<'s>>) -> Result<(), LexError> {
     let slice = lex.slice();
     if slice.ends_with('_') || slice.ends_with('.') {
@@ -57,6 +53,82 @@ fn err_invalid_variable<'s>(_lex: &mut Lexer<'s, Token<'s>>) -> Result<(), LexEr
         "Variable names must start with a letter or underscore, followed by alphanumeric characters (e.g., $varName)."
             .to_string(),
     ))
+}
+
+/// Scan a `"""` or `b"""` literal. The opener is already consumed.
+/// A backslash escapes the next byte, so `\"` does not count toward the closer.
+fn lex_triple_quote<'s>(lex: &mut Lexer<'s, Token<'s>>) -> Result<&'s str, LexError> {
+    let start = lex.span().start;
+    let source = lex.source();
+    let bytes = source.as_bytes();
+    let mut i = lex.span().end;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            i += 2;
+            continue;
+        }
+        if i + 2 < bytes.len() && bytes[i] == b'"' && bytes[i + 1] == b'"' && bytes[i + 2] == b'"' {
+            let end = i + 3;
+            lex.bump(end - lex.span().end);
+            return Ok(&source[start..end]);
+        }
+        i += 1;
+    }
+    if bytes.len() > lex.span().end {
+        lex.bump(bytes.len() - lex.span().end);
+    }
+    Err(LexError::UnterminatedString)
+}
+
+/// Scan a raw backtick fence. The opener is `` ` `` or `b``.
+///
+/// The fence is the run of consecutive backticks. The closer is the next run of
+/// the same length. A shorter or longer run is content. A pure even run of
+/// backticks (` `` `, ` ```` `) is an empty raw string.
+fn lex_backtick_fence<'s>(lex: &mut Lexer<'s, Token<'s>>) -> Result<&'s str, LexError> {
+    let start = lex.span().start;
+    let source = lex.source();
+    let bytes = source.as_bytes();
+    let tick_at = if bytes.get(start) == Some(&b'b') { start + 1 } else { start };
+    let mut i = tick_at;
+    while i < bytes.len() && bytes[i] == b'`' {
+        i += 1;
+    }
+    let fence = i - tick_at;
+    if fence == 0 {
+        return Err(LexError::UnterminatedString);
+    }
+    if i == bytes.len() {
+        if fence % 2 == 0 {
+            if bytes.len() > lex.span().end {
+                lex.bump(bytes.len() - lex.span().end);
+            }
+            return Ok(&source[start..bytes.len()]);
+        }
+        if bytes.len() > lex.span().end {
+            lex.bump(bytes.len() - lex.span().end);
+        }
+        return Err(LexError::UnterminatedString);
+    }
+    let mut j = i;
+    while j < bytes.len() {
+        if bytes[j] == b'`' {
+            let run_at = j;
+            while j < bytes.len() && bytes[j] == b'`' {
+                j += 1;
+            }
+            if j - run_at == fence {
+                lex.bump(j - lex.span().end);
+                return Ok(&source[start..j]);
+            }
+        } else {
+            j += 1;
+        }
+    }
+    if bytes.len() > lex.span().end {
+        lex.bump(bytes.len() - lex.span().end);
+    }
+    Err(LexError::UnterminatedString)
 }
 
 /// Strongly-typed deterministic finite automaton (DFA) token enumeration.
@@ -421,36 +493,37 @@ pub enum Token<'s> {
     // -------------------------------------------------------------------------
     // String & Bytes Literals (Zero-Copy Slicing)
     // -------------------------------------------------------------------------
-    #[regex(r#"(?s:b"([^"\\]|\\.)*")"#, |lex| lex.slice())]
+    #[token("b\"\"\"", lex_triple_quote)]
+    #[regex(r#"b"([^"\\\r\n]|\\.)*""#, |lex| lex.slice())]
     DoubleQuotedBytes(&'s str),
 
     #[token("b\"", err_unterminated_double_quote)]
     UnterminatedDoubleQuotedBytes,
 
-    #[regex(r#"(?s:b'([^'\\]|\\.)*')"#, |lex| lex.slice())]
+    #[regex(r#"b'([^'\\\r\n]|\\.)*'"#, |lex| lex.slice())]
     SingleQuotedBytes(&'s str),
 
     #[token("b'", err_unterminated_single_quote)]
     UnterminatedSingleQuotedBytes,
 
-    #[regex(r#"(?s:'([^'\\]|\\.)*')"#, |lex| lex.slice())]
+    #[regex(r#"'([^'\\\r\n]|\\.)*'"#, |lex| lex.slice())]
     SingleQuotedString(&'s str),
 
     #[token("'", err_unterminated_single_quote)]
     UnterminatedSingleQuote,
 
-    #[regex(r#"(?s:"([^"\\]|\\.)*")"#, |lex| lex.slice())]
+    #[token("\"\"\"", lex_triple_quote)]
+    #[regex(r#""([^"\\\r\n]|\\.)*""#, |lex| lex.slice())]
     DoubleQuotedString(&'s str),
 
     #[token("\"", err_unterminated_double_quote)]
     UnterminatedDoubleQuote,
 
-    #[regex(r#"(?s:```[a-zA-Z]*\r?\n.*?```)"#, |lex| lex.slice())]
-    #[regex(r#"(?s:`([^`\\]|\\.)*`)"#, |lex| lex.slice())]
-    BacktickString(&'s str),
+    #[token("b`", lex_backtick_fence)]
+    BacktickBytes(&'s str),
 
-    #[token("`", err_unterminated_backtick)]
-    UnterminatedBacktick,
+    #[token("`", lex_backtick_fence)]
+    BacktickString(&'s str),
 
     // -------------------------------------------------------------------------
     // Multi-Character Operators & Punctuation
@@ -671,6 +744,7 @@ impl<'s> Token<'s> {
             Token::SingleQuotedString(s) => s,
             Token::DoubleQuotedString(s) => s,
             Token::BacktickString(s) => s,
+            Token::BacktickBytes(s) => s,
             Token::Fn => "fn",
             Token::Function => "function",
             Token::If => "if",
@@ -833,7 +907,6 @@ impl<'s> Token<'s> {
             Token::UnterminatedDoubleQuotedBytes => "b\"",
             Token::UnterminatedSingleQuote => "'",
             Token::UnterminatedDoubleQuote => "\"",
-            Token::UnterminatedBacktick => "`",
             Token::InvalidVariable => "$",
             Token::InvalidNumeric => "",
         }
@@ -958,6 +1031,7 @@ impl<'s> Token<'s> {
                 | Token::SingleQuotedString(_)
                 | Token::DoubleQuotedString(_)
                 | Token::BacktickString(_)
+                | Token::BacktickBytes(_)
                 | Token::True
                 | Token::False
                 | Token::Null
@@ -995,71 +1069,50 @@ impl<'s> Token<'s> {
     }
 
     /// Extracts the raw inner slice of a string or bytes literal, removing surrounding quotes.
+    ///
+    /// Backtick fences keep every byte between the equal-length runs. No language tag is removed.
+    /// Indent stripping happens later, in the parser.
     pub fn raw_string_content(&self) -> Option<&'s str> {
         match self {
-            Token::SingleQuotedString(s) | Token::DoubleQuotedString(s) => {
-                if s.len() >= 2 {
-                    Some(&s[1..s.len() - 1])
-                } else {
-                    Some("")
-                }
-            }
-            Token::BacktickString(s) => {
-                if s.starts_with("```") && s.ends_with("```") && s.len() >= 6 {
-                    let mut inner = &s[3..s.len() - 3];
-                    if let Some(nl_pos) = inner.find('\n') {
-                        let tag = inner[..nl_pos].trim_end_matches('\r');
-                        if tag.chars().all(|c| c.is_ascii_alphabetic()) {
-                            inner = &inner[nl_pos + 1..];
-                        }
-                    }
-                    if let Some(last_nl) = inner.rfind('\n') {
-                        let trailing_after_nl = &inner[last_nl + 1..];
-                        if trailing_after_nl.chars().all(|c| c == ' ' || c == '\t') {
-                            let mut end = last_nl;
-                            if end > 0 && inner.as_bytes()[end - 1] == b'\r' {
-                                end -= 1;
-                            }
-                            inner = &inner[..end];
-                        }
-                    } else if inner.ends_with("\r\n") {
-                        inner = &inner[..inner.len() - 2];
-                    } else if inner.ends_with('\n') {
-                        inner = &inner[..inner.len() - 1];
-                    }
-                    Some(inner)
-                } else if s.len() >= 2 {
-                    Some(&s[1..s.len() - 1])
-                } else {
-                    Some("")
-                }
-            }
-            Token::SingleQuotedBytes(s) | Token::DoubleQuotedBytes(s) => {
-                if s.len() >= 3 {
-                    Some(&s[2..s.len() - 1])
-                } else {
-                    Some("")
-                }
+            Token::SingleQuotedString(s) | Token::DoubleQuotedString(s) => Some(quoted_inner(s)),
+            Token::SingleQuotedBytes(s) | Token::DoubleQuotedBytes(s) => Some(quoted_inner(s)),
+            Token::BacktickString(s) => Some(backtick_inner(s)),
+            Token::BacktickBytes(s) => {
+                let body = s.strip_prefix('b').unwrap_or(s);
+                Some(backtick_inner(body))
             }
             _ => None,
         }
     }
 
-    /// Checks if a double-quoted or markdown heredoc string contains potential interpolation (`$` or `{$`).
+    /// True when this quote literal contains an unescaped `{$expr}` (no space after `{`).
+    /// Backticks and `b` literals never interpolate.
     pub fn has_interpolation(&self) -> bool {
         match self {
-            Token::DoubleQuotedString(s) => s.contains('$'),
-            Token::BacktickString(s) => has_curly_interpolation_str(s),
+            Token::SingleQuotedString(s) | Token::DoubleQuotedString(s) => {
+                has_curly_interpolation_str(s)
+            }
             _ => false,
         }
     }
 
-    /// Unescapes a UTF-8 string literal (`"..."` or `'...'`).
+    /// Unescapes a UTF-8 string literal (`"..."` or `'...'` or `"""..."""`).
     ///
+    /// Backtick strings are raw: backslashes stay, after closing-indent stripping.
     /// An invalid UTF-8 escape such as `\xFF` causes a compile error.
-    /// Unicode escapes `\u{...}` are supported.
+    /// Unicode escapes `\u{...}` are supported in quoted strings.
     pub fn unescape_utf8_string(&self) -> Result<String, String> {
         let content = self.raw_string_content().ok_or_else(|| "Not a string literal".to_string())?;
+        let content = strip_closing_indent(content)?;
+        if matches!(self, Token::BacktickString(_)) {
+            return Ok(content);
+        }
+        Self::unescape_quoted_content(&content)
+    }
+
+    /// Unescapes quoted string contents. The caller has already removed delimiters
+    /// and applied closing-indent stripping.
+    pub fn unescape_quoted_content(content: &str) -> Result<String, String> {
         let mut result = String::with_capacity(content.len());
         let mut chars = content.chars().peekable();
 
@@ -1144,11 +1197,16 @@ impl<'s> Token<'s> {
         Ok(result)
     }
 
-    /// Unescapes a Bytes literal (`b"..."` or `b'...'`).
+    /// Unescapes a Bytes literal (`b"..."`, `b'...'`, `b"""..."""`).
     ///
-    /// Accepts arbitrary bytes via `\xNN`. Unicode escapes `\u{...}` are rejected.
+    /// `b`...`` is raw bytes after closing-indent stripping. Quoted bytes accept
+    /// `\xNN`. Unicode escapes `\u{...}` are rejected. Bytes never interpolate.
     pub fn unescape_bytes(&self) -> Result<Vec<u8>, String> {
         let content = self.raw_string_content().ok_or_else(|| "Not a bytes literal".to_string())?;
+        let content = strip_closing_indent(content)?;
+        if matches!(self, Token::BacktickBytes(_)) {
+            return Ok(content.into_bytes());
+        }
         let mut result = Vec::with_capacity(content.len());
         let mut chars = content.chars().peekable();
 
@@ -1251,22 +1309,14 @@ pub fn find_invalid_utf8_escape(raw: &str) -> Option<String> {
 
 /// Unescapes raw string literal slice into raw bytes (`Vec<u8>`).
 pub fn unescape_string_to_bytes(raw: &str) -> Vec<u8> {
-    let content = if (raw.starts_with('"') && raw.ends_with('"'))
-        || (raw.starts_with('\'') && raw.ends_with('\''))
-        || (raw.starts_with('`') && raw.ends_with('`'))
-    {
-        if raw.len() >= 2 {
-            &raw[1..raw.len() - 1]
-        } else {
-            ""
-        }
-    } else if raw.starts_with("b\"") && raw.ends_with('"') && raw.len() >= 3 {
-        &raw[2..raw.len() - 1]
-    } else if raw.starts_with("b'") && raw.ends_with('\'') && raw.len() >= 3 {
-        &raw[2..raw.len() - 1]
-    } else {
-        raw
-    };
+    if raw.starts_with('`') || raw.starts_with("b`") {
+        let body = raw.strip_prefix('b').unwrap_or(raw);
+        let inner = backtick_inner(body);
+        return strip_closing_indent(inner)
+            .unwrap_or_else(|_| inner.to_string())
+            .into_bytes();
+    }
+    let content = quoted_inner(raw);
 
     let mut result = Vec::with_capacity(content.len());
     let mut chars = content.chars().peekable();
@@ -1347,39 +1397,128 @@ pub fn unescape_string_to_bytes(raw: &str) -> Vec<u8> {
     result
 }
 
-/// Helper that checks if a string contains curly braces variable interpolation (e.g. `{$name}` or `{ $name }`).
+/// Inner body of a `'` / `"` / `"""` literal, or the same forms with a `b` prefix.
+fn quoted_inner(s: &str) -> &str {
+    let rest = s.strip_prefix('b').unwrap_or(s);
+    if rest.starts_with("\"\"\"") && rest.ends_with("\"\"\"") && rest.len() >= 6 {
+        return &rest[3..rest.len() - 3];
+    }
+    if rest.len() >= 2 {
+        return &rest[1..rest.len() - 1];
+    }
+    ""
+}
+
+/// Inner body of a backtick fence. The whole slice is backticks when the body is empty.
+fn backtick_inner(s: &str) -> &str {
+    let bytes = s.as_bytes();
+    let mut n = 0;
+    while n < bytes.len() && bytes[n] == b'`' {
+        n += 1;
+    }
+    if n == 0 || n >= bytes.len() {
+        return "";
+    }
+    let end = bytes.len() - n;
+    if end < n {
+        return "";
+    }
+    &s[n..end]
+}
+
+/// Whitespace on the closing line, when the closer sits on its own line.
+///
+/// `None` means the body is one line, or the closer shares its line with content.
+pub fn closing_indent<'a>(inner: &'a str) -> Option<&'a str> {
+    let bytes = inner.as_bytes();
+    let mut last_nl = None;
+    for (i, b) in bytes.iter().enumerate() {
+        if *b == b'\n' {
+            last_nl = Some(i);
+        }
+    }
+    let last_nl = last_nl?;
+    let last_line = &inner[last_nl + 1..];
+    if last_line.chars().all(|c| c == ' ' || c == '\t') {
+        Some(last_line)
+    } else {
+        None
+    }
+}
+
+/// Drop the newline after the opener and strip the closing line's indent.
+///
+/// A content line that does not start with that indent is an error. The newline
+/// that introduces the closing indent line is not part of the value.
+pub fn strip_closing_indent(inner: &str) -> Result<String, String> {
+    let Some(indent) = closing_indent(inner) else {
+        return Ok(inner.to_string());
+    };
+    let mut rest = inner;
+    if let Some(stripped) = rest.strip_prefix("\r\n") {
+        rest = stripped;
+    } else if let Some(stripped) = rest.strip_prefix('\n') {
+        rest = stripped;
+    } else if let Some(stripped) = rest.strip_prefix('\r') {
+        rest = stripped;
+    }
+    if rest == indent {
+        return Ok(String::new());
+    }
+    let mut out = String::with_capacity(rest.len());
+    let bytes = rest.as_bytes();
+    let mut i = 0;
+    let mut at_line_start = true;
+    while i < rest.len() {
+        if at_line_start {
+            if !indent.is_empty() {
+                if rest[i..] == *indent {
+                    break;
+                }
+                if !rest[i..].starts_with(indent) {
+                    return Err(
+                        "closing-quote indent is not a prefix of every line in this string".to_string(),
+                    );
+                }
+                i += indent.len();
+            }
+            at_line_start = false;
+            if i >= rest.len() {
+                break;
+            }
+        }
+        let Some(rel) = rest[i..].find(['\n', '\r']) else {
+            out.push_str(&rest[i..]);
+            break;
+        };
+        out.push_str(&rest[i..i + rel]);
+        let nl_at = i + rel;
+        let after_idx = if bytes[nl_at] == b'\r' && bytes.get(nl_at + 1) == Some(&b'\n') {
+            nl_at + 2
+        } else {
+            nl_at + 1
+        };
+        if rest[after_idx..] == *indent {
+            break;
+        }
+        out.push_str(&rest[nl_at..after_idx]);
+        i = after_idx;
+        at_line_start = true;
+    }
+    Ok(out)
+}
+
+/// True when `s` contains an unescaped `{$` with no space between `{` and `$`.
 pub fn has_curly_interpolation_str(s: &str) -> bool {
     let bytes = s.as_bytes();
     let mut i = 0;
     while i < bytes.len() {
-        if bytes[i] == b'\\' {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
             i += 2;
             continue;
         }
-        if bytes[i] == b'{' {
-            let mut p = i + 1;
-            while p < bytes.len() && (bytes[p] == b' ' || bytes[p] == b'\t') {
-                p += 1;
-            }
-            if p < bytes.len() && bytes[p] == b'$' {
-                let mut j = p;
-                let mut depth = 1;
-                while j < bytes.len() {
-                    if bytes[j] == b'\\' {
-                        j += 2;
-                        continue;
-                    }
-                    if bytes[j] == b'{' {
-                        depth += 1;
-                    } else if bytes[j] == b'}' {
-                        depth -= 1;
-                        if depth == 0 {
-                            return true;
-                        }
-                    }
-                    j += 1;
-                }
-            }
+        if bytes[i] == b'{' && i + 1 < bytes.len() && bytes[i + 1] == b'$' {
+            return true;
         }
         i += 1;
     }

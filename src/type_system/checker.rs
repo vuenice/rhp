@@ -2720,27 +2720,44 @@ impl TypeChecker {
                         _ => false,
                     };
                     if is_bytes_expected {
-                        RhpType::Bytes
-                    } else {
-                        if let Some(hex) = crate::lexer::token::find_invalid_utf8_escape(raw) {
-                            return Err(TypeError::new(
-                                TypeErrorKind::Custom {
-                                    message: format!(
-                                        "Invalid UTF-8 escape '\\x{}' in string literal. Use a bytes literal b\"...\" instead.",
-                                        hex
-                                    ),
-                                },
-                                expr.span,
-                            ));
-                        }
-                        RhpType::String
+                        return Err(TypeError::new(
+                            TypeErrorKind::Custom {
+                                message: "A string literal is not bytes. Use a b-prefixed literal such as b\"...\" or b`...`.".to_string(),
+                            },
+                            expr.span,
+                        ));
                     }
+                    if let Some(hex) = crate::lexer::token::find_invalid_utf8_escape(raw) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::Custom {
+                                message: format!(
+                                    "Invalid UTF-8 escape '\\x{}' in string literal. Use a bytes literal b\"...\" instead.",
+                                    hex
+                                ),
+                            },
+                            expr.span,
+                        ));
+                    }
+                    RhpType::String
                 }
                 Literal::Bytes { .. } => RhpType::Bytes,
                 Literal::InterpolatedString { parts, .. } => {
                     for part in parts {
                         if let crate::ast::expr::StringPart::Expr(inner_expr) = part {
-                            self.infer_expr(inner_expr, env, ctx, None)?;
+                            let part_ty = self.infer_expr(inner_expr, env, ctx, None)?;
+                            let is_bytes = match &part_ty {
+                                RhpType::Bytes => true,
+                                RhpType::Nullable(inner) => matches!(inner.as_ref(), RhpType::Bytes),
+                                _ => false,
+                            };
+                            if is_bytes {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: "Cannot interpolate a bytes value into a string. Decode it to a string first.".to_string(),
+                                    },
+                                    inner_expr.span,
+                                ));
+                            }
                         }
                     }
                     RhpType::String

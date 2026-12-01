@@ -248,7 +248,7 @@ impl MigrateReport {
                         out.push_str(&format!("      ! {} curl_multi_* loop(s) flagged for manual review (see https://rhp.dev/docs/reference/unsupported-php#curl-extension)\n", res.curl_multi_count));
                     }
                     if res.heredoc_count > 0 {
-                        out.push_str(&format!("      ~ {} Heredoc / Nowdoc block(s) upgraded to ``` markdown syntax\n", res.heredoc_count));
+                        out.push_str(&format!("      ~ {} Heredoc / Nowdoc block(s) upgraded to \"\"\" or raw backticks. RHP backticks are raw text, not shell commands.\n", res.heredoc_count));
                     }
                     if res.php_tag_removed {
                         out.push_str("      ~ removed opening '<?php' and/or closing '?>' tag(s)\n");
@@ -433,7 +433,7 @@ pub fn migrate_source_with_options_and_context(
     var_dump_count += vd_count;
     current = after_dump;
 
-    // Step 0.1: Upgrade Heredoc / Nowdoc blocks to ``` markdown syntax
+    // Step 0.1: Heredoc becomes """, nowdoc becomes raw backticks, shell backticks are not commands
     let (after_heredocs, h_count) = upgrade_heredoc_blocks(&current);
     heredoc_count += h_count;
     current = after_heredocs;
@@ -2325,17 +2325,225 @@ pub fn remove_php_tags(source: &str) -> (String, bool) {
 }
 
 // =========================================================================
-// Step 0.1: Upgrade Heredoc / Nowdoc blocks to ``` markdown syntax
+// Step 0.1: Heredoc becomes """, nowdoc becomes raw backticks.
+// PHP shell backticks are rewritten to a non-executing string. RHP backticks are raw text.
 // =========================================================================
 
-/// Upgrades PHP Heredoc and Nowdoc syntax (`<<<HTML ... HTML;`, `<<<SQL ... SQL;`, `<<<EOF ... EOF;`)
-/// to Markdown triple-backtick strings (```` ```html ... ```; ````, ````` ```sql ... ```; ````, ```` ``` ... ```; ````).
+fn escape_migrated_double(text: &str) -> String {
+    let mut out = String::with_capacity(text.len());
+    for ch in text.chars() {
+        match ch {
+            '\\' => out.push_str("\\\\"),
+            '"' => out.push_str("\\\""),
+            '\n' => out.push_str("\\n"),
+            '\r' => out.push_str("\\r"),
+            '\t' => out.push_str("\\t"),
+            _ => out.push(ch),
+        }
+    }
+    out
+}
+
+fn rewrite_php_double_content(content: &str) -> String {
+    let bytes = content.as_bytes();
+    let mut out = String::with_capacity(content.len());
+    let mut i = 0;
+    let mut tight_brace = false;
+    while i < bytes.len() {
+        if bytes[i] == b'\\' && i + 1 < bytes.len() {
+            out.push('\\');
+            out.push(bytes[i + 1] as char);
+            i += 2;
+            tight_brace = false;
+            continue;
+        }
+        if bytes[i] == b'{' {
+            let mut p = i + 1;
+            while p < bytes.len() && (bytes[p] == b' ' || bytes[p] == b'\t') {
+                p += 1;
+            }
+            if p < bytes.len() && bytes[p] == b'$' && p != i + 1 {
+                out.push('{');
+                i = p;
+                tight_brace = true;
+            }
+        }
+        if bytes[i] == b'$' && i + 1 < bytes.len() && bytes[i + 1] == b'{' {
+            let start = i + 2;
+            let mut j = start;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
+            if j < bytes.len() && bytes[j] == b'}' && j > start {
+                out.push_str("{$");
+                out.push_str(&content[start..j]);
+                out.push('}');
+                i = j + 1;
+                continue;
+            }
+        }
+        let prev_is_brace = i > 0 && bytes[i - 1] == b'{';
+        if bytes[i] == b'$'
+            && !tight_brace
+            && !prev_is_brace
+            && i + 1 < bytes.len()
+            && (bytes[i + 1].is_ascii_alphabetic() || bytes[i + 1] == b'_')
+        {
+            let mut j = i + 1;
+            while j < bytes.len() && (bytes[j].is_ascii_alphanumeric() || bytes[j] == b'_') {
+                j += 1;
+            }
+            while j < bytes.len() && bytes[j] == b'-' && j + 1 < bytes.len() && bytes[j + 1] == b'>' {
+                let mut k = j + 2;
+                if k < bytes.len() && (bytes[k].is_ascii_alphabetic() || bytes[k] == b'_') {
+                    k += 1;
+                    while k < bytes.len() && (bytes[k].is_ascii_alphanumeric() || bytes[k] == b'_') {
+                        k += 1;
+                    }
+                    j = k;
+                } else {
+                    break;
+                }
+            }
+            out.push_str("{$");
+            out.push_str(&content[i + 1..j]);
+            out.push('}');
+            i = j;
+            tight_brace = false;
+            continue;
+        }
+        tight_brace = false;
+        let ch = content[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn rewrite_php_shell_and_quotes(source: &str) -> String {
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(n);
+    let mut i = 0;
+    while i < n {
+        if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+            while i < n && bytes[i] != b'\n' {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'#' {
+            while i < n && bytes[i] != b'\n' {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
+            out.push('/');
+            out.push('*');
+            i += 2;
+            while i + 1 < n && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
+                out.push(bytes[i] as char);
+                i += 1;
+            }
+            if i + 1 < n {
+                out.push('*');
+                out.push('/');
+                i += 2;
+            }
+            continue;
+        }
+        if bytes[i] == b'\'' {
+            out.push('\'');
+            i += 1;
+            while i < n {
+                if bytes[i] == b'\\' && i + 1 < n {
+                    out.push('\\');
+                    out.push(bytes[i + 1] as char);
+                    i += 2;
+                    continue;
+                }
+                if bytes[i] == b'{' && i + 1 < n && bytes[i + 1] == b'$' {
+                    out.push_str("\\{$");
+                    i += 2;
+                    continue;
+                }
+                out.push(bytes[i] as char);
+                if bytes[i] == b'\'' {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        if bytes[i] == b'"' {
+            let start = i + 1;
+            let mut j = start;
+            while j < n {
+                if bytes[j] == b'\\' && j + 1 < n {
+                    j += 2;
+                    continue;
+                }
+                if bytes[j] == b'"' {
+                    break;
+                }
+                j += 1;
+            }
+            if j < n && bytes[j] == b'"' {
+                out.push('"');
+                out.push_str(&rewrite_php_double_content(&source[start..j]));
+                out.push('"');
+                i = j + 1;
+                continue;
+            }
+        }
+        if bytes[i] == b'`' {
+            let start = i + 1;
+            let mut j = start;
+            while j < n && bytes[j] != b'`' {
+                j += 1;
+            }
+            if j < n {
+                let cmd = &source[start..j];
+                out.push_str("/* RHP backticks are raw text, not a shell command */ \"");
+                out.push_str(&escape_migrated_double(cmd));
+                out.push('"');
+                i = j + 1;
+                continue;
+            }
+        }
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+    out
+}
+
+fn longest_backtick_run(text: &str) -> usize {
+    let mut best = 0;
+    let mut run = 0;
+    for b in text.bytes() {
+        if b == b'`' {
+            run += 1;
+            best = best.max(run);
+        } else {
+            run = 0;
+        }
+    }
+    best
+}
+
+/// Upgrades PHP heredoc (`<<<TAG`) to `"""` and nowdoc (`<<<'TAG'`) to a raw backtick string.
 ///
-/// Delimiters like `HTML` and `SQL` are converted to lowercase markdown code block language tags (` ```html `, ` ```sql `).
-/// Generic/sentinel delimiters (`EOF`, `EOD`, `EOT`, `TEXT`, etc.) are converted to untagged markdown blocks (` ``` `).
-/// Any closing delimiter `TAG` on its own line (preserving any leading indentation) is replaced with ```` ``` ````,
-/// while preserving any trailing punctuation (`;`, `,`, `)`, `]`, etc.).
+/// Heredoc bodies rewrite bare `$var` to `{$var}`. Nowdoc bodies are copied unchanged.
+/// A backtick fence longer than any run inside the nowdoc body is chosen.
+/// PHP shell backticks are replaced with a comment and a normal string so they are not executed.
 pub fn upgrade_heredoc_blocks(source: &str) -> (String, usize) {
+    let prepared = rewrite_php_shell_and_quotes(source);
+    let source = prepared.as_str();
     let mask = build_code_mask(source);
     let bytes = source.as_bytes();
     let n = bytes.len();
@@ -2354,9 +2562,11 @@ pub fn upgrade_heredoc_blocks(source: &str) -> (String, usize) {
 
             // Extract tag (unquoted, single-quoted nowdoc, or double-quoted heredoc)
             let mut tag_str = "";
+            let mut nowdoc = false;
 
             if p < n && (bytes[p] == b'\'' || bytes[p] == b'"') {
                 let quote = bytes[p];
+                nowdoc = quote == b'\'';
                 p += 1;
                 let start = p;
                 while p < n && (bytes[p].is_ascii_alphanumeric() || bytes[p] == b'_' || bytes[p] >= 0x80) {
@@ -2446,15 +2656,20 @@ pub fn upgrade_heredoc_blocks(source: &str) -> (String, usize) {
                 }
 
                 if let Some((_line_start, s, after_tag)) = found_closing {
-                    // Valid heredoc found!
-                    out.push_str("```");
-                    out.push_str(lang);
-                    // Copy newline after opening delimiter
-                    out.push_str(&source[p..body_p]);
-                    // Copy body content up to indentation before closing tag
-                    out.push_str(&source[body_p..s]);
-                    // Closing tag replaced with ```
-                    out.push_str("```");
+                    let body = &source[body_p..s];
+                    if nowdoc {
+                        let fence = "`".repeat(longest_backtick_run(body) + 1);
+                        out.push_str(&fence);
+                        out.push_str(&source[p..body_p]);
+                        out.push_str(body);
+                        out.push_str(&fence);
+                    } else {
+                        let _ = lang;
+                        out.push_str("\"\"\"");
+                        out.push_str(&source[p..body_p]);
+                        out.push_str(&rewrite_php_double_content(body));
+                        out.push_str("\"\"\"");
+                    }
                     // Advance outer loop index to after_tag
                     i = after_tag;
                     count += 1;
@@ -11878,9 +12093,9 @@ mod dot_operator_tests {
             $c = `Count: ` . $items[0];
         "#;
         let (out1, count1) = interpolate_adjacent_concat_variables(input1, "test.rhp");
-        assert!(out1.contains(r#"$a = `Hello {$name}`;"#), "out1 was: {}", out1);
-        assert!(out1.contains(r#"$b = `Hi {$user->name}`;"#), "out1 was: {}", out1);
-        assert!(out1.contains(r#"$c = `Count: {$items[0]}`;"#), "out1 was: {}", out1);
+        assert!(out1.contains(r#"$a = "Hello {$name}";"#), "out1 was: {}", out1);
+        assert!(out1.contains(r#"$b = "Hi {$user->name}";"#), "out1 was: {}", out1);
+        assert!(out1.contains(r#"$c = "Count: {$items[0]}";"#), "out1 was: {}", out1);
         assert_eq!(count1, 1);
 
         let input2 = r#"
@@ -11889,16 +12104,16 @@ mod dot_operator_tests {
             $c = $role . ` is assigned`;
         "#;
         let (out2, count2) = interpolate_adjacent_concat_variables(input2, "test.rhp");
-        assert!(out2.contains(r#"$a = `{$name} is here`;"#), "out2 was: {}", out2);
-        assert!(out2.contains(r#"$b = `{$user->age} years old`;"#), "out2 was: {}", out2);
-        assert!(out2.contains(r#"$c = `{$role} is assigned`;"#), "out2 was: {}", out2);
+        assert!(out2.contains(r#"$a = "{$name} is here";"#), "out2 was: {}", out2);
+        assert!(out2.contains(r#"$b = "{$user->age} years old";"#), "out2 was: {}", out2);
+        assert!(out2.contains(r#"$c = "{$role} is assigned";"#), "out2 was: {}", out2);
         assert_eq!(count2, 1);
 
         // Combined chained case:
         // "hello " . $x . " how are you" -> `hello {$x} how are you`
         let input3 = r#"$info = "hello " . $x . " how are you";"#;
         let (out3, count3) = interpolate_adjacent_concat_variables(input3, "test.rhp");
-        assert_eq!(out3, r#"$info = `hello {$x} how are you`;"#);
+        assert_eq!(out3, r#"$info = "hello {$x} how are you";"#);
         assert_eq!(count3, 1);
     }
 }

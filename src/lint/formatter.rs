@@ -9,8 +9,7 @@
 /// - Preserves string literals and comment contents intact
 /// - Trims trailing whitespace and collapses redundant blank lines
 pub fn format_source(source: &str) -> String {
-    let with_heredocs = ensure_heredoc_newlines(source);
-    let with_split_stmts = split_statements_on_semicolons(&with_heredocs);
+    let with_split_stmts = split_statements_on_semicolons(source);
     let with_conditions = wrap_control_conditions(&with_split_stmts);
     let with_ops_moved = move_trailing_operators(&with_conditions);
     let with_semicolons = insert_missing_semicolons(&with_ops_moved);
@@ -22,8 +21,7 @@ pub fn format_source(source: &str) -> String {
     let mut in_multiline_comment = false;
     let mut in_multiline_string = false;
     let mut string_delim: char = '"';
-    let mut in_heredoc = false;
-    let mut heredoc_indent_level = 0;
+    let mut open_fence: Option<Fence> = None;
     let mut previous_was_empty = false;
     let mut is_in_continuation = false;
 
@@ -32,7 +30,7 @@ pub fn format_source(source: &str) -> String {
 
         // Handle empty lines
         if trimmed.is_empty() {
-            if in_multiline_comment || in_multiline_string || in_heredoc {
+            if in_multiline_comment || in_multiline_string || open_fence.is_some() {
                 formatted_lines.push(String::new());
                 previous_was_empty = false;
             } else if !previous_was_empty && !formatted_lines.is_empty() {
@@ -42,28 +40,13 @@ pub fn format_source(source: &str) -> String {
             continue;
         }
 
-        // Check if inside a heredoc block
-        if in_heredoc {
-            if trimmed.starts_with("```") {
-                in_heredoc = false;
-                let indent = " ".repeat(heredoc_indent_level * 4);
-                formatted_lines.push(format!("{}{}", indent, trimmed));
-                previous_was_empty = false;
-                continue;
-            } else {
-                if trimmed.is_empty() {
-                    formatted_lines.push(String::new());
-                } else {
-                    let line_content = if raw_line.starts_with('\t') {
-                        raw_line.to_string()
-                    } else {
-                        format!("\t{}", raw_line)
-                    };
-                    formatted_lines.push(line_content);
-                }
-                previous_was_empty = false;
-                continue;
+        if let Some(fence) = open_fence {
+            formatted_lines.push(raw_line.to_string());
+            if line_closes_fence(raw_line, fence) {
+                open_fence = None;
             }
+            previous_was_empty = false;
+            continue;
         }
 
         // Check if inside a multi-line comment
@@ -113,23 +96,12 @@ pub fn format_source(source: &str) -> String {
         formatted_lines.push(format!("{}{}", indent, spaced));
         previous_was_empty = false;
 
-        let opens_heredoc = if let Some(idx) = spaced.rfind("```") {
-            let suffix = &spaced[idx + 3..];
-            suffix.chars().all(|c| c.is_ascii_alphabetic())
-        } else {
-            false
-        };
-        if opens_heredoc {
-            in_heredoc = true;
-            heredoc_indent_level = current_line_indent;
+        if let Some(fence) = unclosed_multiline_fence(&spaced) {
+            open_fence = Some(fence);
         }
 
         // Calculate net change in indentation level from this line
-        let (opens, closes, enters_comment, enters_string, delim) = if opens_heredoc {
-            (0, 0, false, false, '"')
-        } else {
-            scan_line_structural_tokens(&spaced)
-        };
+        let (opens, closes, enters_comment, enters_string, delim) = scan_line_structural_tokens(&spaced);
         if enters_comment {
             in_multiline_comment = true;
         }
@@ -165,6 +137,101 @@ pub fn format_source(source: &str) -> String {
     result
 }
 
+#[derive(Clone, Copy, PartialEq)]
+enum Fence {
+    Triple,
+    Ticks(usize),
+}
+
+fn find_fence_end(chars: &[char], content_start: usize, fence: Fence) -> Option<usize> {
+    let mut i = content_start;
+    match fence {
+        Fence::Triple => {
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    i += 2;
+                    continue;
+                }
+                if i + 2 < chars.len()
+                    && chars[i] == '"'
+                    && chars[i + 1] == '"'
+                    && chars[i + 2] == '"'
+                {
+                    return Some(i + 3);
+                }
+                i += 1;
+            }
+            None
+        }
+        Fence::Ticks(n) => {
+            while i < chars.len() {
+                if chars[i] == '`' {
+                    let mut k = 0;
+                    while i + k < chars.len() && chars[i + k] == '`' {
+                        k += 1;
+                    }
+                    if k == n {
+                        return Some(i + k);
+                    }
+                    i += k.max(1);
+                    continue;
+                }
+                i += 1;
+            }
+            None
+        }
+    }
+}
+
+fn unclosed_multiline_fence(line: &str) -> Option<Fence> {
+    let chars: Vec<char> = line.chars().collect();
+    let mut i = 0;
+    while i < chars.len() {
+        let c = chars[i];
+        if c == '"' && i + 2 < chars.len() && chars[i + 1] == '"' && chars[i + 2] == '"' {
+            if let Some(end) = find_fence_end(&chars, i + 3, Fence::Triple) {
+                i = end;
+                continue;
+            }
+            return Some(Fence::Triple);
+        }
+        if c == '`' {
+            let mut n = 0;
+            while i + n < chars.len() && chars[i + n] == '`' {
+                n += 1;
+            }
+            if let Some(end) = find_fence_end(&chars, i + n, Fence::Ticks(n)) {
+                i = end;
+                continue;
+            }
+            return Some(Fence::Ticks(n));
+        }
+        if c == '\'' || c == '"' {
+            let q = c;
+            i += 1;
+            while i < chars.len() {
+                if chars[i] == '\\' && i + 1 < chars.len() {
+                    i += 2;
+                    continue;
+                }
+                if chars[i] == q {
+                    i += 1;
+                    break;
+                }
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+    None
+}
+
+fn line_closes_fence(line: &str, fence: Fence) -> bool {
+    let chars: Vec<char> = line.chars().collect();
+    find_fence_end(&chars, 0, fence).is_some()
+}
+
 /// Count closing tokens `}`, `]`, `)` at the beginning of a line.
 fn count_leading_closes(line: &str) -> usize {
     let mut count = 0;
@@ -182,112 +249,9 @@ fn count_leading_closes(line: &str) -> usize {
     count
 }
 
-/// Ensures that heredoc / nowdoc blocks ```` ```<tag> ```` have:
-/// - A newline separation immediately following the opening tag.
-/// - A newline separation immediately preceding the closing delimiter ```` ``` ````.
+/// Multiline strings are left untouched. Heredoc rewriting has been removed.
 pub fn ensure_heredoc_newlines(source: &str) -> String {
-    let mut out = String::with_capacity(source.len() + 16);
-    let chars: Vec<char> = source.chars().collect();
-    let n = chars.len();
-    let mut i = 0;
-
-    let mut in_heredoc = false;
-    let mut in_str = false;
-    let mut str_delim = '"';
-
-    while i < n {
-        if in_heredoc {
-            if chars[i] == '`' && i + 2 < n && chars[i + 1] == '`' && chars[i + 2] == '`' {
-                if !out.ends_with('\n') {
-                    while out.ends_with(' ') || out.ends_with('\t') {
-                        out.pop();
-                    }
-                    out.push('\n');
-                }
-                out.push_str("```");
-                i += 3;
-                in_heredoc = false;
-                continue;
-            }
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-
-        if in_str {
-            out.push(chars[i]);
-            if chars[i] == '\\' && i + 1 < n {
-                i += 1;
-                out.push(chars[i]);
-            } else if chars[i] == str_delim {
-                in_str = false;
-            }
-            i += 1;
-            continue;
-        }
-
-        if (chars[i] == '/' && i + 1 < n && chars[i + 1] == '/') || chars[i] == '#' {
-            while i < n && chars[i] != '\n' {
-                out.push(chars[i]);
-                i += 1;
-            }
-            continue;
-        }
-
-        if chars[i] == '/' && i + 1 < n && chars[i + 1] == '*' {
-            out.push_str("/*");
-            i += 2;
-            while i < n {
-                if chars[i] == '*' && i + 1 < n && chars[i + 1] == '/' {
-                    out.push_str("*/");
-                    i += 2;
-                    break;
-                }
-                out.push(chars[i]);
-                i += 1;
-            }
-            continue;
-        }
-
-        if chars[i] == '"' || chars[i] == '\'' {
-            in_str = true;
-            str_delim = chars[i];
-            out.push(chars[i]);
-            i += 1;
-            continue;
-        }
-
-        if chars[i] == '`' && i + 2 < n && chars[i + 1] == '`' && chars[i + 2] == '`' {
-            out.push_str("```");
-            i += 3;
-            // Collect alphabetical tag
-            while i < n && chars[i].is_ascii_alphabetic() {
-                out.push(chars[i]);
-                i += 1;
-            }
-            // If not immediately at newline, skip horizontal spaces and insert newline
-            while i < n && (chars[i] == ' ' || chars[i] == '\t') {
-                i += 1;
-            }
-            if i < n && chars[i] == '\r' && i + 1 < n && chars[i + 1] == '\n' {
-                out.push('\r');
-                out.push('\n');
-                i += 2;
-            } else if i < n && chars[i] == '\n' {
-                out.push('\n');
-                i += 1;
-            } else {
-                out.push('\n');
-            }
-            in_heredoc = true;
-            continue;
-        }
-
-        out.push(chars[i]);
-        i += 1;
-    }
-
-    out
+    source.to_string()
 }
 
 /// Separates statements ending with semicolon `;` onto different lines if they are followed
@@ -300,22 +264,29 @@ pub fn split_statements_on_semicolons(source: &str) -> String {
 
     let mut in_str = false;
     let mut str_delim = '"';
-    let mut in_heredoc = false;
     let mut paren_depth: usize = 0;
 
     while i < n {
         let c = chars[i];
 
-        if in_heredoc {
-            output.push(c);
-            if c == '`' && i + 2 < n && chars[i + 1] == '`' && chars[i + 2] == '`' {
-                output.push(chars[i + 1]);
-                output.push(chars[i + 2]);
-                i += 3;
-                in_heredoc = false;
-                continue;
+        if !in_str && c == '"' && i + 2 < n && chars[i + 1] == '"' && chars[i + 2] == '"' {
+            let end = find_fence_end(&chars, i + 3, Fence::Triple).unwrap_or(n);
+            for ch in &chars[i..end] {
+                output.push(*ch);
             }
-            i += 1;
+            i = end;
+            continue;
+        }
+        if !in_str && c == '`' {
+            let mut k = 0;
+            while i + k < n && chars[i + k] == '`' {
+                k += 1;
+            }
+            let end = find_fence_end(&chars, i + k, Fence::Ticks(k)).unwrap_or(n);
+            for ch in &chars[i..end] {
+                output.push(*ch);
+            }
+            i = end;
             continue;
         }
 
@@ -329,17 +300,6 @@ pub fn split_statements_on_semicolons(source: &str) -> String {
                 in_str = false;
             }
             i += 1;
-            continue;
-        }
-
-        if c == '`' && i + 2 < n && chars[i + 1] == '`' && chars[i + 2] == '`' {
-            output.push_str("```");
-            i += 3;
-            while i < n && chars[i].is_ascii_alphabetic() {
-                output.push(chars[i]);
-                i += 1;
-            }
-            in_heredoc = true;
             continue;
         }
 
@@ -645,8 +605,10 @@ fn scan_line_structural_tokens(line: &str) -> (usize, usize, bool, bool, char) {
             continue;
         }
 
-        // Heredoc opens or closes
-        if c == '`' && chars.peek() == Some(&'`') {
+        if c == '"' && chars.peek() == Some(&'"') {
+            break;
+        }
+        if c == '`' {
             break;
         }
 
@@ -693,12 +655,34 @@ fn format_line_spacing(line: &str) -> String {
             continue;
         }
 
-        if c == '`' && i + 2 < n && chars[i + 1] == '`' && chars[i + 2] == '`' {
-            output.push_str(&line[i..]);
-            break;
+        if c == '"' && i + 2 < n && chars[i + 1] == '"' && chars[i + 2] == '"' {
+            let end = find_fence_end(&chars, i + 3, Fence::Triple).unwrap_or(n);
+            for ch in &chars[i..end] {
+                output.push(*ch);
+            }
+            if end == n {
+                break;
+            }
+            i = end;
+            continue;
+        }
+        if c == '`' {
+            let mut k = 0;
+            while i + k < n && chars[i + k] == '`' {
+                k += 1;
+            }
+            let end = find_fence_end(&chars, i + k, Fence::Ticks(k)).unwrap_or(n);
+            for ch in &chars[i..end] {
+                output.push(*ch);
+            }
+            if end == n {
+                break;
+            }
+            i = end;
+            continue;
         }
 
-        if c == '"' || c == '\'' || c == '`' {
+        if c == '"' || c == '\'' {
             in_str = true;
             str_delim = c;
             output.push(c);
@@ -1175,27 +1159,21 @@ fn wrap_control_conditions(source: &str) -> String {
     let mut output_lines = Vec::new();
     let lines: Vec<&str> = source.lines().collect();
     let mut in_multiline_comment = false;
-    let mut in_heredoc = false;
+    let mut open_fence: Option<Fence> = None;
 
     for line in lines {
         let trimmed = line.trim();
 
-        if in_heredoc {
-            if trimmed.starts_with("```") {
-                in_heredoc = false;
+        if let Some(fence) = open_fence {
+            if line_closes_fence(line, fence) {
+                open_fence = None;
             }
             output_lines.push(line.to_string());
             continue;
         }
 
-        let opens_heredoc = if let Some(idx) = trimmed.rfind("```") {
-            let suffix = &trimmed[idx + 3..];
-            suffix.chars().all(|c| c.is_ascii_alphabetic())
-        } else {
-            false
-        };
-        if opens_heredoc {
-            in_heredoc = true;
+        if let Some(fence) = unclosed_multiline_fence(line) {
+            open_fence = Some(fence);
             output_lines.push(line.to_string());
             continue;
         }
@@ -1610,29 +1588,23 @@ fn move_trailing_operators(source: &str) -> String {
     let mut lines: Vec<String> = source.lines().map(|s| s.to_string()).collect();
     let n = lines.len();
     let mut in_multiline_comment = false;
-    let mut in_heredoc = false;
+    let mut open_fence: Option<Fence> = None;
 
     let mut i = 0;
     while i < n {
         let line = lines[i].clone();
         let trimmed = line.trim();
 
-        if in_heredoc {
-            if trimmed.starts_with("```") {
-                in_heredoc = false;
+        if let Some(fence) = open_fence {
+            if line_closes_fence(&line, fence) {
+                open_fence = None;
             }
             i += 1;
             continue;
         }
 
-        let opens_heredoc = if let Some(idx) = trimmed.rfind("```") {
-            let suffix = &trimmed[idx + 3..];
-            suffix.chars().all(|c| c.is_ascii_alphabetic())
-        } else {
-            false
-        };
-        if opens_heredoc {
-            in_heredoc = true;
+        if let Some(fence) = unclosed_multiline_fence(&line) {
+            open_fence = Some(fence);
             i += 1;
             continue;
         }
@@ -1891,7 +1863,7 @@ fn insert_missing_semicolons(source: &str) -> String {
     let mut bracket_depth: isize = 0;
     let mut in_multiline_comment = false;
     let mut in_multiline_string = false;
-    let mut in_heredoc = false;
+    let mut open_fence: Option<Fence> = None;
     let mut str_delim = '"';
 
     for i in 0..n {
@@ -1903,25 +1875,16 @@ fn insert_missing_semicolons(source: &str) -> String {
             continue;
         }
 
-        if in_heredoc {
-            if trimmed.starts_with("```") {
-                in_heredoc = false;
-            } else {
-                result_lines.push(raw_line.to_string());
-                continue;
+        if let Some(fence) = open_fence {
+            if line_closes_fence(raw_line, fence) {
+                open_fence = None;
             }
-        } else {
-            let opens_heredoc = if let Some(idx) = trimmed.rfind("```") {
-                let suffix = &trimmed[idx + 3..];
-                suffix.chars().all(|c| c.is_ascii_alphabetic())
-            } else {
-                false
-            };
-            if opens_heredoc {
-                in_heredoc = true;
-                result_lines.push(raw_line.to_string());
-                continue;
-            }
+            result_lines.push(raw_line.to_string());
+            continue;
+        } else if let Some(fence) = unclosed_multiline_fence(raw_line) {
+            open_fence = Some(fence);
+            result_lines.push(raw_line.to_string());
+            continue;
         }
 
         if in_multiline_comment {
