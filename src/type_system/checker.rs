@@ -3374,6 +3374,12 @@ impl TypeChecker {
 
                 let callee_ty = self.infer_expr(callee, env, ctx, None)?;
                 let ret_ty = match callee_ty {
+                    RhpType::String => {
+                        return Err(TypeError::new(
+                            TypeErrorKind::DynamicCallForbidden,
+                            expr.span,
+                        ));
+                    }
                     RhpType::Callable {
                         return_type: Some(r),
                         ..
@@ -3405,6 +3411,22 @@ impl TypeChecker {
                         RhpType::Dynamic
                     }
                 };
+                if let ExprKind::Ident(ref fn_ident) = callee.kind {
+                    if matches!(fn_ident.name, "call_user_func" | "call_user_func_array") {
+                        if let Some(first_arg) = args.first() {
+                            let arg0_ty = self.infer_expr(&first_arg.value, env, ctx, None)?;
+                            if matches!(arg0_ty, RhpType::String) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::StringCallbackForbidden {
+                                        function_name: fn_ident.name.to_string(),
+                                        callback_name: extract_string_literal_preview(&first_arg.value),
+                                    },
+                                    first_arg.span,
+                                ));
+                            }
+                        }
+                    }
+                }
                 ret_ty
             }
 
@@ -3424,6 +3446,9 @@ impl TypeChecker {
                 // 1. Check if calling a built-in Static Facade (`Arr`, `Str`, `Int`, `Float`, `Future`, `Sys`, `phpFun`, etc.)
                 if is_static_facade(&resolved_target) {
                     let arg_types = self.infer_arguments(args, env, ctx, None)?;
+                    if matches!(resolved_target.as_str(), "phpFun" | "Arr") {
+                        check_facade_string_callback(method.name, args, &arg_types)?;
+                    }
                     resolve_facade_static_call(
                         &resolved_target,
                         method.name,
@@ -3499,6 +3524,15 @@ impl TypeChecker {
                             None
                         };
                         arg_types.push(self.infer_expr(&arg.value, env, ctx, hints)?);
+                    }
+                    if let (Some(first_arg), Some(RhpType::String)) = (args.first(), arg_types.first()) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::StringCallbackForbidden {
+                                function_name: method.name.to_string(),
+                                callback_name: extract_string_literal_preview(&first_arg.value),
+                            },
+                            first_arg.span,
+                        ));
                     }
                     if let Some(fluent_ret) =
                         resolve_builtin_fluent_method(&base_obj_ty, method.name, &arg_types)
@@ -4736,6 +4770,40 @@ fn call_target_name(expr: &Expr<'_>) -> String {
         ExprKind::Grouping(inner) => call_target_name(inner),
         _ => "void".to_string(),
     }
+}
+
+fn extract_string_literal_preview(expr: &Expr<'_>) -> String {
+    match &expr.kind {
+        ExprKind::Literal(crate::ast::expr::Literal::String { value, .. }) => value.to_string(),
+        _ => "<string>".to_string(),
+    }
+}
+
+fn check_facade_string_callback(
+    method_name: &str,
+    args: &[crate::ast::expr::Argument<'_>],
+    arg_types: &[RhpType],
+) -> Result<(), TypeError> {
+    let cb_indices: &[usize] = match method_name {
+        "array_map" | "map" => &[0, 1],
+        "array_filter" | "filter" => &[0, 1],
+        "usort" | "uasort" | "uksort" | "sortBy" | "array_walk" | "array_walk_recursive"
+        | "each" | "array_reduce" | "reduce" => &[1],
+        "call_user_func" | "call_user_func_array" => &[0],
+        _ => &[],
+    };
+    for &idx in cb_indices {
+        if let (Some(arg), Some(RhpType::String)) = (args.get(idx), arg_types.get(idx)) {
+            return Err(TypeError::new(
+                TypeErrorKind::StringCallbackForbidden {
+                    function_name: method_name.to_string(),
+                    callback_name: extract_string_literal_preview(&arg.value),
+                },
+                arg.span,
+            ));
+        }
+    }
+    Ok(())
 }
 
 fn keyed_literal_kind(elements: &[crate::ast::expr::ArrayElement<'_>]) -> KeyedLiteral {

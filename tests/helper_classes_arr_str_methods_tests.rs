@@ -438,7 +438,7 @@ fn test_string_non_static_helpers_and_regex_class() {
 
         // Helper function strpos
         $sp_quick = strpos($text, "quick"); // pos 4
-        $sp_none = strpos($text, "unicorn"); // null
+        $sp_none = strpos($text, "unicorn"); // false
         $sp_offset = strpos($text, "the", 20); // pos 31
 
         // 5. ->testRegex(regex)
@@ -498,7 +498,7 @@ fn test_string_non_static_helpers_and_regex_class() {
 
         // Helper function strpos
         assert_eq!(b[12], PhpValue::Int(4));
-        assert_eq!(b[13], PhpValue::Null);
+        assert_eq!(b[13], PhpValue::Bool(false));
         assert_eq!(b[14], PhpValue::Int(31));
 
         // testRegex

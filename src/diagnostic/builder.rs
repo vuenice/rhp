@@ -719,6 +719,7 @@ pub fn type_error_to_code_and_message(kind: &TypeErrorKind) -> (String, String) 
         TypeErrorKind::RequiredParameterAfterOptional { .. } => "RHP0230",
         TypeErrorKind::CannotSkipRequiredParameter { .. } => "RHP0231",
         TypeErrorKind::VoidAssignment { .. } => "RHP0232",
+        TypeErrorKind::DynamicCallForbidden | TypeErrorKind::StringCallbackForbidden { .. } => "RHP0100",
         TypeErrorKind::Custom { .. } => "RHP0100",
     };
 

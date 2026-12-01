@@ -293,6 +293,10 @@ pub static NATIVE_FACADES: &[FacadeInfo] = &[
         "Semaphore",
         "Concurrency permit coordinator facade (create, with, run, available)",
     ),
+    FacadeInfo::native(
+        "RegexMatch",
+        "Fluent regex match extraction facade (get, first, start, end)",
+    ),
 ];
 
 /// Reserved global helper intrinsics that the Pratt parser statically rewrites
@@ -542,9 +546,9 @@ pub static LEGACY_PHP_FUNCTIONS: &[LegacyPhpFunctionMapping] = &[
     },
     LegacyPhpFunctionMapping {
         php_name: "implode",
-        rhp_facade: "Str",
-        rhp_method: "join",
-        rhp_signature: "Str::join(string $separator, array $array): string",
+        rhp_facade: "phpFun",
+        rhp_method: "implode",
+        rhp_signature: "phpFun::implode(string|array $separator, array? $array = null): string",
     },
     LegacyPhpFunctionMapping {
         php_name: "explode",
@@ -725,8 +729,8 @@ pub static LEGACY_PHP_FUNCTIONS: &[LegacyPhpFunctionMapping] = &[
     LegacyPhpFunctionMapping {
         php_name: "file_get_contents",
         rhp_facade: "File",
-        rhp_method: "read",
-        rhp_signature: "File::read(string $path): string",
+        rhp_method: "getContent",
+        rhp_signature: "File::getContent(string $path, bool $use_include_path = false, mixed $context = null, int $offset = 0, int? $length = null): string|false",
     },
     LegacyPhpFunctionMapping {
         php_name: "file_put_contents",
@@ -1476,7 +1480,7 @@ pub static LEGACY_PHP_FUNCTIONS: &[LegacyPhpFunctionMapping] = &[
         php_name: "dirname",
         rhp_facade: "Path",
         rhp_method: "dirname",
-        rhp_signature: "Path::dirname(string $path): string",
+        rhp_signature: "Path::dirname(string $path, int $levels = 1): string",
     },
     LegacyPhpFunctionMapping {
         php_name: "basename",
@@ -1594,39 +1598,39 @@ pub static LEGACY_PHP_FUNCTIONS: &[LegacyPhpFunctionMapping] = &[
     },
     LegacyPhpFunctionMapping {
         php_name: "setrawcookie",
-        rhp_facade: "phpFun",
-        rhp_method: "setrawcookie",
-        rhp_signature: "phpFun::setrawcookie(string $name, string $value = '', int|array $expires_or_options = 0, string $path = '', string $domain = '', bool $secure = false, bool $httponly = false): bool",
+        rhp_facade: "Response",
+        rhp_method: "rawCookie",
+        rhp_signature: "Response::rawCookie(string $name, string $value = '', int|array $expires_or_options = 0, string $path = '', string $domain = '', bool $secure = false, bool $httponly = false): bool",
     },
     LegacyPhpFunctionMapping {
         php_name: "header",
-        rhp_facade: "phpFun",
+        rhp_facade: "Response",
         rhp_method: "header",
-        rhp_signature: "phpFun::header(string $header, bool $replace = true, int $response_code = 0): void",
+        rhp_signature: "Response::header(string $header, bool|string $replace_or_value = true, int $response_code = 0): mixed",
     },
     LegacyPhpFunctionMapping {
         php_name: "header_remove",
-        rhp_facade: "phpFun",
-        rhp_method: "header_remove",
-        rhp_signature: "phpFun::header_remove(string? $name = null): void",
+        rhp_facade: "Response",
+        rhp_method: "withoutHeader",
+        rhp_signature: "Response::withoutHeader(string? $name = null): void",
     },
     LegacyPhpFunctionMapping {
         php_name: "headers_sent",
-        rhp_facade: "phpFun",
-        rhp_method: "headers_sent",
-        rhp_signature: "phpFun::headers_sent(): bool",
+        rhp_facade: "Response",
+        rhp_method: "headerSent",
+        rhp_signature: "Response::headerSent(): bool",
     },
     LegacyPhpFunctionMapping {
         php_name: "headers_list",
-        rhp_facade: "phpFun",
-        rhp_method: "headers_list",
-        rhp_signature: "phpFun::headers_list(): array",
+        rhp_facade: "Response",
+        rhp_method: "headers",
+        rhp_signature: "Response::headers(): array",
     },
     LegacyPhpFunctionMapping {
         php_name: "http_response_code",
-        rhp_facade: "phpFun",
-        rhp_method: "http_response_code",
-        rhp_signature: "phpFun::http_response_code(int? $response_code = null): int|bool",
+        rhp_facade: "Response",
+        rhp_method: "status",
+        rhp_signature: "Response::status(int? $response_code = null): int",
     },
 ];
 
