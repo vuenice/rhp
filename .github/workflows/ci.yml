@@ -48,8 +48,22 @@ jobs:
             librsvg2-dev \
             libxdo-dev
 
-      - name: Run RHP Language Engine Tests
+      - name: Run RHP Language Engine Tests (Full Suite)
+        if: runner.os == 'Linux'
         run: cargo test --verbose
+
+      - name: Run RHP Language Engine Tests (macOS Smoke & OS-Specific)
+        if: runner.os == 'macOS'
+        run: |
+          cargo test --verbose \
+            --test cli_run_tests \
+            --test file_mode_mkdir_tests \
+            --test file_temporary_helpers_tests \
+            --test path_socket_binary_facade_tests \
+            --test sys_env_and_os_env_tests \
+            --test sys_stat_cache_disk_metrics_tests \
+            --test rhpm_supervisor_lifecycle_tests \
+            --test jit_integration_tests
 
       - name: Run RHP Playground Tests
         run: |
