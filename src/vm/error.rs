@@ -196,6 +196,11 @@ pub enum RuntimeErrorKind {
     #[error("Die({0})")]
     Die(i32),
 
+    /// Development stop used by `Sys::halt()` and `dd()` (dump and halt).
+    /// Flushes output, skips shutdown, and is not catchable.
+    #[error("Halt")]
+    Halt,
+
     #[error("Fatal Error: Loop exceeded hard limit of {limit} iterations in Dev Mode (at ip={header_ip}). Ensure loop termination condition or run in production mode with cooperative preemption.")]
     InfiniteLoopLimitExceeded { limit: u64, header_ip: u32 },
 

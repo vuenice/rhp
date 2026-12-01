@@ -296,9 +296,9 @@ pub static NATIVE_FACADES: &[FacadeInfo] = &[
 ];
 
 /// Reserved global helper intrinsics that the Pratt parser statically rewrites
-/// directly into `Sys::<name>(args)` in the AST (`Sys::env()`, `Sys::print()`, `Sys::echo()`, `Sys::println()`, `Sys::dd()`, `Sys::print_r()`, `Sys::dump()`, `Sys::isset()`, `Sys::empty()`, `Sys::exit()`).
+/// directly into a facade call (`Sys::env()`, `Debug::print()`, `Debug::println()`, `Debug::dd()`, `Sys::print_r()`, `Sys::dump()`, `Sys::isset()`, `Sys::empty()`, `Sys::exit()`).
 pub static RESERVED_INTRINSICS: &[&str] = &[
-    "env", "os_env", "osEnv", "print", "println", "echo", "dd", "print_r", "var_dump", "dump", "isset", "empty",
+    "env", "os_env", "osEnv", "print", "println", "dd", "print_r", "var_dump", "dump", "isset", "empty",
     "exit", "die", "register_shutdown_function",
     "set_error_handler", "restore_error_handler", "set_exception_handler", "restore_exception_handler",
     "trigger_error",

@@ -839,7 +839,8 @@ pub fn resolve_facade_static_call(
             _ => Ok(RhpType::Void),
         },
         "Sys" => match method {
-            "print" | "echo" | "dd" | "dump" | "clearstatcache" | "clearStatCache" | "registerShutdownFunction" | "register_shutdown_function" | "usleep" => Ok(RhpType::Void),
+            "dump" | "clearstatcache" | "clearStatCache" | "registerShutdownFunction" | "register_shutdown_function" | "usleep" => Ok(RhpType::Void),
+            "halt" => Ok(RhpType::Never),
             "print_r" => Ok(RhpType::Mixed),
             "env" | "osEnv" | "os_env" => Ok(RhpType::Mixed),
             "os" | "version" => Ok(RhpType::String),
@@ -926,7 +927,7 @@ pub fn resolve_facade_static_call(
             _ => Ok(RhpType::Mixed),
         },
         "Debug" => match method {
-            "dump" => Ok(RhpType::Void),
+            "dump" | "print" | "println" => Ok(RhpType::Void),
             "dd" => Ok(RhpType::Never),
             "format" | "type" => Ok(RhpType::String),
             _ => Ok(RhpType::Mixed),

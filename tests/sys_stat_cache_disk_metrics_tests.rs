@@ -16,7 +16,7 @@ fn test_clearstatcache_facade_and_procedural() {
         clearstatcache(true, "bar.txt");
         File::clearStatCache();
 
-        echo "CLEARED";
+        print("CLEARED");
     "#;
 
     let (vm, val) = run_source_with_vm(source).expect("Execution should succeed");
@@ -40,13 +40,13 @@ fn test_disk_free_space_facade_and_procedural() {
         $is_float1 = Validate::float($free1);
         $is_positive = $free1 > 0.0;
 
-        echo $is_float1 ? "F" : "X";
-        echo $is_positive ? "P" : "X";
-        echo $free2 > 0.0 ? "2" : "X";
-        echo $free3 > 0.0 ? "3" : "X";
-        echo $free4 > 0.0 ? "4" : "X";
-        echo $free5 > 0.0 ? "5" : "X";
-        echo $free6 > 0.0 ? "6" : "X";
+        print($is_float1 ? "F" : "X");
+        print($is_positive ? "P" : "X");
+        print($free2 > 0.0 ? "2" : "X");
+        print($free3 > 0.0 ? "3" : "X");
+        print($free4 > 0.0 ? "4" : "X");
+        print($free5 > 0.0 ? "5" : "X");
+        print($free6 > 0.0 ? "6" : "X");
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("disk_free_space should succeed");
@@ -64,11 +64,11 @@ fn test_disk_total_space_facade_and_procedural() {
         $is_float1 = Validate::float($total1);
         $is_positive = $total1 > 0.0;
 
-        echo $is_float1 ? "F" : "X";
-        echo $is_positive ? "P" : "X";
-        echo $total2 > 0.0 ? "2" : "X";
-        echo $total3 > 0.0 ? "3" : "X";
-        echo $total4 > 0.0 ? "4" : "X";
+        print($is_float1 ? "F" : "X");
+        print($is_positive ? "P" : "X");
+        print($total2 > 0.0 ? "2" : "X");
+        print($total3 > 0.0 ? "3" : "X");
+        print($total4 > 0.0 ? "4" : "X");
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("disk_total_space should succeed");
@@ -82,7 +82,7 @@ fn test_disk_space_total_vs_free_relation() {
         $free = Sys::disk_free_space(".");
 
         $valid_relation = $total >= $free && $free > 0.0;
-        echo $valid_relation ? "VALID" : "INVALID";
+        print($valid_relation ? "VALID" : "INVALID");
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("relation check should succeed");
@@ -97,10 +97,10 @@ fn test_disk_space_invalid_paths() {
         $f_empty = Sys::disk_free_space("");
         $t_empty = Sys::disk_total_space("");
 
-        echo $f_invalid == false ? "1" : "0";
-        echo $t_invalid == false ? "1" : "0";
-        echo $f_empty == false ? "1" : "0";
-        echo $t_empty == false ? "1" : "0";
+        print($f_invalid == false ? "1" : "0");
+        print($t_invalid == false ? "1" : "0");
+        print($f_empty == false ? "1" : "0");
+        print($t_empty == false ? "1" : "0");
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("invalid paths should return false");

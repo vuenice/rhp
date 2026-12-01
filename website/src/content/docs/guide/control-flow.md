@@ -148,7 +148,7 @@ For dictionaries (`dict`), `foreach` drives a zero-allocation streaming iterator
 // Iterating over a list (sequential 0-based index)
 list $users = ['Alice', 'Bob', 'Charlie'];
 foreach ($users as $index => $name) {
-    Sys::print("[{}]: {}", $index, $name);
+    println("[{}]: {}", $index, $name);
 }
 
 // Iterating over an ordered dictionary (strict insertion order preserved)
@@ -158,7 +158,7 @@ dict $meta = [
     'cluster' => 'k8s-prod',
 ];
 foreach ($meta as $key => $value) {
-    Sys::print("{} => {}", $key, (string)$value);
+    println("{} => {}", $key, (string)$value);
 }
 ```
 

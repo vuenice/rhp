@@ -1176,7 +1176,7 @@ impl<'a> IrLowerer<'a> {
                     for expr in exprs {
                         args.push(crate::ast::expr::Argument::new(expr.clone(), expr.span));
                     }
-                    let call = Expr::static_call("Sys", "echo", args, stmt.span, stmt.span);
+                    let call = Expr::static_call("Debug", "print", args, stmt.span, stmt.span);
                     self.lower_expr(b, &call, None)?;
                 } else {
                     for expr in exprs {

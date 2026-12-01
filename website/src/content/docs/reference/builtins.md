@@ -7,21 +7,19 @@ order: 3
 
 ## Reserved Compiler Intrinsics
 
-To eliminate global namespace pollution while preserving convenient developer shorthand, the Pratt parser automatically intercepts reserved intrinsics and lowers them to static `Sys::*` facade calls:
+The Pratt parser lowers reserved output intrinsics to the `Debug` facade:
 
 | Shorthand Call | Lowered AST Node | Description |
 | :--- | :--- | :--- |
-| `echo("text", ...$args)` | `Sys::echo("text", ...$args)` | Directly compiles to Rust `print!()` (stdout without trailing newline) |
-| `print("text", ...$args)` | `Sys::print("text", ...$args)` | Directly compiles to Rust `println!()` (stdout WITH trailing newline `\n`) |
-| `env('KEY', 'default')` | `Sys::env('KEY', 'default')` | Read system environment variable (`$_ENV` is not supported) |
-| `dump($val1, $val2)` | `Debug::dump($val1, $val2)` | Pretty print values for human inspection |
-| `dd($val1, $val2)` | `Debug::dd($val1, $val2)` | Pretty print values and terminate execution |
+| `print("text", ...$args)` | `Debug::print("text", ...$args)` | Rust `print!()` (no trailing newline) |
+| `println("text", ...$args)` | `Debug::println("text", ...$args)` | Rust `println!()` (trailing newline) |
+| `env('KEY', 'default')` | `Sys::env('KEY', 'default')` | Read an environment variable (`$_ENV` is not supported) |
+| `dump($val1, $val2)` | `Debug::dump($val1, $val2)` | Pretty-print values and continue |
+| `dd($val1, $val2)` | `Debug::dd($val1, $val2)` | Dump and halt: pretty-print, then `Sys::halt()` |
 
-> **Formatting Engine & Parameters:**
-> Both `Sys::echo` and `Sys::print` directly map to Rust function calls (`print!` and `println!`) with function parameters passed as-is. RHP does **not** support C-style formatting (`%d`, `%s`, `%f`, `%x`, etc.). Use native Rust placeholders such as `{}`, `{:.2}` (floating-point precision), `{:05}` (zero padding), `{:x}` (hexadecimal), and `{:b}` (binary).
+> **Formatting:** `print` and `println` pass arguments through to Rust `print!` and `println!`. C-style specifiers (`%d`, `%s`, `%f`) are not supported. Use `{}`, `{:.2}`, `{:05}`, `{:x}`, and `{:b}`.
 >
-> **Note on `Sys::println`:**
-> There is **no** `Sys::println` function in RHP. Only `echo` (inline, no newline) and `print` (with trailing newline) exist in the language and via the `Sys` facade (`Sys::echo` and `Sys::print`). Calling `Sys::println(...)` produces an `UndefinedFacadeMethod` error.
+> **`dd` means dump and halt.** It does not call `die()`. `Sys::halt()` flushes output, skips shutdown, and exits with code 1.
 
 ---
 

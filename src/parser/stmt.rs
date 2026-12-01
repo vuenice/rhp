@@ -858,35 +858,14 @@ impl<'s> CombinatorStream<'s> {
             }
         }
 
-        // 18. Echo statement or echo(...) / echo!(...) invocation
+        // 18. `echo` was removed. Output is print() / println().
         if self.matches(&Token::Echo) {
-            if self.check(&Token::Bang) {
-                self.advance(); // consume '!'
-                let open_paren = self.expect(Token::OpenParen)?;
-                let args = self.parse_call_arguments()?;
-                let close_paren = self.expect(Token::CloseParen)?;
-                self.expect_statement_terminator()?;
-                let span = start_span.merge(close_paren.span);
-                let call_expr = Expr::static_call("Sys", "echo", args, open_paren.span, span);
-                return Ok(Stmt::new(StmtKind::Expr(call_expr), span));
-            }
-            if self.check(&Token::OpenParen) {
-                let open_paren = self.advance().unwrap();
-                let args = self.parse_call_arguments()?;
-                let close_paren = self.expect(Token::CloseParen)?;
-                self.expect_statement_terminator()?;
-                let span = start_span.merge(close_paren.span);
-                let call_expr = Expr::static_call("Sys", "echo", args, open_paren.span, span);
-                return Ok(Stmt::new(StmtKind::Expr(call_expr), span));
-            }
-            let exprs = self.separated_by(
-                |s| s.parse_expr_lowest(),
-                Token::Comma,
-                &Token::SemiColon,
-            )?;
-            self.expect_statement_terminator()?;
-            let span = start_span.merge(self.current_span());
-            return Ok(Stmt::new(StmtKind::Echo(exprs), span));
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: "echo was removed. Use print() for output without a newline, or println() to add one.".to_string(),
+                },
+                start_span,
+            ));
         }
 
         // 18. Defer statement. `defer(...)` is the Future::defer call, not a statement.

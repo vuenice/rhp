@@ -1125,6 +1125,12 @@ fn handle_run_script(sub_args: &[String], mode: RunMode) {
                     let _ = std::io::stderr().flush();
                     process::exit(code);
                 }
+                if matches!(rt_err.kind, rhp::RuntimeErrorKind::Halt) {
+                    use std::io::Write;
+                    let _ = std::io::stdout().flush();
+                    let _ = std::io::stderr().flush();
+                    process::exit(1);
+                }
                 if let rhp::RuntimeErrorKind::UncaughtExceptionHandled { .. } = rt_err.kind {
                     use std::io::Write;
                     let _ = std::io::stdout().flush();

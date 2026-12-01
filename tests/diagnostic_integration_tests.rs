@@ -301,7 +301,7 @@ fn test_c_style_for_emits_rhp0403() {
     assert_eq!(warning.level, DiagnosticLevel::Warning);
     assert_eq!(warning.message, C_STYLE_FOR_DEPRECATION);
 
-    let for_in = "for ($name in $users) {\n    echo $name;\n}\n";
+    let for_in = "for ($name in $users) {\n    print($name);\n}\n";
     let for_in_diags = check_source(for_in, "loop.rhp", 10);
     assert!(
         for_in_diags.iter().all(|d| d.code != "RHP0403"),
