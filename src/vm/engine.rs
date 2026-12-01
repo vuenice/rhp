@@ -3005,7 +3005,20 @@ impl VM {
                         ));
                     }
                     let flat_args = Self::flatten_positional_args(&staged);
-                    let res = match self.exec_facade_call(&facade_name, &method_name, &flat_args, span) {
+                    let call_result = if facade_name == "Str" && method_name == "replaceWithCount" {
+                        match crate::vm::facade::str_replace_with_count(&flat_args) {
+                            Ok((replaced, count)) => {
+                                if let Some(reg) = staged.get(3).and_then(|a| a.caller_reg) {
+                                    self.registers[reg] = PhpValue::Int(count);
+                                }
+                                Ok(PhpValue::string(replaced))
+                            }
+                            Err(kind) => Err(self.make_error(kind, span)),
+                        }
+                    } else {
+                        self.exec_facade_call(&facade_name, &method_name, &flat_args, span)
+                    };
+                    let res = match call_result {
                         Ok(v) => v,
                         Err(err) => {
                             if matches!(err.kind, RuntimeErrorKind::Exit(_) | RuntimeErrorKind::Die(_) | RuntimeErrorKind::Halt) {
@@ -10841,6 +10854,73 @@ impl VM {
             ("Collection" | "Illuminate\\Support\\Collection", "getIterator") => {
                 let items = if let PhpValue::Object(o) = receiver {
                     o.borrow().get_property("items").cloned().unwrap_or_else(|| PhpValue::list(vec![]))
+                } else {
+                    PhpValue::list(vec![])
+                };
+                let mut iter_obj = VmObject::new("ArrayIterator");
+                iter_obj.set_property("items", items);
+                iter_obj.set_property("cursor", PhpValue::Int(0));
+                Ok(PhpValue::object(iter_obj))
+            }
+            ("RegexMatch", "start") => {
+                if let PhpValue::Object(o) = receiver {
+                    let offset = args.first().and_then(|v| v.to_i64()).unwrap_or(0);
+                    let mut b = o.borrow_mut();
+                    b.set_property("__start", PhpValue::Int(offset));
+                    let subject = b.get_property("__subject").map(|v| v.to_php_string()).unwrap_or_default();
+                    let pattern = b.get_property("__pattern").map(|v| v.to_php_string()).unwrap_or_default();
+                    let end_opt = b.get_property("__end").and_then(|v| if v.is_null() { None } else { v.to_i64() });
+                    let matches = crate::vm::facade::regex_match_eval(&subject, &pattern, offset, end_opt)
+                        .map_err(|kind| self.make_error(kind, span))?;
+                    b.set_property("matches", PhpValue::list(matches));
+                }
+                Ok(receiver.clone())
+            }
+            ("RegexMatch", "end") => {
+                if let PhpValue::Object(o) = receiver {
+                    let mut b = o.borrow_mut();
+                    let end_opt = args.first().and_then(|v| if v.is_null() { None } else { v.to_i64() });
+                    if let Some(e) = end_opt {
+                        b.set_property("__end", PhpValue::Int(e));
+                    }
+                    let subject = b.get_property("__subject").map(|v| v.to_php_string()).unwrap_or_default();
+                    let pattern = b.get_property("__pattern").map(|v| v.to_php_string()).unwrap_or_default();
+                    let start = b.get_property("__start").and_then(|v| v.to_i64()).unwrap_or(0);
+                    let final_end = end_opt.or_else(|| b.get_property("__end").and_then(|v| if v.is_null() { None } else { v.to_i64() }));
+                    let matches = crate::vm::facade::regex_match_eval(&subject, &pattern, start, final_end)
+                        .map_err(|kind| self.make_error(kind, span))?;
+                    b.set_property("matches", PhpValue::list(matches.clone()));
+                    return Ok(PhpValue::list(matches));
+                }
+                Ok(PhpValue::list(vec![]))
+            }
+            ("RegexMatch", "all" | "matches") => {
+                if let PhpValue::Object(o) = receiver {
+                    if let Some(m) = o.borrow().get_property("matches") {
+                        return Ok(m.clone());
+                    }
+                }
+                Ok(PhpValue::list(vec![]))
+            }
+            ("RegexMatch", "first") => {
+                if let PhpValue::Object(o) = receiver {
+                    if let Some(PhpValue::List(l)) = o.borrow().get_property("matches") {
+                        return Ok(l.borrow().first().cloned().unwrap_or(PhpValue::Null));
+                    }
+                }
+                Ok(PhpValue::Null)
+            }
+            ("RegexMatch", "count") => {
+                if let PhpValue::Object(o) = receiver {
+                    if let Some(PhpValue::List(l)) = o.borrow().get_property("matches") {
+                        return Ok(PhpValue::Int(l.borrow().len() as i64));
+                    }
+                }
+                Ok(PhpValue::Int(0))
+            }
+            ("RegexMatch", "getIterator") => {
+                let items = if let PhpValue::Object(o) = receiver {
+                    o.borrow().get_property("matches").cloned().unwrap_or_else(|| PhpValue::list(vec![]))
                 } else {
                     PhpValue::list(vec![])
                 };

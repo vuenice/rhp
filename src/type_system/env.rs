@@ -407,7 +407,7 @@ pub fn resolve_facade_static_call(
             }
             "from" => Ok(RhpType::String),
             "upperCase" | "lowerCase" | "camelCase" | "pascalCase" | "snakeCase"
-            | "trim" | "ltrim" | "rtrim" | "slice" | "substr" | "take" | "takeLast" | "replace" | "join"
+            | "trim" | "ltrim" | "rtrim" | "slice" | "substr" | "take" | "takeLast" | "replace" | "replaceWithCount"
             | "format" => {
                 check_arg_type(
                     &format!("Str::{}", method),
@@ -449,10 +449,16 @@ pub fn resolve_facade_static_call(
             _ => Ok(RhpType::Dynamic),
         },
 
+        "RegexMatch" => match method {
+            "get" => Ok(RhpType::Class("RegexMatch".to_string())),
+            "first" => Ok(RhpType::Nullable(Box::new(RhpType::String))),
+            _ => Ok(RhpType::Dynamic),
+        },
+
         "File" => match method {
-            "read" => {
+            "read" | "getContent" | "get_content" => {
                 check_arg_type(
-                    "File::read",
+                    &format!("File::{}", method),
                     "$path",
                     1,
                     arg_types.first(),
@@ -814,7 +820,8 @@ pub fn resolve_facade_static_call(
                 Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Mixed))))
             }
             "header" => Ok(RhpType::Mixed),
-            "clear" => Ok(RhpType::Void),
+            "withoutHeader" | "without_header" | "clear" => Ok(RhpType::Void),
+            "headerSent" | "header_sent" | "headersSent" | "rawCookie" | "raw_cookie" => Ok(RhpType::Bool),
             _ => Ok(RhpType::Class("Response".to_string())),
         },
         "DB" => Ok(RhpType::Class("QueryBuilder".to_string())),
@@ -1279,6 +1286,14 @@ pub fn resolve_builtin_fluent_method(
                 "getHeaders" | "headers" => {
                     Some(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Mixed))))
                 }
+                _ => Some(RhpType::Dynamic),
+            },
+            "RegexMatch" => match method {
+                "start" => Some(RhpType::Class("RegexMatch".to_string())),
+                "end" | "all" | "matches" => {
+                    Some(RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::String))))
+                }
+                "first" => Some(RhpType::Nullable(Box::new(RhpType::String))),
                 _ => Some(RhpType::Dynamic),
             },
             "HTTPResponse" => match method {

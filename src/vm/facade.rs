@@ -601,6 +601,7 @@ pub fn dispatch_facade_call(
         "Crypt" => dispatch_crypt(method, args),
         "Html" => dispatch_html(method, args),
         "Regex" => dispatch_regex(method, args),
+        "RegexMatch" => dispatch_regex_match(method, args),
         "Glob" => dispatch_glob(method, args),
         "phpFun" => dispatch_php_fun(method, args),
         "Json" => dispatch_json(method, args),
@@ -1371,16 +1372,6 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             Ok(PhpValue::string(out))
         }
-        "join" => {
-            let sep = get_arg_str(args, 0, "Str::join")?;
-            let items = match args.get(1) {
-                Some(PhpValue::Array(a) | PhpValue::List(a)) => {
-                    a.borrow().iter().map(|v| v.to_php_string()).collect::<Vec<_>>()
-                }
-                _ => Vec::new(),
-            };
-            Ok(PhpValue::string(items.join(&sep)))
-        }
         "split" => {
             let sep = get_arg_str(args, 0, "Str::split")?;
             let s = get_arg_str(args, 1, "Str::split")?;
@@ -1401,6 +1392,10 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
             } else {
                 Ok(PhpValue::string(arg2.replace(&arg0, &arg1)))
             }
+        }
+        "replaceWithCount" | "replace_with_count" => {
+            let (out, _count) = str_replace_with_count(args)?;
+            Ok(PhpValue::string(out))
         }
         "from" => {
             let val = match args.first() {
@@ -3780,6 +3775,37 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
                     message: msg,
                 }),
             }
+        }
+        "getContent" | "get_content" => {
+            let path = get_arg_str(args, 0, "File::getContent")?;
+            let offset = args.get(3).and_then(|v| v.to_i64()).unwrap_or(0);
+            let length = args.get(4).and_then(|v| if v.is_null() { None } else { v.to_i64() });
+
+            record_fiber_io_start(IoKind::FileRead { path: path.clone() });
+            let raw = match std::fs::read(&path) {
+                Ok(b) => b,
+                Err(_) => {
+                    record_fiber_io_finish();
+                    return Ok(PhpValue::Bool(false));
+                }
+            };
+            record_fiber_io_finish();
+
+            let start = if offset < 0 {
+                raw.len().saturating_sub((-offset) as usize)
+            } else {
+                (offset as usize).min(raw.len())
+            };
+            let sliced = &raw[start..];
+            let final_bytes = match length {
+                Some(len) if len >= 0 => &sliced[..(len as usize).min(sliced.len())],
+                Some(len) => {
+                    let drop = (-len) as usize;
+                    &sliced[..sliced.len().saturating_sub(drop)]
+                }
+                None => sliced,
+            };
+            Ok(PhpValue::string(String::from_utf8_lossy(final_bytes).into_owned()))
         }
         "readBytes" | "read_bytes" => {
             let path = get_arg_str(args, 0, "File::readBytes")?;
@@ -6519,11 +6545,16 @@ fn dispatch_response(method: &str, args: &[PhpValue]) -> FacadeResult {
             Ok(PhpValue::object(obj))
         }
         "status" | "setStatusCode" => {
-            let code = args.get(0).and_then(|v| v.to_i64()).unwrap_or(200) as u16;
-            ACTIVE_RESPONSE.with(|cell| {
-                cell.borrow_mut().status = code;
-            });
-            Ok(PhpValue::Int(code as i64))
+            if let Some(code_val) = args.first().and_then(|v| if v.is_null() { None } else { v.to_i64() }) {
+                if code_val > 0 {
+                    let code = code_val as u16;
+                    ACTIVE_RESPONSE.with(|cell| {
+                        cell.borrow_mut().status = code;
+                    });
+                    return Ok(PhpValue::Int(code as i64));
+                }
+            }
+            ACTIVE_RESPONSE.with(|cell| Ok(PhpValue::Int(cell.borrow().status as i64)))
         }
         "cookie" | "withCookie" => {
             let name = args.get(0).map(|v| v.to_php_string()).unwrap_or_default();
@@ -6534,8 +6565,20 @@ fn dispatch_response(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             Ok(PhpValue::Null)
         }
+        "rawCookie" | "raw_cookie" => {
+            let name = get_arg_str(args, 0, "Response::rawCookie")?;
+            let raw_val = args.get(1).map(|v| v.to_php_string()).unwrap_or_default();
+            if !name.is_empty() {
+                let cookie_str = format_cookie_from_args(&name, &raw_val, &args[2..]);
+                add_active_cookie(cookie_str);
+                COOKIE_DATA.with(|c| {
+                    c.borrow_mut().insert(name, PhpValue::string(raw_val));
+                });
+            }
+            Ok(PhpValue::Bool(true))
+        }
         "header" => {
-            if args.len() >= 2 {
+            if args.len() >= 2 && !matches!(args[1], PhpValue::Bool(_)) {
                 let key = args[0].to_php_string();
                 let val = args[1].to_php_string();
                 if key.eq_ignore_ascii_case("set-cookie") {
@@ -6547,15 +6590,49 @@ fn dispatch_response(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
                 Ok(PhpValue::string(val))
             } else if let Some(first) = args.first() {
-                let key = first.to_php_string();
+                let header_str = first.to_php_string();
+                let trimmed = header_str.trim();
+                let replace = args.get(1).map(|v| v.is_truthy()).unwrap_or(true);
+                let response_code = args.get(2).and_then(|v| v.to_i64()).unwrap_or(0);
+                if response_code > 0 {
+                    ACTIVE_RESPONSE.with(|cell| {
+                        cell.borrow_mut().status = response_code as u16;
+                    });
+                }
+                if trimmed.to_ascii_uppercase().starts_with("HTTP/") {
+                    let parts: Vec<&str> = trimmed.split_whitespace().collect();
+                    if parts.len() >= 2 {
+                        if let Ok(code) = parts[1].parse::<u16>() {
+                            ACTIVE_RESPONSE.with(|cell| {
+                                cell.borrow_mut().status = code;
+                            });
+                        }
+                    }
+                    return Ok(PhpValue::Null);
+                } else if let Some((k, v)) = trimmed.split_once(':') {
+                    let key = k.trim().to_string();
+                    let val = v.trim().to_string();
+                    if key.eq_ignore_ascii_case("set-cookie") {
+                        add_active_cookie(val.clone());
+                    } else {
+                        ACTIVE_RESPONSE.with(|cell| {
+                            let mut b = cell.borrow_mut();
+                            if replace || !b.headers.contains_key(&key) {
+                                b.headers.insert(key, val.clone());
+                            }
+                        });
+                    }
+                    return Ok(PhpValue::string(val));
+                }
+                // Single key lookup: Response::header('Content-Type')
                 ACTIVE_RESPONSE.with(|cell| {
                     let b = cell.borrow();
                     for (k, v) in &b.headers {
-                        if k.eq_ignore_ascii_case(&key) {
+                        if k.eq_ignore_ascii_case(&header_str) {
                             return Ok(PhpValue::string(v.clone()));
                         }
                     }
-                    if key.eq_ignore_ascii_case("set-cookie") {
+                    if header_str.eq_ignore_ascii_case("set-cookie") {
                         if let Some(c) = b.cookies.first() {
                             return Ok(PhpValue::string(c.clone()));
                         }
@@ -6566,6 +6643,30 @@ fn dispatch_response(method: &str, args: &[PhpValue]) -> FacadeResult {
                 Ok(PhpValue::Null)
             }
         }
+        "withoutHeader" | "without_header" => {
+            let name_opt = args.first().and_then(|v| {
+                if v.is_null() { None } else { Some(v.to_php_string()) }
+            });
+            ACTIVE_RESPONSE.with(|cell| {
+                let mut b = cell.borrow_mut();
+                if let Some(name) = name_opt {
+                    if !name.is_empty() {
+                        if name.eq_ignore_ascii_case("set-cookie") {
+                            b.cookies.clear();
+                        }
+                        b.headers.retain(|k, _| !k.eq_ignore_ascii_case(&name));
+                    } else {
+                        b.headers.clear();
+                        b.cookies.clear();
+                    }
+                } else {
+                    b.headers.clear();
+                    b.cookies.clear();
+                }
+            });
+            Ok(PhpValue::Null)
+        }
+        "headerSent" | "header_sent" | "headersSent" => Ok(PhpValue::Bool(false)),
         "withHeaders" => {
             if let Some(first) = args.first() {
                 let map = extract_dict_map(first);
@@ -7124,6 +7225,123 @@ fn dispatch_regex(method: &str, args: &[PhpValue]) -> FacadeResult {
     }
 }
 
+pub(crate) fn regex_match_eval(
+    subject: &str,
+    pattern: &str,
+    start: i64,
+    end: Option<i64>,
+) -> Result<Vec<PhpValue>, RuntimeErrorKind> {
+    let re = parse_regex_pattern(pattern)
+        .map_err(|e| RuntimeErrorKind::Custom { message: format!("Invalid regex pattern: {e}") })?;
+    let chars: Vec<char> = subject.chars().collect();
+    let len = chars.len() as i64;
+    let s_idx = if start < 0 { (len + start).max(0) } else { start.min(len) } as usize;
+    let e_idx = match end {
+        Some(e) => {
+            let resolved = if e < 0 { (len + e).max(0) } else { e.min(len) } as usize;
+            resolved.max(s_idx)
+        }
+        None => chars.len(),
+    };
+    let slice: String = chars[s_idx..e_idx].iter().collect();
+    if let Some(caps) = re.captures(&slice) {
+        let matches: Vec<PhpValue> = caps
+            .iter()
+            .map(|m| match m {
+                Some(mat) => PhpValue::string(mat.as_str()),
+                None => PhpValue::string(""),
+            })
+            .collect();
+        Ok(matches)
+    } else {
+        Ok(Vec::new())
+    }
+}
+
+fn dispatch_regex_match(method: &str, args: &[PhpValue]) -> FacadeResult {
+    match method {
+        "get" => {
+            let subject = get_arg_str(args, 0, "RegexMatch::get")?;
+            let pattern = get_arg_str(args, 1, "RegexMatch::get")?;
+            let matches = regex_match_eval(&subject, &pattern, 0, None)?;
+            let mut obj = VmObject::new("RegexMatch");
+            obj.set_property("__subject", PhpValue::string(subject));
+            obj.set_property("__pattern", PhpValue::string(pattern));
+            obj.set_property("__start", PhpValue::Int(0));
+            obj.set_property("__end", PhpValue::Null);
+            obj.set_property("matches", PhpValue::list(matches));
+            Ok(PhpValue::object(obj))
+        }
+        "first" => {
+            let subject = get_arg_str(args, 0, "RegexMatch::first")?;
+            let pattern = get_arg_str(args, 1, "RegexMatch::first")?;
+            let matches = regex_match_eval(&subject, &pattern, 0, None)?;
+            Ok(matches.into_iter().next().unwrap_or(PhpValue::Null))
+        }
+        _ => Err(RuntimeErrorKind::UndefinedFacadeMethod {
+            facade: "RegexMatch".to_string(),
+            method: method.to_string(),
+        }),
+    }
+}
+
+pub(crate) fn str_replace_with_count(args: &[PhpValue]) -> Result<(String, i64), RuntimeErrorKind> {
+    let subject = get_arg_str(args, 2, "Str::replaceWithCount")?;
+    let search_arg = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
+        callable: "Str::replaceWithCount".to_string(),
+        passed: args.len(),
+        expected: 3,
+    })?;
+    let replace_arg = args.get(1).ok_or_else(|| RuntimeErrorKind::TooFewArguments {
+        callable: "Str::replaceWithCount".to_string(),
+        passed: args.len(),
+        expected: 3,
+    })?;
+
+    let mut current = subject;
+    let mut total_count: i64 = 0;
+
+    match search_arg {
+        PhpValue::Array(s_arr) | PhpValue::List(s_arr) => {
+            let searches: Vec<String> = s_arr.borrow().iter().map(|v| v.to_php_string()).collect();
+            let replaces: Vec<String> = match replace_arg {
+                PhpValue::Array(r_arr) | PhpValue::List(r_arr) => {
+                    r_arr.borrow().iter().map(|v| v.to_php_string()).collect()
+                }
+                other => vec![other.to_php_string()],
+            };
+            let single_replace = !matches!(replace_arg, PhpValue::Array(_) | PhpValue::List(_));
+            for (i, s) in searches.iter().enumerate() {
+                if s.is_empty() {
+                    continue;
+                }
+                let r = if single_replace {
+                    replaces.first().map(|x| x.as_str()).unwrap_or("")
+                } else {
+                    replaces.get(i).map(|x| x.as_str()).unwrap_or("")
+                };
+                let c = current.matches(s.as_str()).count() as i64;
+                if c > 0 {
+                    total_count += c;
+                    current = current.replace(s.as_str(), r);
+                }
+            }
+        }
+        other => {
+            let s = other.to_php_string();
+            let r = replace_arg.to_php_string();
+            if !s.is_empty() {
+                total_count = current.matches(s.as_str()).count() as i64;
+                if total_count > 0 {
+                    current = current.replace(s.as_str(), r.as_str());
+                }
+            }
+        }
+    }
+
+    Ok((current, total_count))
+}
+
 fn dispatch_glob(method: &str, args: &[PhpValue]) -> FacadeResult {
     match method {
         "getClass" => {
@@ -7216,7 +7434,32 @@ fn dispatch_php_fun(method: &str, args: &[PhpValue]) -> FacadeResult {
         "strnatcmp" => dispatch_str("natCompare", args),
         "strnatcasecmp" => dispatch_str("natCaseCompare", args),
         "str_contains" => dispatch_str("contains", args),
-        "implode" => dispatch_str("join", args),
+        "implode" => {
+            let (sep, arr_val) = match (args.first(), args.get(1)) {
+                (Some(a @ (PhpValue::Array(_) | PhpValue::List(_) | PhpValue::Dict(_))), None) => {
+                    (String::new(), a)
+                }
+                (Some(a @ (PhpValue::Array(_) | PhpValue::List(_) | PhpValue::Dict(_))), Some(b)) => {
+                    (b.to_php_string(), a)
+                }
+                (Some(sep_v), Some(arr_v)) => (sep_v.to_php_string(), arr_v),
+                _ => {
+                    return Err(RuntimeErrorKind::TooFewArguments {
+                        callable: "implode".to_string(),
+                        passed: args.len(),
+                        expected: 1,
+                    });
+                }
+            };
+            let items: Vec<String> = match arr_val {
+                PhpValue::Array(a) | PhpValue::List(a) => {
+                    a.borrow().iter().map(|v| v.to_php_string()).collect()
+                }
+                PhpValue::Dict(d) => d.borrow().values().map(|v| v.to_php_string()).collect(),
+                _ => Vec::new(),
+            };
+            Ok(PhpValue::string(items.join(&sep)))
+        }
         "explode" => dispatch_str("split", args),
         "trim" => dispatch_str("trim", args),
         "ltrim" => dispatch_str("ltrim", args),
@@ -7229,7 +7472,33 @@ fn dispatch_php_fun(method: &str, args: &[PhpValue]) -> FacadeResult {
         "pascalCase" | "pascalcase" => dispatch_str("pascalCase", args),
         "snakeCase" | "snakecase" => dispatch_str("snakeCase", args),
         "str_replace" => dispatch_str("replace", args),
-        "strpos" => dispatch_str("find", args),
+        "strpos" => {
+            let haystack = get_arg_str(args, 0, "strpos")?;
+            let needle = get_arg_str(args, 1, "strpos")?;
+            let offset = args.get(2).and_then(|v| v.to_i64()).unwrap_or(0);
+            let char_indices: Vec<(usize, char)> = haystack.char_indices().collect();
+            let total_chars = char_indices.len();
+            let start_char_idx = if offset < 0 {
+                (total_chars as i64 + offset).max(0) as usize
+            } else {
+                (offset as usize).min(total_chars)
+            };
+            let byte_offset = if start_char_idx < total_chars {
+                char_indices[start_char_idx].0
+            } else {
+                haystack.len()
+            };
+            if needle.is_empty() {
+                return Ok(PhpValue::Int(start_char_idx as i64));
+            }
+            if let Some(pos) = haystack[byte_offset..].find(needle.as_str()) {
+                let actual_byte_pos = byte_offset + pos;
+                let char_idx = haystack[..actual_byte_pos].chars().count();
+                Ok(PhpValue::Int(char_idx as i64))
+            } else {
+                Ok(PhpValue::Bool(false))
+            }
+        }
         "ctype_digit" => dispatch_str("digit", args),
         "ctype_alpha" => dispatch_str("alpha", args),
         "ctype_alnum" => dispatch_str("alnum", args),
@@ -7301,7 +7570,7 @@ fn dispatch_php_fun(method: &str, args: &[PhpValue]) -> FacadeResult {
         "strrchr" => dispatch_str("fromLast", args),
         "unlink" => dispatch_file("delete", args),
         "file_put_contents" => dispatch_file("write", args),
-        "file_get_contents" => dispatch_file("read", args),
+        "file_get_contents" => dispatch_file("getContent", args),
         "file_exists" => dispatch_file("exists", args),
         "usleep" => dispatch_sys("usleep", args),
         "sleep" => dispatch_sys("sleep", args),
