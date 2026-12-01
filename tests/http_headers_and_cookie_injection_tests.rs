@@ -122,7 +122,7 @@ header('Set-Cookie: custom_flag=1; Path=/app');
 header('X-Custom-Header: Active');
 http_response_code(201);
 
-echo "done";
+print("done");
 "#;
 
     let state = ParentProcess::boot(script).expect("Script compilation failed");
@@ -158,14 +158,14 @@ setcookie('visited', 'true');
 header('Set-Cookie: tracker=xyz; Path=/');
 header('X-Powered-By: RHP');
 
-echo json_encode([
+print(json_encode([
     'token' => $token,
     'inertia' => $inertia,
     'user' => $userCookie,
     'session' => $sessionCookie,
     'server_auth' => Request::server('HTTP_AUTHORIZATION'),
     'server_inertia' => Request::server('HTTP_X_INERTIA'),
-]);
+]));
 "#,
     )
     .unwrap();

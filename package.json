@@ -1,0 +1,11 @@
+{
+  "name": "rhp",
+  "private": true,
+  "scripts": {
+    "prepare": "husky",
+    "security:check": "node scripts/check_malware.js"
+  },
+  "devDependencies": {
+    "husky": "^9.1.7"
+  }
+}

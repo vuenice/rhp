@@ -418,7 +418,7 @@ fn test_future_delay_yields_timer() {
 fn test_future_defer_runs_on_wait_and_once_at_shutdown() {
     let waited = r#"
         $n = 2;
-        $f = defer(function() { echo "once"; });
+        $f = defer(function() { print("once"); });
         $f->wait();
         return $n;
     "#;
@@ -427,7 +427,7 @@ fn test_future_defer_runs_on_wait_and_once_at_shutdown() {
     assert_eq!(vm.output(), "once");
 
     let later = r#"
-        Future::defer(function() { echo "later"; });
+        Future::defer(function() { print("later"); });
         return 1;
     "#;
     let (vm, val) = run_source_with_vm(later).expect("unawaited defer should survive until shutdown");

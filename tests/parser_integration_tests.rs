@@ -568,7 +568,7 @@ fn test_control_flow_structures() {
         }
 
         foreach ($items as $key => $val) {
-            echo $key, $val;
+            print($key, $val);
         }
 
         switch ($status) {
@@ -604,13 +604,13 @@ fn test_control_flow_structures() {
 fn test_for_in_accepts_parens_and_indented_body() {
     let parenthesized = r#"
         for ($name in $users) {
-            echo $name;
+            print($name);
         }
         for ($index => $name in $users) {
-            echo $index;
+            print($index);
         }
         for ($i = 0; $i < 10; $i++) {
-            echo $i;
+            print($i);
         }
     "#;
     let program = parse(parenthesized).expect("parenthesized for headers");
@@ -618,11 +618,11 @@ fn test_for_in_accepts_parens_and_indented_body() {
     assert!(matches!(program.statements[1].kind, StmtKind::ForIn { key_var: Some(_), .. }));
     assert!(matches!(program.statements[2].kind, StmtKind::For { .. }));
 
-    let indented = "for $name in $users\n    echo $name;\n";
+    let indented = "for $name in $users\n    print($name);\n";
     let program = parse(indented).expect("indented for-in");
     assert!(matches!(program.statements[0].kind, StmtKind::ForIn { .. }));
 
-    let braced = "for $name in $users { echo $name; }";
+    let braced = "for $name in $users { print($name); }";
     let program = parse(braced).expect("paren-less for-in with braces");
     assert!(matches!(program.statements[0].kind, StmtKind::ForIn { .. }));
 
@@ -1025,7 +1025,7 @@ fn test_spec_global_helpers_reserved_intrinsics_and_custom_helper_lowering() {
             return $amount * 0.18;
         }
 
-        // Reserved intrinsics -> rewritten to Sys::env(), Sys::print(), Sys::dd()
+        // Reserved intrinsics -> Sys::env(), Debug::print(), Debug::dd()
         $appEnv = env('APP_ENV', 'production');
         print("Booting application...");
         dd($appEnv, 123);
@@ -1063,11 +1063,11 @@ fn test_spec_global_helpers_reserved_intrinsics_and_custom_helper_lowering() {
         other => panic!("Expected Expr statement, got {:?}", other),
     }
 
-    // Statement 2: print("Booting application...") -> Sys::print("Booting application...")
+    // Statement 2: print("Booting application...") -> Debug::print("Booting application...")
     match &program.statements[2].kind {
         StmtKind::Expr(expr) => match &expr.kind {
             ExprKind::StaticCall { target, method, args } => {
-                assert!(matches!(&target.kind, ExprKind::Ident(id) if id.name == "Sys"));
+                assert!(matches!(&target.kind, ExprKind::Ident(id) if id.name == "Debug"));
                 assert_eq!(method.name, "print");
                 assert_eq!(args.len(), 1);
             }
@@ -1076,11 +1076,11 @@ fn test_spec_global_helpers_reserved_intrinsics_and_custom_helper_lowering() {
         other => panic!("Expected Expr statement, got {:?}", other),
     }
 
-    // Statement 3: dd($appEnv, 123) -> Sys::dd($appEnv, 123)
+    // Statement 3: dd($appEnv, 123) -> Debug::dd($appEnv, 123)
     match &program.statements[3].kind {
         StmtKind::Expr(expr) => match &expr.kind {
             ExprKind::StaticCall { target, method, args } => {
-                assert!(matches!(&target.kind, ExprKind::Ident(id) if id.name == "Sys"));
+                assert!(matches!(&target.kind, ExprKind::Ident(id) if id.name == "Debug"));
                 assert_eq!(method.name, "dd");
                 assert_eq!(args.len(), 2);
             }

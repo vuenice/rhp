@@ -1398,7 +1398,7 @@ impl<'s> CombinatorStream<'s> {
                 let span = left.span.merge(close_tok.span);
 
                 // Symbol Resolution Check & AST Rewriting (Lowering) for global function calls:
-                // 1. Reserved keyword intrinsic (`env`, `print`, `dd`) -> rewrites to `Sys::*`
+                // 1. Reserved intrinsic (`env` → Sys, `print`/`println`/`dd` → Debug)
                 // 2. Declared user function -> calls standard user function `ExprKind::Call`
                 // 3. Legacy PHP built-in function (`array_merge`, `implode`, etc.) -> rewrites to `phpFun::<callee_name>(args)`
                 // 4. Unrecognized global function -> rewrites to `Glob::customHelper(Literal(callee_name), ...args)`
@@ -1484,19 +1484,21 @@ impl<'s> CombinatorStream<'s> {
                     }
 
                     let call_node = if is_reserved_intrinsic(callee_name) {
-                        // Rewrites to Sys::* (e.g. Sys::env(), Sys::print(), Sys::echo(), Sys::dd())
-                        let method = match callee_name {
-                            "println" => "print",
-                            "os_env" => "osEnv",
-                            "register_shutdown_function" => "registerShutdownFunction",
-                            "set_error_handler" => "setErrorHandler",
-                            "restore_error_handler" => "restoreErrorHandler",
-                            "set_exception_handler" => "setExceptionHandler",
-                            "restore_exception_handler" => "restoreExceptionHandler",
-                            "trigger_error" => "triggerError",
-                            other => other,
+                        // print/println/dd lower to Debug. Other intrinsics stay on Sys.
+                        let (facade, method) = match callee_name {
+                            "print" => ("Debug", "print"),
+                            "println" => ("Debug", "println"),
+                            "dd" => ("Debug", "dd"),
+                            "os_env" => ("Sys", "osEnv"),
+                            "register_shutdown_function" => ("Sys", "registerShutdownFunction"),
+                            "set_error_handler" => ("Sys", "setErrorHandler"),
+                            "restore_error_handler" => ("Sys", "restoreErrorHandler"),
+                            "set_exception_handler" => ("Sys", "setExceptionHandler"),
+                            "restore_exception_handler" => ("Sys", "restoreExceptionHandler"),
+                            "trigger_error" => ("Sys", "triggerError"),
+                            other => ("Sys", other),
                         };
-                        Expr::static_call("Sys", method, args, callee_span, span)
+                        Expr::static_call(facade, method, args, callee_span, span)
                     } else if self.is_user_defined_function(callee_name) {
                         // Calls standard user function
                         Expr::user_function_call(callee_name, args, callee_span, span)
@@ -1770,23 +1772,24 @@ impl<'s> CombinatorStream<'s> {
                 ))
             }
 
-            // Macro invocation `ident!(...)` (e.g. `println!(...)`, `print!(...)`, `echo!(...)`)
+            // `ident!(...)` is not RHP syntax. print/println/dd are functions.
             Token::Bang => {
                 if let ExprKind::Ident(ref callee_ident) = left.kind {
                     let callee_name = callee_ident.name;
                     let callee_span = callee_ident.span;
-                    self.expect(Token::OpenParen)?;
-                    let args = self.parse_call_arguments()?;
-                    let close_tok = self.expect(Token::CloseParen)?;
-                    let span = left.span.merge(close_tok.span);
-
-                    let method_name = match callee_name {
-                        "println" => "print",
-                        "print" => "echo",
-                        "echo" => "echo",
-                        other => other,
+                    let hint = match callee_name {
+                        "print" => "use print(...)",
+                        "println" => "use println(...)",
+                        "echo" => "use print(...)",
+                        "dd" => "use dd(...)",
+                        _ => "function calls do not use '!'",
                     };
-                    Ok(Expr::static_call("Sys", method_name, args, callee_span, span))
+                    Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: format!("'{callee_name}!' is not valid. {hint}."),
+                        },
+                        callee_span,
+                    ))
                 } else {
                     Err(ParseError::new(
                         ParseErrorKind::UnexpectedToken {

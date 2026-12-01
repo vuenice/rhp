@@ -250,7 +250,7 @@ fn test_safe_deoptimization_and_fallback_to_interpreter() {
     let source = r#"
         $accum = 0;
         for ($i = 0; $i < 40; $i++) {
-            echo "iter";
+            print("iter");
             $accum = $accum + $i;
         }
     "#;

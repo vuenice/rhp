@@ -356,7 +356,7 @@ fn test_app_facade_container_integration_in_script() {
         App::swap('NotificationService', new MockNotificationService());
 
         $resolved = App::make('NotificationService');
-        echo $resolved->channel;
+        print($resolved->channel);
     "#;
 
     let module = compile_source(source).expect("Compilation must succeed");

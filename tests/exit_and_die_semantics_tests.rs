@@ -23,24 +23,24 @@ fn test_exit_executes_shutdown_functions_and_destructors() {
             }
 
             public function __destruct() {
-                echo "destruct:" + $this->name + ";";
+                print("destruct:" + $this->name + ";");
             }
         }
 
         register_shutdown_function(function() {
-            echo "shutdown_fn_1;";
+            print("shutdown_fn_1;");
         });
 
         register_shutdown_function(function() {
-            echo "shutdown_fn_2;";
+            print("shutdown_fn_2;");
         });
 
         $res1 = new ResourceCleaner("first");
         $res2 = new ResourceCleaner("second");
 
-        echo "running_main;";
+        print("running_main;");
         exit(0);
-        echo "unreachable;";
+        print("unreachable;");
     "#;
 
     let typed = rhp::type_system::parse_and_check(src).unwrap();
@@ -69,27 +69,27 @@ fn test_exit_is_uncatchable_by_try_catch() {
     let src = r#"
         class Guard {
             public function __destruct() {
-                echo "guard_destructed;";
+                print("guard_destructed;");
             }
         }
 
         register_shutdown_function(function() {
-            echo "shutdown_called;";
+            print("shutdown_called;");
         });
 
         $g = new Guard();
 
         try {
-            echo "before_exit;";
+            print("before_exit;");
             exit(42);
-            echo "after_exit;";
+            print("after_exit;");
         } catch (\Throwable $e) {
-            echo "caught_throwable;";
+            print("caught_throwable;");
         } catch (\Exception $e) {
-            echo "caught_exception;";
+            print("caught_exception;");
         }
 
-        echo "should_not_reach_here;";
+        print("should_not_reach_here;");
     "#;
 
     let res = run_source_with_vm(src);
@@ -118,18 +118,18 @@ fn test_die_switched_functionality_hard_exits_without_shutdown_or_destructors() 
     let src = r#"
         class ShouldNotDestruct {
             public function __destruct() {
-                echo "SHOULD_NOT_DESTRUCT;";
+                print("SHOULD_NOT_DESTRUCT;");
             }
         }
 
         register_shutdown_function(function() {
-            echo "SHOULD_NOT_RUN_SHUTDOWN;";
+            print("SHOULD_NOT_RUN_SHUTDOWN;");
         });
 
         $obj = new ShouldNotDestruct();
-        echo "about_to_die;";
+        print("about_to_die;");
         die("died_immediately;");
-        echo "unreachable;";
+        print("unreachable;");
     "#;
 
     let res = run_source_with_vm(src);
@@ -159,7 +159,7 @@ fn test_exit_with_string_message_and_numeric_code() {
 
     let src = r#"
         register_shutdown_function(function() {
-            echo "after_exit_string;";
+            print("after_exit_string;");
         });
 
         exit("Script stopping now;");
@@ -186,20 +186,64 @@ fn test_normal_completion_also_runs_shutdown_and_destructors() {
                 $this->id = $id;
             }
             public function __destruct() {
-                echo "clean:" + $this->id + ";";
+                print("clean:" + $this->id + ";");
             }
         }
 
         register_shutdown_function(function($msg) {
-            echo "shutdown:" + $msg + ";";
+            print("shutdown:" + $msg + ";");
         }, "custom_arg");
 
         $a = new AutoClean("A");
         $b = new AutoClean("B");
-        echo "done_main;";
+        print("done_main;");
     "#;
 
     let (vm, val) = run_source_with_vm(src).expect("Script should run normally");
     assert_eq!(val, PhpValue::Null);
     assert_eq!(vm.output(), "done_main;shutdown:custom_arg;clean:B;clean:A;");
+}
+
+#[test]
+fn test_dd_dumps_then_halts_without_shutdown() {
+    let _guard = TEST_MUTEX.lock().unwrap();
+    let captured_exit = Arc::new(Mutex::new(None));
+    let cap_clone = Arc::clone(&captured_exit);
+    set_exit_hook(move |code| {
+        *cap_clone.lock().unwrap() = Some(code);
+    });
+
+    let src = r#"
+        class Guard {
+            public function __destruct() {
+                print("destruct;");
+            }
+        }
+
+        register_shutdown_function(function() {
+            print("shutdown;");
+        });
+
+        $g = new Guard();
+        try {
+            dd("stop");
+            print("after;");
+        } catch (\Throwable $e) {
+            print("caught;");
+        }
+    "#;
+
+    let typed = rhp::type_system::parse_and_check(src).unwrap();
+    let hierarchy = typed.type_info.hierarchy.clone();
+    let module = rhp::lower_typed_program(&typed).unwrap();
+    let mut vm = rhp::VM::new(module, false).with_type_hierarchy(hierarchy);
+    let err = vm.run().expect_err("dd should halt");
+    clear_exit_hook();
+
+    match err.kind {
+        RuntimeErrorKind::Halt => {}
+        other => panic!("expected Halt, got {other:?}"),
+    }
+    assert_eq!(vm.output(), "stop\n");
+    assert_eq!(*captured_exit.lock().unwrap(), Some(1));
 }

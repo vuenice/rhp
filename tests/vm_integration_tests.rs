@@ -381,12 +381,12 @@ fn test_async_future_concurrent_core_destructuring_and_post_response_defer_order
 
         $delayed = Future::delayed(10, fn() => 'resumed')->wait();
 
-        echo 'body;';
+        print('body;');
         defer {
-            echo 'defer1;';
+            print('defer1;');
         }
         defer {
-            echo 'defer2;';
+            print('defer2;');
         }
 
         return [$user->id, $posts['status'], $fastest, $delayed];
