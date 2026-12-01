@@ -58,14 +58,14 @@ $fut = AFile::read('config.json');
 
 // Check state without blocking
 if ($fut->isPending()) {
-    Sys::print("Task is running in background, state={}", $fut->state); // "Pending"
+    println("Task is running in background, state={}", $fut->state); // "Pending"
 }
 
 // Synchronously wait for completion when the value is needed:
 string $content = $fut->wait();
 
-Sys::print("State after completion: {}", $fut->state); // "Ready"
-Sys::print("Is completed: {}", $fut->isReady());       // true
+println("State after completion: {}", $fut->state); // "Ready"
+println("Is completed: {}", $fut->isReady());       // true
 ```
 
 ---
@@ -196,7 +196,7 @@ Exposing Tokio's `tokio::sync::Semaphore` directly to prevent overwhelming upstr
 $sem = Semaphore::create(5);
 
 // Check available permits
-Sys::print("Available: {}", $sem->available());
+println("Available: {}", $sem->available());
 
 // Scoped execution with automatic permit release
 $response = $sem->run(fn() => HTTP::get('https://rate-limited-api.com/query'));

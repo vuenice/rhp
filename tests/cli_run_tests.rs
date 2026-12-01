@@ -8,7 +8,7 @@ fn test_cli_run_dev_defaults_to_index_rhp_in_pwd() {
     fs::create_dir_all(&temp_dir).expect("Failed to create temp dir");
 
     let index_file = temp_dir.join("index.rhp");
-    fs::write(&index_file, "echo 'Hello from index.rhp in pwd!';\n")
+    fs::write(&index_file, "print('Hello from index.rhp in pwd!');\n")
         .expect("Failed to write index.rhp");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -33,7 +33,7 @@ fn test_cli_run_build_defaults_to_index_rhp_in_pwd() {
     fs::create_dir_all(&temp_dir).expect("Failed to create temp dir");
 
     let index_file = temp_dir.join("index.rhp");
-    fs::write(&index_file, "echo 'Hello from build index.rhp!';\n")
+    fs::write(&index_file, "print('Hello from build index.rhp!');\n")
         .expect("Failed to write index.rhp");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -83,7 +83,7 @@ fn test_cli_run_build_with_file_equals_flag() {
     fs::create_dir_all(&temp_dir).expect("Failed to create temp dir");
 
     let custom_file = temp_dir.join("custom.rhp");
-    fs::write(&custom_file, "echo 'Server started successfully!';\n")
+    fs::write(&custom_file, "print('Server started successfully!');\n")
         .expect("Failed to write custom.rhp");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -124,7 +124,7 @@ fn test_cli_run_dev_with_file_space_and_short_flag() {
     fs::create_dir_all(&temp_dir).expect("Failed to create temp dir");
 
     let app_file = temp_dir.join("app.rhp");
-    fs::write(&app_file, "echo 'App running!';\n").expect("Failed to write app.rhp");
+    fs::write(&app_file, "print('App running!');\n").expect("Failed to write app.rhp");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
 
@@ -164,7 +164,7 @@ fn test_cli_run_with_positional_path_fallback() {
     fs::create_dir_all(&temp_dir).expect("Failed to create temp dir");
 
     let custom_file = temp_dir.join("custom.rhp");
-    fs::write(&custom_file, "echo 'Custom file executed!';\n").expect("Failed to write custom.rhp");
+    fs::write(&custom_file, "print('Custom file executed!');\n").expect("Failed to write custom.rhp");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
 
@@ -218,7 +218,7 @@ fn test_cli_dev_and_build_top_level_shorthands() {
     fs::create_dir_all(&temp_dir).expect("Failed to create temp dir");
 
     let script = temp_dir.join("test.rhp");
-    fs::write(&script, "echo 'Testing shorthand execution!';\n")
+    fs::write(&script, "print('Testing shorthand execution!');\n")
         .expect("Failed to write test.rhp");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -257,7 +257,7 @@ fn test_cli_directory_target_resolution() {
     fs::create_dir_all(&temp_dir).expect("Failed to create temp dir");
 
     let app_file = temp_dir.join("app.rhp");
-    fs::write(&app_file, "echo 'Resolved app.rhp inside directory!';\n")
+    fs::write(&app_file, "print('Resolved app.rhp inside directory!');\n")
         .expect("Failed to write app.rhp");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -289,7 +289,7 @@ fn test_cli_run_dev_web_app_starts_server_with_port() {
     let app_file = temp_dir.join("app.rhp");
     fs::write(
         &app_file,
-        "global $_SERVER;\necho '<h1>Hello from web app</h1>';\n",
+        "global $_SERVER;\nprint('<h1>Hello from web app</h1>');\n",
     )
     .expect("Failed to write app.rhp");
 

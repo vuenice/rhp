@@ -144,7 +144,8 @@ class OrderService {
 
 RHP eliminates PHP's global namespace performance degradation. Global calls are statically resolved and compiled at parse-time:
 
-- **System Intrinsics (`Sys::*`):** Standard intrinsics like `print()`, `env()`, and `dd()` are lowered to `Sys::print()`, `Sys::env()`, and `Sys::dd()`.
+- **Debug output (`Debug::*`):** `print()`, `println()`, and `dd()` lower to `Debug::print()`, `Debug::println()`, and `Debug::dd()`. `dd` means dump and halt: it prints the values, then calls `Sys::halt()`.
+- **System Intrinsics (`Sys::*`):** Other intrinsics such as `env()` lower to `Sys::env()`.
 - **PHP Global Functions (`Glob::*`):** Standard and custom procedural helper functions are compiled directly to `Glob::helperFunctions` (such as `Glob::customHelper()`).
 - **User Functions:** Functions declared via `function name(...)` in your application are linked directly without global symbol collisions.
 

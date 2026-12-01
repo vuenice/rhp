@@ -655,7 +655,7 @@ if $i <10 {
     // 2. `for $item in $items` becomes `for ($item in $items)`
     let code_for = r#"
 for $item in $items {
-    echo $item;
+    print($item);
 }
 "#;
     let formatted_for = format_source(code_for);
@@ -668,7 +668,7 @@ for $item in $items {
     // 3. `for $k => $v in $items` becomes `for ($k => $v in $items)`
     let code_for_kv = r#"
 for $k => $v in $items {
-    echo $v;
+    print($v);
 }
 "#;
     let formatted_for_kv = format_source(code_for_kv);
@@ -684,7 +684,7 @@ if ($i < 10) {
     $x = $i;
 }
 for ($item in $items) {
-    echo $item;
+    print($item);
 }
 "#;
     let formatted_already = format_source(code_already_wrapped);
@@ -695,7 +695,7 @@ for ($item in $items) {
 
 #[test]
 fn test_formatter_braces_indented_for_in_only() {
-    let indented = "for $item in $items\n    echo $item;\n";
+    let indented = "for $item in $items\n    print($item);\n";
     let formatted = format_source(indented);
     assert!(
         formatted.contains("for ($item in $items) {"),
@@ -703,30 +703,30 @@ fn test_formatter_braces_indented_for_in_only() {
         formatted
     );
     assert!(
-        formatted.contains("echo $item;"),
+        formatted.contains("print($item);"),
         "Expected the indented body inside the loop, got:\n{}",
         formatted
     );
     assert!(formatted.contains('}'), "Expected a closing brace, got:\n{}", formatted);
 
-    let sibling = "for $item in $items\n    echo $item;\necho $other;\n";
+    let sibling = "for $item in $items\n    print($item);\nprint($other);\n";
     let formatted_sibling = format_source(sibling);
     let brace_at = formatted_sibling.find('}').expect("closing brace");
-    let other_at = formatted_sibling.find("echo $other").expect("sibling statement");
+    let other_at = formatted_sibling.find("print($other)").expect("sibling statement");
     assert!(
         brace_at < other_at,
         "The following statement stays outside the loop:\n{}",
         formatted_sibling
     );
 
-    let branched = "for $item in $items\n    if ($item) {\n        echo $item;\n    }\n";
+    let branched = "for $item in $items\n    if ($item) {\n        print($item);\n    }\n";
     let formatted_branch = format_source(branched);
     let open = formatted_branch.find("for ($item in $items) {").expect(&formatted_branch);
     let close = formatted_branch.rfind('}').expect(&formatted_branch);
-    let echo_at = formatted_branch.find("echo $item").expect(&formatted_branch);
+    let echo_at = formatted_branch.find("print($item)").expect(&formatted_branch);
     assert!(open < echo_at && echo_at < close, "if body must stay inside for-in:\n{}", formatted_branch);
 
-    let c_style = "for ($i = 0; $i < 10; $i++) {\n    echo $i;\n}\n";
+    let c_style = "for ($i = 0; $i < 10; $i++) {\n    print($i);\n}\n";
     let formatted_c = format_source(c_style);
     assert!(
         formatted_c.contains("for ($i = 0; $i < 10; $i++) {"),
@@ -892,7 +892,7 @@ fn test_non_mutated_arrays_and_scalars_remain_unchanged() {
     let code = r#"
 function process($x: array, $y: list, $count: int): void {
     $x[] = 'modified';
-    echo $y[0];
+    print($y[0]);
     $count = $count + 1;
 }
 "#;
@@ -1121,7 +1121,7 @@ fn test_cli_lint_stream_multi_file_and_dependency_order() {
         &view_file,
         concat!(
             "$s = new ChildService();\n",
-            "echo $s->calculate();\n"
+            "print($s->calculate());\n"
         ),
     )
     .unwrap();
@@ -1281,7 +1281,7 @@ fn test_cli_lint_single_file_stream() {
         &single_file,
         concat!(
             "$int_val = 10;\n",
-            "echo $int_val;\n"
+            "print($int_val);\n"
         ),
     )
     .unwrap();
@@ -1318,7 +1318,7 @@ fn test_legacy_php_functions_not_rewritten_to_phpfun() {
     let source = concat!(
         "function page_title() {\n",
         "    $page = htmlspecialchars(Request::query('page'));\n",
-        "    echo ucwords(str_replace('-', ' ', $page));\n",
+        "    print(ucwords(str_replace('-', ' ', $page)));\n",
         "}\n",
         "\n",
         "function page_content() {\n",
@@ -1327,7 +1327,7 @@ fn test_legacy_php_functions_not_rewritten_to_phpfun() {
         "    if (!file_exists($path)) {\n",
         "        $path = dirname(__DIR__) + '/404.phtml';\n",
         "    }\n",
-        "    echo file_get_contents($path);\n",
+        "    print(file_get_contents($path));\n",
         "}\n",
     );
 

@@ -213,7 +213,7 @@ class Greeter {
 
     // Execute consumer script that uses Acme\Greeting\Greeter
     let consumer_script = format!(
-        "{}\n\nuse Acme\\Greeting\\Greeter;\n$msg = Greeter::sayHello();\necho $msg;\n",
+        "{}\n\nuse Acme\\Greeting\\Greeter;\n$msg = Greeter::sayHello();\nprint($msg);\n",
         autoload_content
     );
 
@@ -293,7 +293,7 @@ class Format {
     // 3. Run user script using both packages!
     let autoload_code = fs::read_to_string(project_dir.join("vendor/autoload.rhp")).unwrap();
     let user_code = format!(
-        "{}\n\nuse Calc\\Operations\\Calculator;\nuse Local\\Formatter\\Format;\n$mult = Calculator::multiply(6, 7);\n$formatted = Format::wrap(string($mult));\necho $formatted;\n",
+        "{}\n\nuse Calc\\Operations\\Calculator;\nuse Local\\Formatter\\Format;\n$mult = Calculator::multiply(6, 7);\n$formatted = Format::wrap(string($mult));\nprint($formatted);\n",
         autoload_code
     );
     let (vm, _) = rhp::vm::run_source_with_path_vm_and_jit(&user_code, "index.rhp", false).unwrap();

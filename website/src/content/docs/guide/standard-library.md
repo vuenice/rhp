@@ -226,7 +226,7 @@ string $json = $product->toJson(); // '{"sku":"DESK-2026","name":"Standing Desk"
 
 // 9. Zero-Allocation Streaming Iteration
 for ($key, $value in $product) {
-    Sys::print("{}: {}", $key, (string)$value);
+    println("{}: {}", $key, (string)$value);
 }
 ```
 
@@ -991,46 +991,45 @@ $text = $text->trim()->upper();
 
 ---
 
-## Sys Facade: Formatted Output (`echo` & `print`)
+## Debug Facade: Formatted Output (`print` & `println`)
 
-`Sys` contains two primary output functions that compile directly to native Rust `print!` and `println!` functions with function parameters passed as-is:
-- **`Sys::echo(...)`**: Prints on the same line without a trailing newline (identical to Rust's `print!()`).
-- **`Sys::print(...)`**: Prints and automatically adds a trailing newline `\n` after the line (identical to Rust's `println!()`).
+`print()` and `println()` lower to `Debug::print` and `Debug::println`. They compile to Rust `print!` and `println!` with the arguments passed as-is:
+- **`print(...)`**: no trailing newline (Rust `print!`).
+- **`println(...)`**: trailing newline (Rust `println!`).
 
 Both functions work identically with format strings and arguments. RHP does **not** support C-language style formatting (such as `%d`, `%s`, `%f`, or `%x`). All templates use native Rust formatting parameters directly:
 
 | Format Specifier | Description | Example | Output |
 | :--- | :--- | :--- | :--- |
-| `{}` | Value placeholder | `Sys::print("Age: {}, Name: {}", 30, "Bob")` | `Age: 30, Name: Bob\n` |
-| `{:.2}` | Floating-point precision | `Sys::print("{:.2}", 3.141592)` | `3.14\n` |
-| `{:05}` | Integer padding with zeros | `Sys::print("{:05}", 42)` | `00042\n` |
-| `{:x}` | Hexadecimal lowercase | `Sys::print("{:x}", 255)` | `ff\n` |
-| `{:b}` | Binary formatting | `Sys::print("{:b}", 5)` | `101\n` |
+| `{}` | Value placeholder | `println("Age: {}, Name: {}", 30, "Bob")` | `Age: 30, Name: Bob\n` |
+| `{:.2}` | Floating-point precision | `println("{:.2}", 3.141592)` | `3.14\n` |
+| `{:05}` | Integer padding with zeros | `println("{:05}", 42)` | `00042\n` |
+| `{:x}` | Hexadecimal lowercase | `println("{:x}", 255)` | `ff\n` |
+| `{:b}` | Binary formatting | `println("{:b}", 5)` | `101\n` |
 
 ```php
 // 1. Value placeholders
-Sys::print("Age: {}, Name: {}", 30, "Bob"); // Outputs: Age: 30, Name: Bob\n
+println("Age: {}, Name: {}", 30, "Bob"); // Outputs: Age: 30, Name: Bob\n
 
 // 2. Floating-point precision
-Sys::print("{:.2}", 3.141592); // Outputs: 3.14\n
+println("{:.2}", 3.141592); // Outputs: 3.14\n
 
 // 3. Integer padding with zeros
-Sys::print("{:05}", 42); // Outputs: 00042\n
+println("{:05}", 42); // Outputs: 00042\n
 
 // 4. Hexadecimal lowercase
-Sys::print("{:x}", 255); // Outputs: ff\n
+println("{:x}", 255); // Outputs: ff\n
 
 // 5. Binary formatting
-Sys::print("{:b}", 5); // Outputs: 101\n
+println("{:b}", 5); // Outputs: 101\n
 
-// Same-line printing with Sys::echo (no newline)
-Sys::echo("Age: {}, Name: {}", 30, "Bob"); // Outputs: Age: 30, Name: Bob (same line)
-Sys::echo(" | Binary: {:b}", 5);            // Outputs:  | Binary: 101 (same line)
-Sys::print(" [done]");                     // Outputs:  [done]\n
+// Same-line printing with print (no newline)
+print("Age: {}, Name: {}", 30, "Bob"); // Outputs: Age: 30, Name: Bob (same line)
+print(" | Binary: {:b}", 5);            // Outputs:  | Binary: 101 (same line)
+println(" [done]");                     // Outputs:  [done]\n
 ```
 
-> **Important: There is no `Sys::println` function.**
-> In RHP, only `echo` and `print` exist (both as language constructs `echo ...` / `print(...)` and via `Sys::echo(...)` / `Sys::print(...)`). There is **no** `Sys::println` function. Calling `Sys::println(...)` will result in an `UndefinedFacadeMethod` error.
+> **`dd()` means dump and halt.** It pretty-prints its arguments, then calls `Sys::halt()`. `Sys::halt()` flushes output, skips shutdown, and exits with code 1. It is separate from `exit()` and `die()`.
 
 ---
 
@@ -1586,5 +1585,5 @@ list $activeUsers = $data->get('users')
     ->map(fn($u) => Str::slug($u['username']));
 
 Log::info("Found " + string($activeUsers->count()) + " active users");
-Sys::print("Active users: {}, Peak Memory: {} bytes", $activeUsers->count(), Memory::peak());
+println("Active users: {}, Peak Memory: {} bytes", $activeUsers->count(), Memory::peak());
 ```

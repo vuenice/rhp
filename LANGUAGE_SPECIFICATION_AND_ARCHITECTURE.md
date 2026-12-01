@@ -263,14 +263,14 @@ To preserve strict object-oriented facade consistency while supporting developer
 
 1. **Why Not the Lexer?** The `logos` DFA lexer is strictly responsible for zero-copy tokenization and lacks grammatical context to distinguish variable names, class names, keywords, or function invocations.
 2. **Pratt Parser Symbol Resolution & AST Rewriting:** When the Pratt parser encounters a function call expression (`callee(args)`), it checks:
-   - **Reserved Intrinsics (`env`, `print`, `println`, `echo`, `dd`):** Rewritten directly into `Sys::env(...)`, `Sys::print(...)`, `Sys::echo(...)`, and `Sys::dd(...)` static facade calls (`ExprKind::StaticCall`), ensuring zero-copy engine optimizations and exact source span tracking.
+   - **Reserved Intrinsics (`env`, `print`, `println`, `dd`):** `env` rewrites to `Sys::env(...)`. `print`, `println`, and `dd` rewrite to `Debug::print(...)`, `Debug::println(...)`, and `Debug::dd(...)`.
    - **Declared User Functions:** Preserved as standard user function call nodes (`ExprKind::Call`).
    - **Legacy PHP Standard Functions (`phpFun::old_php_function()`):** Recognized via a static key-value mapping registry (`LEGACY_PHP_FUNCTIONS` / `php_function_signature_map()`) pairing legacy PHP function names (such as `array_merge`, `implode`, `strlen`, `file_get_contents`) with their canonical RHP facade call signatures (e.g., `"array_merge" => "Arr::merge(array ...$arrays): array"`). The parser rewrites calls like `array_merge($a, $b)` into `phpFun::array_merge($a, $b)` which bridges directly to `Arr::merge($a, $b)`.
    - **Unrecognized Global Helpers (Backward Support):** Automatically intercepted and lowered into `Glob::customHelper('helper_name', ...args)`, routing legacy or dynamically registered custom helpers through the `Glob` namespace container without polluting the global namespace or adding runtime lookup overhead in Development or Production modes.
 
 ```rust
 let call_node = if is_reserved_intrinsic(callee_name) {
-    // Rewrites to Sys::* (Sys::env(), Sys::print(), Sys::echo(), Sys::dd())
+    // env → Sys::env; print/println/dd → Debug::print/println/dd
     let method = match callee_name {
         "println" => "print",
         other => other,
@@ -573,7 +573,8 @@ System environment, execution delays, and process intrinsics:
   - `Sys::sleep(int $seconds): int`: Delays execution for the specified number of seconds (canonical replacement for procedural `sleep()`).
   - `Sys::osEnv(string? $key = null, mixed $default = null): mixed`: Retrieves host OS process environment variables (`std::env::var`). If `$key` is omitted, returns an associative array of all OS variables.
   - `Sys::env(string? $key = null, mixed $default = null): mixed`: Retrieves variables from `.env` files located at the script (`index.rhp`) location or execution directory following Vite resolution hierarchy (`.env`, `.env.local`, `.env.[mode]`, `.env.[mode].local`). In dev mode, process restarts automatically on `.env` file changes (no in-memory hot reloading). If `$key` is omitted, returns an associative array of all loaded env variables.
-  - `Sys::print(...)` / `Sys::echo(...)`: Native Rust-formatted standard output.
+  - `Sys::halt()`: development stop used by `dd()` (dump and halt). Flushes output, skips shutdown, exits 1.
+  - `Debug::print(...)` / `Debug::println(...)`: native Rust-formatted output. `print()` has no newline; `println()` adds one.
 
 ---
 
@@ -609,18 +610,18 @@ System environment, execution delays, and process intrinsics:
   - For asynchronous execution, developers use `AFile`, `ADB`, `AHTTP`, or `Future::run()`, and synchronize values with `$future->wait()` or `Future::all([ ... ])`.
   - Typing `await` triggers a compile error directing developers to synchronous facades or `->wait()`.
 
-- **Formatted Output Intrinsics (`echo` & `print`):**
-  - `Sys` contains two functions: `echo` and `print`.
-  - `echo` / `Sys::echo(...)`: Compiles directly to Rust `print!()` (prints on the same line without a trailing newline).
-  - `print` / `Sys::print(...)`: Compiles directly to Rust `println!()` (prints WITH a trailing newline `\n`).
+- **Formatted Output Intrinsics (`print` & `println`):**
+  - `print(...)` lowers to `Debug::print` and compiles to Rust `print!()` (no trailing newline).
+  - `println(...)` lowers to `Debug::println` and compiles to Rust `println!()` (trailing newline).
+  - `dd(...)` means dump and halt. It pretty-prints its arguments, then calls `Sys::halt()`.
   - **Direct Rust Parameter Compilation:** Format strings compile directly to native Rust formatting functions with function parameters passed as-is.
   - **No C Language Style Support:** RHP intentionally does **not** support C-style printf format specifiers (`%d`, `%s`, `%f`, `%x`, etc.). All template placeholders use Rust formatting parameters:
-    - `{}`: Value placeholder (`Sys::print("Age: {}, Name: {}", 30, "Bob")`)
-    - `{:.2}`: Floating-point precision (`Sys::print("{:.2}", 3.141592)` -> `3.14`)
-    - `{:05}`: Integer zero padding (`Sys::print("{:05}", 42)` -> `00042`)
-    - `{:x}`: Lowercase hexadecimal (`Sys::print("{:x}", 255)` -> `ff`)
-    - `{:b}`: Binary formatting (`Sys::print("{:b}", 5)` -> `101`)
-  - **No `Sys::println`:** There is no function like `Sys::println` in RHP. Only `echo` and `print` exist. Invoking `Sys::println(...)` fails with `UndefinedFacadeMethod`.
+    - `{}`: Value placeholder (`println("Age: {}, Name: {}", 30, "Bob")`)
+    - `{:.2}`: Floating-point precision (`println("{:.2}", 3.141592)` -> `3.14`)
+    - `{:05}`: Integer zero padding (`println("{:05}", 42)` -> `00042`)
+    - `{:x}`: Lowercase hexadecimal (`println("{:x}", 255)` -> `ff`)
+    - `{:b}`: Binary formatting (`println("{:b}", 5)` -> `101`)
+  - **`echo` is removed.** Use `print()`. `Sys::halt()` is not `exit()` and not `die()`.
 
 #### Concurrent execution using `Future::join()` / `Future::all()`:
 

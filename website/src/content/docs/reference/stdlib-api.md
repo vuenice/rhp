@@ -1000,8 +1000,7 @@ Cookie::clear();
 ## `Sys` Facade API
 
 ```php
-Sys::echo(string $format, mixed ...$args);  // Directly compiles to Rust print!() (no trailing newline)
-Sys::print(string $format, mixed ...$args); // Directly compiles to Rust println!() (adds trailing \n)
+Sys::halt();                                 // Stop the current script. Flushes output, skips shutdown, exits 1
 Sys::env(string $key, mixed $default = null): mixed;
 Sys::os(): string;                               // Host OS name (e.g. "linux")
 Sys::version(): string;                          // RHP engine version
@@ -1009,9 +1008,6 @@ Sys::timestamp(): int;                           // Current Unix epoch in second
 Sys::clearstatcache(bool $clear_realpath_cache = false, string $filename = ""); // Clear stat and realpath cache
 Sys::disk_free_space(string $directory): float|bool; // Free disk space in bytes (or false on failure)
 Sys::disk_total_space(string $directory): float|bool; // Total disk space in bytes (or false on failure)
-Sys::dd(mixed ...$vars);                   // Dump variables and terminate
-
-// NOTE: There is NO Sys::println function. Only echo and print exist in RHP.
 ```
 
 > **Note on `$_ENV`:**
@@ -1019,26 +1015,28 @@ Sys::dd(mixed ...$vars);                   // Dump variables and terminate
 
 ### Formatting Syntax & Direct Parameter Mapping
 
-Both `Sys::echo` and `Sys::print` directly map to Rust's native `print!` and `println!` routines with function parameters passed as-is. C-style format specifiers (`%d`, `%s`, `%f`, etc.) are **not** supported.
+`Debug::print` and `Debug::println` map to Rust's `print!` and `println!`. C-style format specifiers (`%d`, `%s`, `%f`, etc.) are **not** supported. `print()` and `println()` lower to these methods.
+
+`Sys::halt()` is the development stop used by `dd()`. It flushes captured output, skips shutdown functions and destructors, cannot be caught, and exits with code 1. It is separate from `exit()` (graceful shutdown) and `die()` (abort).
 
 ```php
-// Value placeholder
-Sys::print("Age: {}, Name: {}", 30, "Bob"); // Age: 30, Name: Bob\n
+// Value placeholder, with a trailing newline
+println("Age: {}, Name: {}", 30, "Bob"); // Age: 30, Name: Bob\n
 
 // Floating-point precision
-Sys::print("{:.2}", 3.141592);              // 3.14\n
+println("{:.2}", 3.141592);              // 3.14\n
 
 // Integer padding with zeros
-Sys::print("{:05}", 42);                    // 00042\n
+println("{:05}", 42);                    // 00042\n
 
 // Hexadecimal lowercase
-Sys::print("{:x}", 255);                    // ff\n
+println("{:x}", 255);                    // ff\n
 
 // Binary formatting
-Sys::print("{:b}", 5);                      // 101\n
+println("{:b}", 5);                      // 101\n
 
 // Inline output on the same line
-Sys::echo("Age: {}, Name: {}", 30, "Bob");  // Age: 30, Name: Bob (same line)
+print("Age: {}, Name: {}", 30, "Bob");   // Age: 30, Name: Bob (same line)
 ```
 
 ---
@@ -1048,10 +1046,16 @@ Sys::echo("Age: {}, Name: {}", 30, "Bob");  // Age: 30, Name: Bob (same line)
 The `Debug` facade provides zero-overhead diagnostic inspection for human consumption, backed directly by Rust's `std::fmt::Debug` machinery.
 
 ```php
-// Pretty-prints values to stdout/stderr with syntax highlights and structure indentation
+// Writes formatted text with no trailing newline (Rust print!)
+Debug::print(string $format, mixed ...$args);
+
+// Writes formatted text and a trailing newline (Rust println!)
+Debug::println(string $format, mixed ...$args);
+
+// Pretty-prints values and continues
 Debug::dump(mixed ...$vars);
 
-// Dumps values and halts execution immediately (standard Laravel dd idiom)
+// dump and halt: pretty-prints values, then calls Sys::halt()
 Debug::dd(mixed ...$vars);
 
 // Returns the formatted diagnostic inspection as a string (replaces var_export($x, true) and print_r($x, true))

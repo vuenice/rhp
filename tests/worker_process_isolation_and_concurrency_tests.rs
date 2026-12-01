@@ -109,7 +109,7 @@ fn test_copy_on_write_state_isolation_static_properties() {
     let req1 = WorkerRequest::new(
         r#"
         ServerConfig::mutate(50, "eu-central-1");
-        echo "mutated;";
+        print("mutated;");
         return ServerConfig::get();
         "#,
     )
@@ -280,7 +280,7 @@ fn test_process_cow_worker_model() {
 
             public static function executeJob($id: int): string {
                 self::$stateVersion = self::$stateVersion + $id;
-                echo "job_executed;";
+                print("job_executed;");
                 return "res_" + string(self::$stateVersion);
             }
         }

@@ -770,7 +770,7 @@ pub fn infer_expr_rhp_type(expr: &Expr<'_>) -> RhpType {
                         "os" | "version" => RhpType::String,
                         "timestamp" => RhpType::Int,
                         "disk_free_space" | "diskFreeSpace" | "diskfreespace" | "disk_total_space" | "diskTotalSpace" => RhpType::Union(vec![RhpType::Float, RhpType::Bool]),
-                        "print" | "echo" | "dd" | "dump" | "clearstatcache" | "clearStatCache" => RhpType::Void,
+                        "dump" | "clearstatcache" | "clearStatCache" | "halt" => RhpType::Void,
                         _ => RhpType::Dynamic,
                     },
                     "Int" => RhpType::Int,
