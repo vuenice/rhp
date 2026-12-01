@@ -33,25 +33,30 @@ pub fn convert_concat_to_template_strings(source: &str) -> String {
     out
 }
 
+use crate::lint::rules::RuleCategory;
+
 /// Check RHP source code for string concatenation chains that can be written as
-/// backtick template strings and return lint issues.
+/// backtick template strings and return lint issues (`string-style`, `style: interpolation`).
 pub fn check_concat_to_template_strings(source: &str, file_name: &str) -> Vec<Issue> {
     collect_concat_edits(source)
         .into_iter()
         .map(|edit| {
             Issue::new(
-                IssueLevel::Warning,
-                "prefer-template-string",
-                format!(
-                    "Use template string interpolation `{}` instead of string concatenation.",
-                    edit.replacement
-                ),
+                IssueLevel::Note,
+                "string-style",
+                "String concatenation can be replaced with interpolation.",
                 file_name,
                 edit.line,
                 edit.col,
                 edit.start,
                 edit.end,
             )
+            .with_category(RuleCategory::Consistency)
+            .with_note("This concatenation contains expressions that support string interpolation")
+            .with_help(format!(
+                "Use a backtick template string like `{}` instead of concatenation.",
+                edit.replacement
+            ))
         })
         .collect()
 }
@@ -233,7 +238,20 @@ fn is_quoted_or_backtick_string(expr: &Expr<'_>) -> bool {
     }
 }
 
+fn is_variable_rooted_expr(expr: &Expr<'_>) -> bool {
+    match &expr.kind {
+        ExprKind::Variable(_) => true,
+        ExprKind::PropertyFetch { object, .. } => is_variable_rooted_expr(object),
+        ExprKind::ArrayIndex { array, .. } => is_variable_rooted_expr(array),
+        ExprKind::MethodCall { object, .. } => is_variable_rooted_expr(object),
+        _ => false,
+    }
+}
+
 fn is_interpolatable_var_expr(expr: &Expr<'_>, source: &str) -> bool {
+    if !is_variable_rooted_expr(expr) {
+        return false;
+    }
     let slice = source
         .get(expr.span.start..expr.span.end)
         .map(str::trim)
@@ -333,7 +351,8 @@ fn try_convert_concat_expr(expr: &Expr<'_>, op: BinaryOp, source: &str) -> Optio
     }
 
     let has_string_literal = parts.iter().any(|p| is_quoted_or_backtick_string(p));
-    if !has_string_literal {
+    let has_interpolable = parts.iter().any(|p| is_interpolatable_var_expr(p, source));
+    if !has_string_literal || !has_interpolable {
         return None;
     }
 
@@ -391,11 +410,17 @@ mod tests {
     }
 
     #[test]
-    fn check_mode_reports_prefer_template_string_issue() {
+    fn check_mode_reports_string_style_issue() {
         let src = r#"$msg = "Hello " . $name;"#;
         let issues = check_concat_to_template_strings(src, "test.rhp");
         assert_eq!(issues.len(), 1);
-        assert_eq!(issues[0].code, "prefer-template-string");
+        assert_eq!(issues[0].code, "string-style");
+        assert_eq!(issues[0].level, IssueLevel::Note);
+        assert_eq!(issues[0].category, Some(RuleCategory::Consistency));
+        assert_eq!(
+            issues[0].message,
+            "String concatenation can be replaced with interpolation."
+        );
     }
 
     #[test]

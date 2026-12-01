@@ -1312,3 +1312,35 @@ fn test_cli_lint_single_file_stream() {
 
     let _ = fs::remove_dir_all(&temp_dir);
 }
+
+#[test]
+fn test_legacy_php_functions_not_rewritten_to_phpfun() {
+    let source = concat!(
+        "function page_title() {\n",
+        "    $page = htmlspecialchars(Request::query('page'));\n",
+        "    echo ucwords(str_replace('-', ' ', $page));\n",
+        "}\n",
+        "\n",
+        "function page_content() {\n",
+        "    $page = basename(Request::query('page'));\n",
+        "    $path = dirname(__DIR__) + '/' + $page + '.phtml';\n",
+        "    if (!file_exists($path)) {\n",
+        "        $path = dirname(__DIR__) + '/404.phtml';\n",
+        "    }\n",
+        "    echo file_get_contents($path);\n",
+        "}\n",
+    );
+
+    let result = rhp::lint::lint_source(source, "test.rhp");
+    let out = &result.formatted_content;
+
+    assert!(!out.contains("PhpFun"), "Unexpected PhpFun in output:\n{}", out);
+    assert!(out.contains("htmlspecialchars("), "Missing htmlspecialchars in:\n{}", out);
+    assert!(out.contains("str_replace("), "Missing str_replace in:\n{}", out);
+    assert!(out.contains("basename("), "Missing basename in:\n{}", out);
+    assert!(out.contains("dirname("), "Missing dirname in:\n{}", out);
+    assert!(out.contains("file_exists("), "Missing file_exists in:\n{}", out);
+    assert!(out.contains("file_get_contents("), "Missing file_get_contents in:\n{}", out);
+    assert!(out.contains("function pageTitle()"), "Expected page_title -> pageTitle in:\n{}", out);
+    assert!(out.contains("function pageContent()"), "Expected page_content -> pageContent in:\n{}", out);
+}

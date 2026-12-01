@@ -9,6 +9,7 @@ pub use migrate as upgrade_php;
 pub mod param_order;
 pub mod ref_params;
 pub mod reporter;
+pub mod rules;
 
 use std::fs;
 use std::io;
@@ -50,6 +51,10 @@ pub use param_order::{
 };
 pub use ref_params::convert_mutated_array_params_to_ref;
 pub use reporter::{Issue, IssueLevel, IssueSpan, LintReport};
+pub use rules::{
+    check_lint_rules, find_rule_meta, fix_lint_rules, strip_empty_comments, RuleCategory,
+    RuleMeta, ALL_RULES,
+};
 
 /// Lint configuration options.
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -109,8 +114,11 @@ fn lint_rhp_source_with_options(source: &str, file_name: &str, options: LintOpti
         // 0.5. Convert string concatenation chains to backtick template strings (`...{$var}...`)
         let template_concat_code = convert_concat_to_template_strings(&eq_fixed_code);
 
+        // 0.6. Auto-fix solvable lint rules (empty comments, empty loops, empty catch, self-assignment, compound assignment, redundant concat/else)
+        let rule_fixed_code = fix_lint_rules(&template_concat_code);
+
         // 1. Separate statements with semicolon onto different lines
-        let split_stmts_code = split_statements_on_semicolons(&template_concat_code);
+        let split_stmts_code = split_statements_on_semicolons(&rule_fixed_code);
 
         // 2. Auto-assign collection transformations ($x->map(); -> $x = $x->map();)
         let auto_assigned_code = auto_assign_collection_calls(&split_stmts_code);
@@ -152,27 +160,34 @@ fn lint_rhp_source_with_options(source: &str, file_name: &str, options: LintOpti
         // 1. Check parameter ordering (required arguments must precede optional arguments)
         issues.extend(check_parameter_order(source, file_name));
 
-        // 1.5. Check string concatenation that can use template string interpolation
+        // 1.5. Check string concatenation that can use template string interpolation (string-style)
         issues.extend(check_concat_to_template_strings(source, file_name));
+
+        // 1.6. Run Mago-aligned AST and lexical lint rule set
+        issues.extend(check_lint_rules(source, file_name));
 
         // 2. Check casing issues (if enabled)
         if options.case_change {
             issues.extend(check_casing(source, file_name));
         }
 
-        // 2. Check formatting issues
+        // 3. Check formatting issues
         let formatted_code = format_source(source);
         if formatted_code != source {
-            issues.push(Issue::new(
-                IssueLevel::Warning,
-                "unformatted-code",
-                "File is not formatted according to standard PER-CS style (indentation/spacing).",
-                file_name,
-                1,
-                1,
-                0,
-                0,
-            ));
+            issues.push(
+                Issue::new(
+                    IssueLevel::Warning,
+                    "unformatted-code",
+                    "File is not formatted according to standard style (indentation/spacing).",
+                    file_name,
+                    1,
+                    1,
+                    0,
+                    0,
+                )
+                .with_category(RuleCategory::Consistency)
+                .with_help("Run `rhp run lint` without `--check` to auto-format this file."),
+            );
         }
 
         // 3. Check typecheck issues
@@ -282,8 +297,67 @@ pub fn lint_template_source_with_options(
         }
     }
 
+    let mut issues = Vec::new();
+    if !options.fix {
+        let n = current.len();
+        let mut i = 0;
+        while i < n {
+            let rem = &current[i..];
+            if rem.starts_with("<@--") {
+                if let Some(pos) = current[i + 4..].find("@>") {
+                    i = i + 4 + pos + 2;
+                    continue;
+                }
+                break;
+            }
+            if rem.starts_with("<@?") {
+                let content_start = i + "<@?".len();
+                if let Some(pos) = current[content_start..].find("@>") {
+                    let content_end = content_start + pos;
+                    let inner = &current[content_start..content_end];
+                    let base_line = current[..content_start].bytes().filter(|&b| b == b'\n').count();
+                    let mut block_issues = check_parameter_order(inner, file_name);
+                    block_issues.extend(check_concat_to_template_strings(inner, file_name));
+                    block_issues.extend(check_lint_rules(inner, file_name));
+                    if options.case_change {
+                        block_issues.extend(check_casing(inner, file_name));
+                    }
+                    for mut iss in block_issues {
+                        iss.line += base_line;
+                        iss.span.start += content_start;
+                        iss.span.end += content_start;
+                        issues.push(iss);
+                    }
+                    i = content_end + "@>".len();
+                    continue;
+                }
+            } else if rem.starts_with("<@!") || rem.starts_with("<@") {
+                let open_len = if rem.starts_with("<@!") { 3 } else { 2 };
+                let content_start = i + open_len;
+                if let Some(pos) = current[content_start..].find("@>") {
+                    let content_end = content_start + pos;
+                    let inner = current[content_start..content_end].trim();
+                    if !inner.is_empty() {
+                        let wrapped = format!("{};", inner);
+                        let base_line = current[..content_start].bytes().filter(|&b| b == b'\n').count();
+                        let mut block_issues = check_concat_to_template_strings(&wrapped, file_name);
+                        block_issues.extend(check_lint_rules(&wrapped, file_name));
+                        for mut iss in block_issues {
+                            iss.line += base_line;
+                            iss.span.start += content_start;
+                            iss.span.end += content_start;
+                            issues.push(iss);
+                        }
+                    }
+                    i = content_end + "@>".len();
+                    continue;
+                }
+            }
+            i += 1;
+        }
+    }
+
     let diags = crate::diagnostic::check::check_template_source(&current, file_name, DEFAULT_MAX_ERRORS_PER_FILE);
-    let mut issues = Vec::with_capacity(diags.len());
     for d in diags {
         let level = match d.level {
             crate::diagnostic::DiagnosticLevel::Error | crate::diagnostic::DiagnosticLevel::InternalError => IssueLevel::Error,
