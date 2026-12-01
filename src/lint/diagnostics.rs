@@ -904,6 +904,8 @@ pub fn type_error_to_code(kind: &TypeErrorKind) -> &'static str {
         TypeErrorKind::CannotUnsetObject { .. } => "cannot-unset-object",
         TypeErrorKind::BareVariableIssetForbidden { .. } => "bare-variable-isset-forbidden",
         TypeErrorKind::DictPropertyAccessForbidden { .. } => "dict-property-access-forbidden",
+        TypeErrorKind::DynamicCallForbidden => "dynamic-call-forbidden",
+        TypeErrorKind::StringCallbackForbidden { .. } => "string-callback-forbidden",
         TypeErrorKind::Custom { .. } => "type-error",
     }
 }

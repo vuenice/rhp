@@ -2036,14 +2036,20 @@ impl<'a> IrLowerer<'a> {
                     // 2. Legacy PHP function bridge (`phpFun::array_merge` -> canonical `Arr::merge`)
                     if target_name == "phpFun" {
                         let (resolved_facade, resolved_method) =
-                            if matches!(method_name, "abs" | "min" | "max") {
+                            if matches!(method_name, "abs" | "min" | "max" | "strpos") {
                                 ("phpFun", method_name)
+                            } else if method_name == "str_replace" && args.len() >= 4 {
+                                ("Str", "replaceWithCount")
                             } else if let Some(mapping) = get_legacy_php_function(method_name) {
                                 (mapping.rhp_facade, mapping.rhp_method)
                             } else {
                                 ("phpFun", method_name)
                             };
-                        let arg_count = self.evaluate_and_push_args(b, args)?;
+                        let arg_count = if resolved_facade == "Str" && resolved_method == "replaceWithCount" {
+                            self.evaluate_and_push_args_with_ref_idx(b, args, Some(3))?
+                        } else {
+                            self.evaluate_and_push_args(b, args)?
+                        };
                         let facade_const = b.intern_string(resolved_facade);
                         let method_const = b.intern_string(resolved_method);
                         b.emit(
@@ -2061,7 +2067,11 @@ impl<'a> IrLowerer<'a> {
                     let clean_target = target_name.strip_prefix('\\').unwrap_or(target_name);
                     // 5. Tier 1 Native Facades & Tier 2 Rust Plugins
                     if is_native_or_plugin_facade(clean_target) {
-                        let arg_count = self.evaluate_and_push_args(b, args)?;
+                        let arg_count = if clean_target == "Str" && method_name == "replaceWithCount" {
+                            self.evaluate_and_push_args_with_ref_idx(b, args, Some(3))?
+                        } else {
+                            self.evaluate_and_push_args(b, args)?
+                        };
                         let facade_const = b.intern_string(clean_target);
                         let method_const = b.intern_string(method_name);
                         b.emit(
@@ -2908,11 +2918,21 @@ impl<'a> IrLowerer<'a> {
         b: &mut ChunkBuilder,
         args: &[Argument<'_>],
     ) -> Result<u16, IrError> {
+        self.evaluate_and_push_args_with_ref_idx(b, args, None)
+    }
+
+    fn evaluate_and_push_args_with_ref_idx(
+        &mut self,
+        b: &mut ChunkBuilder,
+        args: &[Argument<'_>],
+        force_ref_idx: Option<usize>,
+    ) -> Result<u16, IrError> {
         let mut staged = Vec::with_capacity(args.len());
-        for arg in args {
+        for (idx, arg) in args.iter().enumerate() {
             let val_reg = self.lower_expr(b, &arg.value, None)?;
             let name_const = arg.name.as_ref().map(|id| b.intern_string(id.name));
-            staged.push((val_reg, name_const, arg.is_unpack, arg.is_reference, arg.is_skipped, arg.span));
+            let is_ref = arg.is_reference || (force_ref_idx == Some(idx) && matches!(arg.value.kind, ExprKind::Variable(_)));
+            staged.push((val_reg, name_const, arg.is_unpack, is_ref, arg.is_skipped, arg.span));
         }
 
         for (src, name, is_unpack, is_reference, is_skipped, span) in staged {

@@ -437,6 +437,19 @@ pub enum TypeErrorKind {
         property_name: String,
     },
 
+    #[error(
+        "Compile Error: Dynamic function calls (e.g. $fn(...)) are not supported in RHP. Use a closure or direct function call instead."
+    )]
+    DynamicCallForbidden,
+
+    #[error(
+        "Compile Error: String callback '{callback_name}' passed to '{function_name}()' is not supported in RHP. Pass a closure or arrow function instead."
+    )]
+    StringCallbackForbidden {
+        function_name: String,
+        callback_name: String,
+    },
+
     #[error("TypeError: {message}")]
     Custom {
         message: String,
