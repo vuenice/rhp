@@ -382,6 +382,12 @@ pub fn migrate_source_with_options_and_context(
     strict_eq_count += current.len() - after_eq.len();
     current = after_eq;
 
+    // Step 0.0015: Migrate PHP stdlib calls (file_get_contents, str_replace(4), dirname,
+    // header*, http_response_code, implode, strpos false-checks, preg_match)
+    let (after_stdlib, stdlib_warnings) = migrate_php_stdlib_to_rhp(&current, options.php_version);
+    warnings.extend(stdlib_warnings);
+    current = after_stdlib;
+
     // Step 0.01: Strip redundant declare(...) directive statements and blocks
     let (after_declares, d_count) = strip_declare_statements(&current);
     declare_count += d_count;
@@ -3461,14 +3467,20 @@ fn upgrade_cookie_sets(source: &str) -> (String, usize) {
         }
     }
 
-    // 2. setcookie(...) / setrawcookie(...) -> Cookie::set(...)
+    // 2. setcookie(...) -> Cookie::set(...), setrawcookie(...) -> Response::rawCookie(...)
     for caps in re_setcookie.captures_iter(source) {
         let mat = caps.get(0).unwrap();
+        let fn_name = caps.get(1).unwrap().as_str();
         if mask[mat.start()] {
+            let replacement = if fn_name.eq_ignore_ascii_case("setrawcookie") {
+                "Response::rawCookie(".to_string()
+            } else {
+                "Cookie::set(".to_string()
+            };
             edits.push(TextEdit {
                 start: mat.start(),
                 end: mat.end(),
-                replacement: "Cookie::set(".to_string(),
+                replacement,
             });
         }
     }
@@ -12191,6 +12203,252 @@ pub fn scan_for_unsupported_php_features(source: &str, file_name: &str) -> Vec<S
     warnings
 }
 
+fn wrap_receiver_if_needed(expr: &str) -> String {
+    let t = expr.trim();
+    if t.starts_with('(') && t.ends_with(')') {
+        return t.to_string();
+    }
+    if t.starts_with('[') && t.ends_with(']') {
+        return t.to_string();
+    }
+    if (t.starts_with('\'') && t.ends_with('\'')) || (t.starts_with('"') && t.ends_with('"')) {
+        return t.to_string();
+    }
+    if t.starts_with('$')
+        && t[1..]
+            .chars()
+            .all(|c| c.is_ascii_alphanumeric() || c == '_' || c == '[' || c == ']' || c == '\'' || c == '"' || c == '-' || c == '>')
+    {
+        return t.to_string();
+    }
+    if t.chars().any(|c| c.is_whitespace() || matches!(c, '+' | '-' | '*' | '/' | '?' | ':')) {
+        format!("({})", t)
+    } else {
+        t.to_string()
+    }
+}
+
+fn is_standalone_fn_call_prefix(source: &str, mask: &[bool], fn_start: usize) -> Option<usize> {
+    if fn_start > 0 {
+        let prev = source.as_bytes()[fn_start - 1];
+        if prev.is_ascii_alphanumeric() || prev == b'_' {
+            return None;
+        }
+    }
+    let mut scan = fn_start;
+    let mut actual_start = fn_start;
+    if scan > 0 && source.as_bytes()[scan - 1] == b'\\' && mask[scan - 1] {
+        actual_start = scan - 1;
+        scan = actual_start;
+    }
+    while scan > 0 && source.as_bytes()[scan - 1].is_ascii_whitespace() {
+        scan -= 1;
+    }
+    if scan >= 2 {
+        let tail = &source.as_bytes()[scan - 2..scan];
+        if tail == b"->" || tail == b"::" {
+            return None;
+        }
+    }
+    if scan >= 8 {
+        let before = &source[..scan];
+        if before.ends_with("function") {
+            let fn_kw_start = scan - 8;
+            if fn_kw_start == 0
+                || !source.as_bytes()[fn_kw_start - 1].is_ascii_alphanumeric()
+                    && source.as_bytes()[fn_kw_start - 1] != b'_'
+            {
+                return None;
+            }
+        }
+    }
+    Some(actual_start)
+}
+
+pub fn migrate_php_stdlib_to_rhp(source: &str, php_version: u32) -> (String, Vec<String>) {
+    let mask = build_code_mask(source);
+    let warnings = Vec::new();
+    let mut edits: Vec<TextEdit> = Vec::new();
+
+    let re_call = Regex::new(
+        r"\b(file_get_contents|str_replace|dirname|header_remove|headers_sent|headers_list|http_response_code|header|implode|strpos|preg_match)\s*\(",
+    )
+    .unwrap();
+    let re_after_false = Regex::new(r"^\s*(!=|==)\s*false\b").unwrap();
+    let re_before_false = Regex::new(r"\bfalse\s*(!=|==)\s*$").unwrap();
+
+    for caps in re_call.captures_iter(source) {
+        let mat = caps.get(0).unwrap();
+        let fn_mat = caps.get(1).unwrap();
+        let fn_start = fn_mat.start();
+        if !mask.get(fn_start).copied().unwrap_or(false) {
+            continue;
+        }
+        let Some(call_start) = is_standalone_fn_call_prefix(source, &mask, fn_start) else {
+            continue;
+        };
+        let open_paren = mat.end() - 1;
+        let Some(close_paren) = find_matching_paren(source, &mask, open_paren) else {
+            continue;
+        };
+        let args_str = &source[open_paren + 1..close_paren];
+        let args = split_top_level_args(args_str);
+        let fn_name = fn_mat.as_str();
+
+        match fn_name {
+            "file_get_contents" => {
+                edits.push(TextEdit {
+                    start: call_start,
+                    end: open_paren + 1,
+                    replacement: "File::getContent(".to_string(),
+                });
+            }
+            "dirname" => {
+                edits.push(TextEdit {
+                    start: call_start,
+                    end: open_paren + 1,
+                    replacement: "Path::dirname(".to_string(),
+                });
+            }
+            "header" => {
+                edits.push(TextEdit {
+                    start: call_start,
+                    end: open_paren + 1,
+                    replacement: "Response::header(".to_string(),
+                });
+            }
+            "header_remove" => {
+                edits.push(TextEdit {
+                    start: call_start,
+                    end: open_paren + 1,
+                    replacement: "Response::withoutHeader(".to_string(),
+                });
+            }
+            "headers_sent" => {
+                edits.push(TextEdit {
+                    start: call_start,
+                    end: open_paren + 1,
+                    replacement: "Response::headerSent(".to_string(),
+                });
+            }
+            "headers_list" => {
+                edits.push(TextEdit {
+                    start: call_start,
+                    end: open_paren + 1,
+                    replacement: "Response::headers(".to_string(),
+                });
+            }
+            "http_response_code" => {
+                edits.push(TextEdit {
+                    start: call_start,
+                    end: open_paren + 1,
+                    replacement: "Response::status(".to_string(),
+                });
+            }
+            "str_replace" => {
+                if args.len() == 4 {
+                    edits.push(TextEdit {
+                        start: call_start,
+                        end: open_paren + 1,
+                        replacement: "Str::replaceWithCount(".to_string(),
+                    });
+                }
+            }
+            "implode" => {
+                if args.len() == 1 {
+                    let arr = wrap_receiver_if_needed(args[0]);
+                    edits.push(TextEdit {
+                        start: call_start,
+                        end: close_paren + 1,
+                        replacement: format!("{}->join('')", arr),
+                    });
+                } else if args.len() == 2 {
+                    let a0 = args[0].trim();
+                    let a1 = args[1].trim();
+                    let swapped = php_version < 8
+                        && (a0.starts_with('[') || a0.starts_with("array("))
+                        && (a1.starts_with('\'') || a1.starts_with('"'));
+                    let (sep, arr) = if swapped { (a1, a0) } else { (a0, a1) };
+                    let recv = wrap_receiver_if_needed(arr);
+                    edits.push(TextEdit {
+                        start: call_start,
+                        end: close_paren + 1,
+                        replacement: format!("{}->join({})", recv, sep),
+                    });
+                }
+            }
+            "preg_match" => {
+                if args.len() == 2 {
+                    let pat = args[0].trim();
+                    let subj = wrap_receiver_if_needed(args[1]);
+                    edits.push(TextEdit {
+                        start: call_start,
+                        end: close_paren + 1,
+                        replacement: format!("{}->testRegex({})", subj, pat),
+                    });
+                } else if args.len() == 3 {
+                    let pat = args[0].trim();
+                    let subj = args[1].trim();
+                    let target = args[2].trim().trim_start_matches('&').trim();
+                    if !target.is_empty() {
+                        edits.push(TextEdit {
+                            start: call_start,
+                            end: close_paren + 1,
+                            replacement: format!("{} = RegexMatch::get({}, {})", target, subj, pat),
+                        });
+                    }
+                }
+            }
+            "strpos" => {
+                if args.len() == 2 || args.len() == 3 {
+                    let h = wrap_receiver_if_needed(args[0]);
+                    let n = args[1].trim();
+                    let find_call = if args.len() == 3 {
+                        format!("{}->find({}, {})", h, n, args[2].trim())
+                    } else {
+                        format!("{}->find({})", h, n)
+                    };
+                    if let Some(after_caps) = re_after_false.captures(&source[close_paren + 1..]) {
+                        let m = after_caps.get(0).unwrap();
+                        let op = after_caps.get(1).unwrap().as_str();
+                        edits.push(TextEdit {
+                            start: call_start,
+                            end: close_paren + 1 + m.end(),
+                            replacement: format!("{} {} null", find_call, op),
+                        });
+                    } else if let Some(before_caps) = re_before_false.captures(&source[..call_start]) {
+                        let m = before_caps.get(0).unwrap();
+                        let op = before_caps.get(1).unwrap().as_str();
+                        edits.push(TextEdit {
+                            start: m.start(),
+                            end: close_paren + 1,
+                            replacement: format!("null {} {}", op, find_call),
+                        });
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    if edits.is_empty() {
+        return (source.to_string(), warnings);
+    }
+
+    // Sort back-to-front and skip any overlapping inner edits
+    edits.sort_by(|a, b| b.start.cmp(&a.start).then_with(|| b.end.cmp(&a.end)));
+    let mut result = source.to_string();
+    let mut last_start = usize::MAX;
+    for edit in edits {
+        if edit.end <= last_start {
+            last_start = edit.start;
+            result.replace_range(edit.start..edit.end, &edit.replacement);
+        }
+    }
+
+    (result, warnings)
+}
+
 #[cfg(test)]
 mod dot_operator_tests {
     use super::*;
@@ -12271,6 +12529,53 @@ mod dot_operator_tests {
         let (out3, count3) = interpolate_adjacent_concat_variables(input3, "test.rhp");
         assert_eq!(out3, r#"$info = "hello {$x} how are you";"#);
         assert_eq!(count3, 1);
+    }
+}
+
+#[cfg(test)]
+mod stdlib_migration_tests {
+    use super::*;
+
+    #[test]
+    fn test_phase3_stdlib_migrations() {
+        let src = r#"<?php
+$c = file_get_contents($path, false, $ctx, 0, 100);
+$s = str_replace('a', 'b', $subj, $count);
+$s3 = str_replace('a', 'b', $subj);
+$d = dirname($path, 2);
+header('Content-Type: application/json');
+header_remove('X-Powered-By');
+$sent = headers_sent();
+$list = headers_list();
+$code = http_response_code(404);
+setrawcookie('token', 'abc123XYZ', ['httponly' => true]);
+$j1 = implode(',', $arr);
+$j2 = implode($arr);
+if (strpos($h, $n) !== false) {}
+if (strpos($h, $n) === false) {}
+$pos = strpos($h, $n);
+$ok = preg_match('/\d+/', $subj);
+preg_match('/(\d+)/', $subj, $matches);
+"#;
+        let res = migrate_source(src, "test.php");
+        let out = &res.migrated_content;
+        assert!(out.contains("File::getContent($path, false, $ctx, 0, 100)"), "got: {}", out);
+        assert!(out.contains("Str::replaceWithCount('a', 'b', $subj, $count)"), "got: {}", out);
+        assert!(out.contains("str_replace('a', 'b', $subj)"), "got: {}", out);
+        assert!(out.contains("Path::dirname($path, 2)"), "got: {}", out);
+        assert!(out.contains("Response::header('Content-Type: application/json')"), "got: {}", out);
+        assert!(out.contains("Response::withoutHeader('X-Powered-By')"), "got: {}", out);
+        assert!(out.contains("Response::headerSent()"), "got: {}", out);
+        assert!(out.contains("Response::headers()"), "got: {}", out);
+        assert!(out.contains("Response::status(404)"), "got: {}", out);
+        assert!(out.contains("Response::rawCookie('token', 'abc123XYZ', ['httponly' => true])"), "got: {}", out);
+        assert!(out.contains("$arr->join(',')"), "got: {}", out);
+        assert!(out.contains("$arr->join('')"), "got: {}", out);
+        assert!(out.contains("$h->find($n) != null"), "got: {}", out);
+        assert!(out.contains("$h->find($n) == null"), "got: {}", out);
+        assert!(out.contains("$pos = strpos($h, $n);"), "got: {}", out);
+        assert!(out.contains("$subj->testRegex('/\\d+/')"), "got: {}", out);
+        assert!(out.contains("$matches = RegexMatch::get($subj, '/(\\d+)/');"), "got: {}", out);
     }
 }
 
