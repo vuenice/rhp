@@ -238,6 +238,19 @@ pub fn is_builtin_type_or_facade(name: &str) -> bool {
             | "Binary"
             | "Sys"
             | "Env"
+            | "phpFun"
+            | "Glob"
+            | "Request"
+            | "Response"
+            | "Cookie"
+            | "Session"
+            | "Json"
+            | "Regex"
+            | "Memory"
+            | "Trace"
+            | "Telemetry"
+            | "Weak"
+            | "PDO"
             | "Task"
             | "Channel"
             | "Exception"
@@ -1016,8 +1029,11 @@ impl<'a> CasingCollector<'a> {
                 }
             }
             ExprKind::StaticCall { target, method, args } => {
+                let mut is_builtin_target = false;
                 if let ExprKind::Ident(target_id) = &target.kind {
-                    if !is_builtin_type_or_facade(target_id.name) {
+                    if is_builtin_type_or_facade(target_id.name) {
+                        is_builtin_target = true;
+                    } else {
                         let t = to_pascal_case(target_id.name);
                         if target_id.name != t {
                             self.edits.push((target_id.span, t));
@@ -1026,9 +1042,11 @@ impl<'a> CasingCollector<'a> {
                 } else {
                     self.visit_expr(target);
                 }
-                if let Some(renamed) = self.declared_methods.get(method.name) {
-                    if method.name != renamed {
-                        self.edits.push((method.span, renamed.clone()));
+                if !is_builtin_target {
+                    if let Some(renamed) = self.declared_methods.get(method.name) {
+                        if method.name != renamed {
+                            self.edits.push((method.span, renamed.clone()));
+                        }
                     }
                 }
                 for a in args {

@@ -539,12 +539,13 @@ fn handle_run_explain(sub_args: &[String]) {
     }
 }
 
-/// Handle `rhp run lint [PATH] [--check] [--no-fix] [--no-case-change] [--stream] [--format=<human|json|ndjson>]`
+/// Handle `rhp run lint [PATH] [--check] [--no-fix] [--no-case-change] [--stream] [--format=<human|json|ndjson>] [--list-rules]`
 fn handle_run_lint(sub_args: &[String]) {
     let mut check_only = false;
     let mut no_fix = false;
     let mut no_case_change = false;
     let mut stream_format = false;
+    let mut human_format = false;
     let mut _json_format = false;
     let mut target_path = ".".to_string();
 
@@ -557,16 +558,28 @@ fn handle_run_lint(sub_args: &[String]) {
                     "Auto-formats code (4 spaces, operator spacing, brace normalization),\n",
                     "enforces naming conventions (snake_case variables, PascalCase classes, camelCase functions/test_ in snake_case),\n",
                     "infers and inserts types for variables, array literals (list, dict, hashMap), and parameters,\n",
-                    "preserves existing user types, and outputs typecheck & lint issues in JSON format.\n\n",
+                    "preserves existing user types, and outputs typecheck & lint issues.\n\n",
                     "OPTIONS:\n",
                     "    PATH                         Target file or directory (default: current directory '.')\n",
                     "    --check, --no-fix            Check only without writing changes to disk\n",
                     "    --no-case-change             Do not change identifier casing or report casing issues\n",
                     "    --stream                     Stream linting events in real-time as NDJSON to stdout\n",
-                    "    --format <human|json|ndjson> Output format: 'json' (default for CLI), or 'ndjson' / 'stream'\n",
+                    "    --format <human|json|ndjson> Output format: 'json' (default), 'human' (Mago-style), or 'ndjson' / 'stream'\n",
+                    "    --list-rules                 List all available lint rules with categories and descriptions\n",
                     "    --help                       Show this help message\n"
                 )
             );
+            process::exit(0);
+        } else if arg == "--list-rules" {
+            println!("Available RHP Lint Rules:\n");
+            for rule in rhp::lint::ALL_RULES {
+                println!(
+                    "  {:<32} [{}] {}",
+                    rule.code,
+                    rule.category.as_str(),
+                    rule.description
+                );
+            }
             process::exit(0);
         } else if arg == "--check" {
             check_only = true;
@@ -578,12 +591,16 @@ fn handle_run_lint(sub_args: &[String]) {
             stream_format = true;
         } else if arg == "--format=ndjson" || arg == "--format=stream" {
             stream_format = true;
+        } else if arg == "--format=human" {
+            human_format = true;
         } else if arg == "--format=json" {
             _json_format = true;
         } else if arg == "--format" {
             if let Some(next_val) = iter.next() {
                 if next_val == "json" {
                     _json_format = true;
+                } else if next_val == "human" {
+                    human_format = true;
                 } else if next_val == "ndjson" || next_val == "stream" {
                     stream_format = true;
                 }
@@ -591,6 +608,8 @@ fn handle_run_lint(sub_args: &[String]) {
         } else if let Some(val) = arg.strip_prefix("--format=") {
             if val == "json" {
                 _json_format = true;
+            } else if val == "human" {
+                human_format = true;
             } else if val == "ndjson" || val == "stream" {
                 stream_format = true;
             }
@@ -622,6 +641,13 @@ fn handle_run_lint(sub_args: &[String]) {
             if stream_format {
                 // Real-time NDJSON events were already emitted to stdout
                 process::exit(0);
+            } else if human_format {
+                print!("{}", report.to_human());
+                if report.errors_count() > 0 || (!options.fix && report.total_issues() > 0) {
+                    process::exit(1);
+                } else {
+                    process::exit(0);
+                }
             } else {
                 // Output issues and stats in JSON format
                 println!("{}", report.to_json());
