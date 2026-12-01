@@ -54,7 +54,7 @@ pub fn check_concat_to_template_strings(source: &str, file_name: &str) -> Vec<Is
             .with_category(RuleCategory::Consistency)
             .with_note("This concatenation contains expressions that support string interpolation")
             .with_help(format!(
-                "Use a backtick template string like `{}` instead of concatenation.",
+                "Use string interpolation like `{}` instead of concatenation.",
                 edit.replacement
             ))
         })
@@ -232,7 +232,7 @@ fn is_quoted_or_backtick_string(expr: &Expr<'_>) -> bool {
         ExprKind::Literal(Literal::String { raw, .. } | Literal::InterpolatedString { raw, .. }) => {
             (raw.starts_with('\'') && raw.ends_with('\''))
                 || (raw.starts_with('"') && raw.ends_with('"'))
-                || (raw.starts_with('`') && raw.ends_with('`') && !raw.starts_with("```"))
+                || raw.starts_with('`')
         }
         _ => false,
     }
@@ -259,7 +259,7 @@ fn is_interpolatable_var_expr(expr: &Expr<'_>, source: &str) -> bool {
     slice.starts_with('$') && !slice.contains('`')
 }
 
-fn escape_literal_for_backtick(text: &str) -> String {
+fn escape_literal_for_quote(text: &str) -> String {
     let mut out = String::with_capacity(text.len() + 8);
     let chars: Vec<char> = text.chars().collect();
     let mut i = 0;
@@ -267,7 +267,7 @@ fn escape_literal_for_backtick(text: &str) -> String {
         let ch = chars[i];
         match ch {
             '\\' => out.push_str("\\\\"),
-            '`' => out.push_str("\\`"),
+            '"' => out.push_str("\\\""),
             '\n' => out.push_str("\\n"),
             '\r' => out.push_str("\\r"),
             '\t' => out.push_str("\\t"),
@@ -293,37 +293,32 @@ fn escape_literal_for_backtick(text: &str) -> String {
 fn append_expr_to_template(expr: &Expr<'_>, source: &str, out: &mut String) -> bool {
     match &expr.kind {
         ExprKind::Literal(Literal::String { raw, value }) => {
-            if raw.starts_with('`') && raw.ends_with('`') && !raw.starts_with("```") && raw.len() >= 2 {
-                out.push_str(&raw[1..raw.len() - 1]);
-                true
-            } else if (raw.starts_with('\'') && raw.ends_with('\''))
-                || (raw.starts_with('"') && raw.ends_with('"'))
-            {
-                out.push_str(&escape_literal_for_backtick(value));
+            if raw.starts_with('`') || raw.starts_with('\'') || raw.starts_with('"') {
+                out.push_str(&escape_literal_for_quote(value));
                 true
             } else {
                 false
             }
         }
         ExprKind::Literal(Literal::InterpolatedString { raw, parts }) => {
-            if raw.starts_with('`') && raw.ends_with('`') && !raw.starts_with("```") && raw.len() >= 2 {
-                out.push_str(&raw[1..raw.len() - 1]);
-                return true;
-            }
-            if raw.starts_with('"') && raw.ends_with('"') {
+            if raw.starts_with('\'') || raw.starts_with('"') {
                 for part in parts {
                     match part {
-                        StringPart::Literal(s) => out.push_str(&escape_literal_for_backtick(s)),
+                        StringPart::Literal(s) => out.push_str(&escape_literal_for_quote(s)),
                         StringPart::Expr(inner) => {
-                            let Some(slice) = source.get(inner.span.start..inner.span.end) else {
+                            let text = if let ExprKind::Variable(var) = &inner.kind {
+                                var.name.to_string()
+                            } else if let Some(slice) = source
+                                .get(inner.span.start..inner.span.end)
+                                .map(str::trim)
+                                .filter(|s| s.starts_with('$') && !s.contains('`'))
+                            {
+                                slice.to_string()
+                            } else {
                                 return false;
                             };
-                            let trimmed = slice.trim();
-                            if !trimmed.starts_with('$') || trimmed.contains('`') {
-                                return false;
-                            }
                             out.push('{');
-                            out.push_str(trimmed);
+                            out.push_str(&text);
                             out.push('}');
                         }
                     }
@@ -363,7 +358,11 @@ fn try_convert_concat_expr(expr: &Expr<'_>, op: BinaryOp, source: &str) -> Optio
         }
     }
 
-    Some(format!("`{}`", inner))
+    if inner.contains('\n') || inner.contains('\r') {
+        Some(format!("\"\"\"\n{inner}\n\"\"\""))
+    } else {
+        Some(format!("\"{inner}\""))
+    }
 }
 
 #[cfg(test)]
@@ -375,18 +374,18 @@ mod tests {
     fn converts_dot_and_plus_concatenation_to_backtick_template() {
         let src = r#"$info = "Hello my name is " . $name . " and my age is " . $age;"#;
         let out = convert_concat_to_template_strings(src);
-        assert_eq!(out, r#"$info = `Hello my name is {$name} and my age is {$age}`;"#);
+        assert_eq!(out, r#"$info = "Hello my name is {$name} and my age is {$age}";"#);
 
         let plus_src = r#"$info = "Hello my name is " + $name + " and my age is " + $age;"#;
         let plus_out = convert_concat_to_template_strings(plus_src);
-        assert_eq!(plus_out, r#"$info = `Hello my name is {$name} and my age is {$age}`;"#);
+        assert_eq!(plus_out, r#"$info = "Hello my name is {$name} and my age is {$age}";"#);
     }
 
     #[test]
     fn handles_single_quotes_backticks_and_escapes_safely() {
         let src = r#"$s = 'Hi `user` {$raw} ' . $name . ` ({$role})`;"#;
         let out = convert_concat_to_template_strings(src);
-        assert_eq!(out, r#"$s = `Hi \`user\` \{$raw} {$name} ({$role})`;"#);
+        assert_eq!(out, r#"$s = "Hi `user` {$raw} {$name} (\{$role})";"#);
     }
 
     #[test]
@@ -405,8 +404,8 @@ mod tests {
             },
         );
         assert!(res.formatted_content.contains("<p>Hello world.</p>"));
-        assert!(res.formatted_content.contains("<@ `Hello {$name}` @>"));
-        assert!(res.formatted_content.contains("`Age: {$age}`"));
+        assert!(res.formatted_content.contains("<@ \"Hello {$name}\" @>"));
+        assert!(res.formatted_content.contains("\"Age: {$age}\""));
     }
 
     #[test]
