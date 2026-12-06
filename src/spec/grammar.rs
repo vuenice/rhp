@@ -3,7 +3,7 @@
 pub const GRAMMAR_SECTION: &str = r#"## 1. Grammar & Syntax
 - Entry: `<?php` or `<?rhp`; `namespace Foo\Bar;`; static `use Foo\Bar;` / `use Str;`. No dynamic `include`/`require`/`eval`.
 - Variables & Constants: `$name = expr;`, typed local `Type $name = expr;`, `const NAME = val;`. No variable variables (`$$x`).
-- Literals: `int` (`42`, `0xFF`), `float` (`3.14`), `string` (`'raw'`, `"interp $x"`), `bool` (`true`/`false`), `null`, arrays `[1, 2]` / `['k' => $v]`.
+- Literals: `int` (`42`, `0xFF`), `float` (`3.14`), `string` (`'plain'` with escapes, `"interp {$x}"`, `` `raw` ``), `bool` (`true`/`false`), `null`, arrays `[1, 2]` / `['k' => $v]`.
 - Operators: arithmetic `+ - * / % **`, string concat `.`, comparison `=== !== == != < <= > >= <=>`, null-coalesce `??`, null-safe `?->`, pipe/union in types `|`.
 - Control flow: `if`/`elseif`/`else`, `while`, `do..while`, `for`, `foreach ($xs as $k => $v)`, `switch`, `match ($x) { 1 => 'a', default => 'b' }`, `return`, `break`, `continue`.
 - Functions & Closures:

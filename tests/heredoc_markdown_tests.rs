@@ -8,12 +8,13 @@ fn quotes_interpolate_without_space_and_backticks_are_raw() {
         $name = "Ada";
         $price = "Total: $100";
         $css = "body { $color: red; }";
-        $msg = 'Hello {$name}';
+        $interp = "Hello {$name}";
+        $single = 'Hello {$name}';
         $spaced = "Hello { $name }";
         $escaped = "Hello \{$name}";
         $path = `C:\new\test`;
         $re = `\d+\.\d+`;
-        return [$price, $css, $msg, $spaced, $escaped, $path, $re];
+        return [$price, $css, $interp, $single, $spaced, $escaped, $path, $re];
     "#;
     let value = run_source(source).expect("run");
     let list = match &value {
@@ -24,10 +25,11 @@ fn quotes_interpolate_without_space_and_backticks_are_raw() {
     assert_eq!(text(&list[0]), "Total: $100");
     assert_eq!(text(&list[1]), "body { $color: red; }");
     assert_eq!(text(&list[2]), "Hello Ada");
-    assert_eq!(text(&list[3]), "Hello { $name }");
-    assert_eq!(text(&list[4]), "Hello {$name}");
-    assert_eq!(text(&list[5]), r"C:\new\test");
-    assert_eq!(text(&list[6]), r"\d+\.\d+");
+    assert_eq!(text(&list[3]), "Hello {$name}");
+    assert_eq!(text(&list[4]), "Hello { $name }");
+    assert_eq!(text(&list[5]), "Hello {$name}");
+    assert_eq!(text(&list[6]), r"C:\new\test");
+    assert_eq!(text(&list[7]), r"\d+\.\d+");
 }
 
 #[test]
@@ -70,11 +72,11 @@ fn newline_inside_double_quote_is_unterminated() {
 }
 
 #[test]
-fn single_and_double_quotes_report_interpolation() {
+fn only_double_quotes_report_interpolation() {
     let double = Lexer::tokenize(r#""Hello {$name}""#).unwrap();
     let single = Lexer::tokenize(r#"'Hello {$name}'"#).unwrap();
     assert!(double[0].token.has_interpolation());
-    assert!(single[0].token.has_interpolation());
+    assert!(!single[0].token.has_interpolation());
     let bare = Lexer::tokenize(r#""Hello $name""#).unwrap();
     assert!(!bare[0].token.has_interpolation());
 }
