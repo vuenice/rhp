@@ -579,5 +579,6 @@ This document outlines the engineering roadmap and architectural improvements fo
 | **Log Pool** | Centralized single-thread log collector, MPSC ring buffer, multi-channel batching (`writev`) | Pending | **P1** |
 | **Async Closures** | `Future::run()` local microtask stealing on suspended fibers & pure closure JIT lowering | Pending | **P1** |
 | **Closed-World / AOT** | Compile-time migration column derivation, declarative macros (`#[Mixin]`), dynamic dispatch markers, static DI, Blade typing, & taint rules | Pending | **P1** |
+| **Contracts (`#param`/`#returns`/`#throws`/`#var`)** | First-class `#` contract directives, strict refinement/throws validation, JSON/AST export, & unboxed/container specialization ([docs/doc-contracts-todo.md](docs/doc-contracts-todo.md)) | Pending | **P1** |
 
 

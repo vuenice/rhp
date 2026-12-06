@@ -97,6 +97,7 @@ impl JitCompiler {
                 | OpCode::IncDec { .. }
                 | OpCode::Cast { .. }
                 | OpCode::AssertType { .. }
+                | OpCode::AssertContract { .. }
                 | OpCode::Jump { .. }
                 | OpCode::JumpIfTrue { .. }
                 | OpCode::JumpIfFalse { .. }
@@ -518,7 +519,7 @@ impl JitCompiler {
                         }
                     }
                 }
-                OpCode::AssertType { .. } => {
+                OpCode::AssertType { .. } | OpCode::AssertContract { .. } => {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {

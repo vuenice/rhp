@@ -1,4 +1,5 @@
 use crate::ast::{
+    contract::Contract,
     expr::{Argument, Expr},
     types::{ClassModifiers, Ident, TypeHint, Variable, Visibility},
 };
@@ -29,6 +30,7 @@ pub enum StmtKind<'s> {
         var: Variable<'s>,
         type_hint: Option<TypeHint<'s>>,
         init: Option<Expr<'s>>,
+        contract: Option<Contract<'s>>,
     },
 
     /// Block of statements `{ ... }`.
@@ -176,6 +178,7 @@ pub struct Param<'s> {
 pub struct FunctionDecl<'s> {
     pub span: Span,
     pub attributes: Vec<Attribute<'s>>,
+    pub contract: Option<Contract<'s>>,
     pub is_async: bool,
     pub name: Ident<'s>,
     pub params: Vec<Param<'s>>,

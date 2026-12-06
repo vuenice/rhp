@@ -4228,7 +4228,7 @@ pub fn strip_declare_statements(source: &str) -> (String, usize) {
         }
 
         // Match "declare" case-insensitively
-        if i + 7 <= n && source[i..i + 7].eq_ignore_ascii_case("declare") {
+        if i + 7 <= n && bytes[i..i + 7].eq_ignore_ascii_case(b"declare") {
             let after_word = i + 7;
             if after_word < n && (bytes[after_word].is_ascii_alphanumeric() || bytes[after_word] == b'_') {
                 i = after_word;
@@ -4449,7 +4449,7 @@ pub fn strip_declare_statements(source: &str) -> (String, usize) {
                         let mut ed_end = None;
                         let mut c_search = colon_pos + 1;
                         while c_search + 10 <= n {
-                            if mask[c_search] && source[c_search..c_search + 10].eq_ignore_ascii_case("enddeclare") {
+                            if mask[c_search] && bytes[c_search..c_search + 10].eq_ignore_ascii_case(b"enddeclare") {
                                 let mut after_ed = c_search + 10;
                                 while after_ed < n && (bytes[after_ed] == b' ' || bytes[after_ed] == b'\t') {
                                     after_ed += 1;
@@ -4642,7 +4642,7 @@ pub fn strip_error_reporting(source: &str) -> (String, usize) {
 
         // Match "error_reporting" case-insensitively (15 bytes)
         let word = "error_reporting";
-        if p_start + word.len() <= n && source[p_start..p_start + word.len()].eq_ignore_ascii_case(word) {
+        if p_start + word.len() <= n && bytes[p_start..p_start + word.len()].eq_ignore_ascii_case(word.as_bytes()) {
             let after_word = p_start + word.len();
 
             // Word boundary check after
@@ -4946,7 +4946,7 @@ pub fn comment_ini_set_calls(source: &str) -> (String, usize) {
 
         // Match "ini_set" case-insensitively (7 bytes)
         let word = "ini_set";
-        if p_start + word.len() <= n && source[p_start..p_start + word.len()].eq_ignore_ascii_case(word) {
+        if p_start + word.len() <= n && bytes[p_start..p_start + word.len()].eq_ignore_ascii_case(word.as_bytes()) {
             let after_word = p_start + word.len();
 
             // Word boundary check after
@@ -5201,7 +5201,7 @@ pub fn comment_error_reporting_calls(source: &str) -> (String, usize) {
 
         // Match "error_reporting" case-insensitively (15 bytes)
         let word = "error_reporting";
-        if p_start + word.len() <= n && source[p_start..p_start + word.len()].eq_ignore_ascii_case(word) {
+        if p_start + word.len() <= n && bytes[p_start..p_start + word.len()].eq_ignore_ascii_case(word.as_bytes()) {
             let after_word = p_start + word.len();
 
             // Word boundary check after
@@ -5782,7 +5782,7 @@ pub fn replace_list_destructuring(source: &str) -> (String, usize) {
         }
 
         // Match "list" case-insensitively
-        if i + 4 <= n && source[i..i + 4].eq_ignore_ascii_case("list") {
+        if i + 4 <= n && bytes[i..i + 4].eq_ignore_ascii_case(b"list") {
             let after_word = i + 4;
             if after_word < n && (bytes[after_word].is_ascii_alphanumeric() || bytes[after_word] == b'_' || bytes[after_word] >= 0x80) {
                 i = after_word;
@@ -5915,7 +5915,7 @@ pub fn replace_foreach_with_for_in(source: &str) -> (String, usize) {
             i += 1;
             continue;
         }
-        if i + 7 <= n && &source[i..i + 7] == "foreach" {
+        if i + 7 <= n && &bytes[i..i + 7] == b"foreach" {
             let after_word = i + 7;
             if after_word < n && is_migrate_word_byte(bytes[after_word]) {
                 i = after_word;
@@ -6268,7 +6268,7 @@ pub fn replace_get_array_access(source: &str) -> (String, usize) {
 
         // Check for "$_GET" (5 bytes)
         let word = "$_GET";
-        if i + word.len() <= n && source[i..i + word.len()].eq_ignore_ascii_case(word) {
+        if i + word.len() <= n && bytes[i..i + word.len()].eq_ignore_ascii_case(word.as_bytes()) {
             let after_word = i + word.len();
 
             // Word boundary check after $_GET
@@ -6408,7 +6408,7 @@ pub fn replace_post_array_access(source: &str) -> (String, usize) {
 
         // Check for "$_POST" (6 bytes)
         let word = "$_POST";
-        if i + word.len() <= n && source[i..i + word.len()].eq_ignore_ascii_case(word) {
+        if i + word.len() <= n && bytes[i..i + word.len()].eq_ignore_ascii_case(word.as_bytes()) {
             let after_word = i + word.len();
 
             // Word boundary check after $_POST
@@ -6554,9 +6554,9 @@ pub fn replace_var_dump_and_export(source: &str) -> (String, usize) {
         }
 
         // Check if word is "var_dump" (8 bytes) or "var_export" (10 bytes)
-        let matched_len = if word_start + 8 <= n && source[word_start..word_start + 8].eq_ignore_ascii_case("var_dump") {
+        let matched_len = if word_start + 8 <= n && bytes[word_start..word_start + 8].eq_ignore_ascii_case(b"var_dump") {
             Some(8)
-        } else if word_start + 10 <= n && source[word_start..word_start + 10].eq_ignore_ascii_case("var_export") {
+        } else if word_start + 10 <= n && bytes[word_start..word_start + 10].eq_ignore_ascii_case(b"var_export") {
             Some(10)
         } else {
             None
@@ -7892,15 +7892,15 @@ pub fn extract_function_signatures(source: &str) -> HashMap<String, Vec<String>>
 
         // Check for class, interface, trait, or enum declaration
         let is_class_kw = (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_')
-            && ((source[i..].starts_with("class") && (i + 5 == n || !bytes[i + 5].is_ascii_alphanumeric() && bytes[i + 5] != b'_'))
-                || (source[i..].starts_with("interface") && (i + 9 == n || !bytes[i + 9].is_ascii_alphanumeric() && bytes[i + 9] != b'_'))
-                || (source[i..].starts_with("trait") && (i + 5 == n || !bytes[i + 5].is_ascii_alphanumeric() && bytes[i + 5] != b'_'))
-                || (source[i..].starts_with("enum") && (i + 4 == n || !bytes[i + 4].is_ascii_alphanumeric() && bytes[i + 4] != b'_')));
+            && ((bytes[i..].starts_with(b"class") && (i + 5 == n || !bytes[i + 5].is_ascii_alphanumeric() && bytes[i + 5] != b'_'))
+                || (bytes[i..].starts_with(b"interface") && (i + 9 == n || !bytes[i + 9].is_ascii_alphanumeric() && bytes[i + 9] != b'_'))
+                || (bytes[i..].starts_with(b"trait") && (i + 5 == n || !bytes[i + 5].is_ascii_alphanumeric() && bytes[i + 5] != b'_'))
+                || (bytes[i..].starts_with(b"enum") && (i + 4 == n || !bytes[i + 4].is_ascii_alphanumeric() && bytes[i + 4] != b'_')));
 
         if is_class_kw {
-            let kw_len = if source[i..].starts_with("interface") {
+            let kw_len = if bytes[i..].starts_with(b"interface") {
                 9
-            } else if source[i..].starts_with("enum") {
+            } else if bytes[i..].starts_with(b"enum") {
                 4
             } else {
                 5
@@ -7924,7 +7924,7 @@ pub fn extract_function_signatures(source: &str) -> HashMap<String, Vec<String>>
 
         // Check for function declaration
         let is_func_kw = (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_')
-            && source[i..].starts_with("function")
+            && bytes[i..].starts_with(b"function")
             && (i + 8 == n || !bytes[i + 8].is_ascii_alphanumeric() && bytes[i + 8] != b'_');
 
         if is_func_kw {
@@ -8193,11 +8193,11 @@ fn extract_callee_preceding_paren(source: &str, _mask: &[bool], open_paren: usiz
     }
 
     // If preceded by 'function', this is a declaration, not a call
-    if q >= 8 && &source[q - 8..q] == "function" && (q == 8 || !bytes[q - 9].is_ascii_alphanumeric() && bytes[q - 9] != b'_') {
+    if q >= 8 && &bytes[q - 8..q] == b"function" && (q == 8 || !bytes[q - 9].is_ascii_alphanumeric() && bytes[q - 9] != b'_') {
         return None;
     }
 
-    if q >= 2 && &source[q - 2..q] == "::" {
+    if q >= 2 && &bytes[q - 2..q] == b"::" {
         // Class::method
         let mut c = q - 2;
         while c > 0 && (bytes[c - 1] == b' ' || bytes[c - 1] == b'\t' || bytes[c - 1] == b'\r' || bytes[c - 1] == b'\n') {
@@ -8654,16 +8654,16 @@ pub fn has_top_level_type_declaration(source: &str) -> bool {
                 && bytes[i - 1] != b'>');
         if prev_ok {
             for (kw, len) in [
-                ("class", 5),
-                ("interface", 9),
-                ("trait", 5),
-                ("enum", 4),
-                ("namespace", 9),
+                (b"class".as_slice(), 5),
+                (b"interface".as_slice(), 9),
+                (b"trait".as_slice(), 5),
+                (b"enum".as_slice(), 4),
+                (b"namespace".as_slice(), 9),
             ] {
-                if source[i..].starts_with(kw)
+                if bytes[i..].starts_with(kw)
                     && (i + len == n || !bytes[i + len].is_ascii_alphanumeric() && bytes[i + len] != b'_')
                 {
-                    if kw == "class" {
+                    if kw == b"class" {
                         let mut back = i;
                         while back > 0
                             && (bytes[back - 1] == b' '
@@ -8674,7 +8674,7 @@ pub fn has_top_level_type_declaration(source: &str) -> bool {
                             back -= 1;
                         }
                         if back >= 3
-                            && &source[back - 3..back] == "new"
+                            && &bytes[back - 3..back] == b"new"
                             && (back == 3
                                 || !bytes[back - 4].is_ascii_alphanumeric() && bytes[back - 4] != b'_')
                         {
@@ -9596,7 +9596,7 @@ pub fn migrate_simple_output_buffering(source: &str) -> (String, usize, Vec<Stri
         }
 
         // Match ob_start
-        if i + 8 <= n && source[i..i + 8].eq_ignore_ascii_case("ob_start") {
+        if i + 8 <= n && bytes[i..i + 8].eq_ignore_ascii_case(b"ob_start") {
             let after_ob = i + 8;
             if after_ob < n && is_migrate_word_byte(bytes[after_ob]) {
                 i = after_ob;
@@ -9658,7 +9658,7 @@ pub fn migrate_simple_output_buffering(source: &str) -> (String, usize, Vec<Stri
                 }
 
                 // If another ob_start occurs, nested buffer -> skip
-                if scan > 0 && !is_migrate_word_byte(bytes[scan - 1]) && scan + 8 <= n && source[scan..scan + 8].eq_ignore_ascii_case("ob_start") {
+                if scan > 0 && !is_migrate_word_byte(bytes[scan - 1]) && scan + 8 <= n && bytes[scan..scan + 8].eq_ignore_ascii_case(b"ob_start") {
                     let after = scan + 8;
                     if after == n || !is_migrate_word_byte(bytes[after]) {
                         break;
@@ -9666,7 +9666,7 @@ pub fn migrate_simple_output_buffering(source: &str) -> (String, usize, Vec<Stri
                 }
 
                 // Look for: ob_end_clean()
-                if (scan == 0 || !is_migrate_word_byte(bytes[scan - 1])) && scan + 12 <= n && source[scan..scan + 12].eq_ignore_ascii_case("ob_end_clean") {
+                if (scan == 0 || !is_migrate_word_byte(bytes[scan - 1])) && scan + 12 <= n && bytes[scan..scan + 12].eq_ignore_ascii_case(b"ob_end_clean") {
                     let after = scan + 12;
                     if after == n || !is_migrate_word_byte(bytes[after]) {
                         let mut end_p = after;
@@ -9699,7 +9699,7 @@ pub fn migrate_simple_output_buffering(source: &str) -> (String, usize, Vec<Stri
                             rhs += 1;
                         }
                         if rhs < n && bytes[rhs] == b'\\' { rhs += 1; }
-                        if rhs + 12 <= n && source[rhs..rhs + 12].eq_ignore_ascii_case("ob_get_clean") {
+                        if rhs + 12 <= n && bytes[rhs..rhs + 12].eq_ignore_ascii_case(b"ob_get_clean") {
                             let after = rhs + 12;
                             if after == n || !is_migrate_word_byte(bytes[after]) {
                                 let mut semi_p = after;
@@ -9858,14 +9858,14 @@ pub fn replace_legacy_includes_with_use_and_namespace(
         let mut kw_len = 0;
         let mut is_kw = false;
         if i + 12 <= n
-            && (source[i..i + 12].eq_ignore_ascii_case("require_once")
-                || source[i..i + 12].eq_ignore_ascii_case("include_once"))
+            && (bytes[i..i + 12].eq_ignore_ascii_case(b"require_once")
+                || bytes[i..i + 12].eq_ignore_ascii_case(b"include_once"))
         {
             kw_len = 12;
             is_kw = true;
         } else if i + 7 <= n
-            && (source[i..i + 7].eq_ignore_ascii_case("require")
-                || source[i..i + 7].eq_ignore_ascii_case("include"))
+            && (bytes[i..i + 7].eq_ignore_ascii_case(b"require")
+                || bytes[i..i + 7].eq_ignore_ascii_case(b"include"))
         {
             kw_len = 7;
             is_kw = true;
@@ -10627,16 +10627,16 @@ fn scan_declared_classes(source: &str, mask: &[bool]) -> HashSet<String> {
         }
         let mut is_decl = false;
         let mut kw_len = 0;
-        if i + 6 <= n && source[i..i + 6].eq_ignore_ascii_case("class ") {
+        if i + 6 <= n && bytes[i..i + 6].eq_ignore_ascii_case(b"class ") {
             kw_len = 5;
             is_decl = true;
-        } else if i + 10 <= n && source[i..i + 10].eq_ignore_ascii_case("interface ") {
+        } else if i + 10 <= n && bytes[i..i + 10].eq_ignore_ascii_case(b"interface ") {
             kw_len = 9;
             is_decl = true;
-        } else if i + 6 <= n && source[i..i + 6].eq_ignore_ascii_case("trait ") {
+        } else if i + 6 <= n && bytes[i..i + 6].eq_ignore_ascii_case(b"trait ") {
             kw_len = 5;
             is_decl = true;
-        } else if i + 5 <= n && source[i..i + 5].eq_ignore_ascii_case("enum ") {
+        } else if i + 5 <= n && bytes[i..i + 5].eq_ignore_ascii_case(b"enum ") {
             kw_len = 4;
             is_decl = true;
         }
@@ -10686,7 +10686,7 @@ fn scan_existing_uses(
             continue;
         }
         if i + 4 <= n
-            && source[i..i + 4].eq_ignore_ascii_case("use ")
+            && bytes[i..i + 4].eq_ignore_ascii_case(b"use ")
             && (i == 0 || !is_migrate_word_byte(bytes[i - 1]))
         {
             let mut b_idx = i;
@@ -10740,7 +10740,7 @@ fn find_existing_namespace(source: &str, mask: &[bool]) -> Option<(String, usize
             continue;
         }
         if i + 10 <= n
-            && source[i..i + 10].eq_ignore_ascii_case("namespace ")
+            && bytes[i..i + 10].eq_ignore_ascii_case(b"namespace ")
             && (i == 0 || !is_migrate_word_byte(bytes[i - 1]))
         {
             let start = i;
@@ -10778,19 +10778,19 @@ fn has_class_or_function_declaration(source: &str, mask: &[bool]) -> bool {
             continue;
         }
         if i == 0 || !is_migrate_word_byte(bytes[i - 1]) {
-            if i + 6 <= n && source[i..i + 6].eq_ignore_ascii_case("class ") {
+            if i + 6 <= n && bytes[i..i + 6].eq_ignore_ascii_case(b"class ") {
                 return true;
             }
-            if i + 10 <= n && source[i..i + 10].eq_ignore_ascii_case("interface ") {
+            if i + 10 <= n && bytes[i..i + 10].eq_ignore_ascii_case(b"interface ") {
                 return true;
             }
-            if i + 6 <= n && source[i..i + 6].eq_ignore_ascii_case("trait ") {
+            if i + 6 <= n && bytes[i..i + 6].eq_ignore_ascii_case(b"trait ") {
                 return true;
             }
-            if i + 5 <= n && source[i..i + 5].eq_ignore_ascii_case("enum ") {
+            if i + 5 <= n && bytes[i..i + 5].eq_ignore_ascii_case(b"enum ") {
                 return true;
             }
-            if i + 9 <= n && source[i..i + 9].eq_ignore_ascii_case("function ") {
+            if i + 9 <= n && bytes[i..i + 9].eq_ignore_ascii_case(b"function ") {
                 return true;
             }
         }
@@ -10836,7 +10836,7 @@ fn migrate_replace_facade_method(source: &str, from: &str, to: &str) -> (String,
     let mut edits: Vec<TextEdit> = Vec::new();
     let mut i = 0;
     while i + from.len() <= n {
-        if mask[i] && &source[i..i + from.len()] == from {
+        if mask[i] && &bytes[i..i + from.len()] == from.as_bytes() {
             let after = i + from.len();
             let boundary_ok = after >= n || !is_migrate_word_byte(bytes[after]);
             if boundary_ok {
@@ -11006,7 +11006,7 @@ pub fn migrate_controller_echo(source: &str) -> (String, usize, Vec<String>) {
             continue;
         }
 
-        if i + 4 <= n && source[i..i + 4].eq_ignore_ascii_case("echo") {
+        if i + 4 <= n && bytes[i..i + 4].eq_ignore_ascii_case(b"echo") {
             let after_echo = i + 4;
             if after_echo < n && is_migrate_word_byte(bytes[after_echo]) {
                 i = after_echo;
@@ -11032,9 +11032,9 @@ pub fn migrate_controller_echo(source: &str) -> (String, usize, Vec<String>) {
             }
 
             // 1) View::render(...)
-            let view_render = if p + 12 <= n && source[p..p + 12].eq_ignore_ascii_case("View::render") {
+            let view_render = if p + 12 <= n && bytes[p..p + 12].eq_ignore_ascii_case(b"View::render") {
                 Some(12)
-            } else if p + 13 <= n && source[p..p + 13].eq_ignore_ascii_case("\\View::render") {
+            } else if p + 13 <= n && bytes[p..p + 13].eq_ignore_ascii_case(b"\\View::render") {
                 Some(13)
             } else {
                 None
@@ -11059,8 +11059,8 @@ pub fn migrate_controller_echo(source: &str) -> (String, usize, Vec<String>) {
             }
 
             // 2) Response::html(...) / Response::json(...)
-            let is_response = (p + 10 <= n && source[p..p + 10].eq_ignore_ascii_case("Response::"))
-                || (p + 11 <= n && source[p..p + 11].eq_ignore_ascii_case("\\Response::"));
+            let is_response = (p + 10 <= n && bytes[p..p + 10].eq_ignore_ascii_case(b"Response::"))
+                || (p + 11 <= n && bytes[p..p + 11].eq_ignore_ascii_case(b"\\Response::"));
 
             if is_response {
                 edits.push(TextEdit {
@@ -11074,9 +11074,9 @@ pub fn migrate_controller_echo(source: &str) -> (String, usize, Vec<String>) {
             }
 
             // 3) json_encode(...)
-            let is_json = if p + 11 <= n && source[p..p + 11].eq_ignore_ascii_case("json_encode") {
+            let is_json = if p + 11 <= n && bytes[p..p + 11].eq_ignore_ascii_case(b"json_encode") {
                 Some(11)
-            } else if p + 12 <= n && source[p..p + 12].eq_ignore_ascii_case("\\json_encode") {
+            } else if p + 12 <= n && bytes[p..p + 12].eq_ignore_ascii_case(b"\\json_encode") {
                 Some(12)
             } else {
                 None
@@ -11213,7 +11213,7 @@ fn is_standalone_keyword_at(source: &str, mask: &[bool], pos: usize, kw: &str) -
     if pos + kw.len() > n || !mask[pos] {
         return false;
     }
-    if !source[pos..pos + kw.len()].eq_ignore_ascii_case(kw) {
+    if !bytes[pos..pos + kw.len()].eq_ignore_ascii_case(kw.as_bytes()) {
         return false;
     }
     if pos > 0 && is_migrate_word_byte(bytes[pos - 1]) {
@@ -11407,7 +11407,7 @@ fn migrate_function_echo_and_view_returns(source: &str) -> (String, usize) {
                 }
             } else if is_standalone_keyword_at(source, &mask, cur, "View")
                 && cur + 12 <= body_end
-                && source[cur..cur + 12].eq_ignore_ascii_case("View::render")
+                && bytes[cur..cur + 12].eq_ignore_ascii_case(b"View::render")
             {
                 let mut prev = cur;
                 while prev > body_start && bytes[prev - 1].is_ascii_whitespace() {
@@ -11817,7 +11817,7 @@ fn migrate_json_calls(source: &str) -> (String, Vec<String>) {
         for name in names {
             let len = name.len();
             if i + len <= n
-                && source[i..i + len].eq_ignore_ascii_case(name)
+                && bytes[i..i + len].eq_ignore_ascii_case(name.as_bytes())
                 && (i + len == n || !is_migrate_word_byte(bytes[i + len]))
             {
                 matched = Some((name, len));
@@ -12576,6 +12576,16 @@ preg_match('/(\d+)/', $subj, $matches);
         assert!(out.contains("$pos = strpos($h, $n);"), "got: {}", out);
         assert!(out.contains("$subj->testRegex('/\\d+/')"), "got: {}", out);
         assert!(out.contains("$matches = RegexMatch::get($subj, '/(\\d+)/');"), "got: {}", out);
+    }
+
+    #[test]
+    fn test_utf8_multibyte_char_boundary_no_panic() {
+        let src = "<?php\n// comment\n$© = 1;\nclass Foo {\n    public function bar($a, $b = 1) {}\n}\n?>\n<footer>© 2026</footer>\n";
+        let sigs = extract_function_signatures(src);
+        assert_eq!(sigs.get("Foo::bar"), Some(&vec!["a".to_string(), "b".to_string()]));
+
+        let res = migrate_source(src, "test.php");
+        assert!(res.migrated_content.contains("<footer>© 2026</footer>"));
     }
 }
 

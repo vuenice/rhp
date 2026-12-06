@@ -187,16 +187,23 @@ impl RhpType {
             TypeHintKind::Named(ident) => {
                 let name = ident.name;
                 match name {
-                    "int" | "Int" | "i64" => Ok(RhpType::Int),
-                    "i8" | "i16" | "i32" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64"
+                    "int" | "Int" => Ok(RhpType::Int),
+                    "i8" | "i16" | "i32" | "i64" | "i128" | "isize" | "u8" | "u16" | "u32" | "u64"
                     | "u128" | "usize" => Err(TypeError::new(
                         TypeErrorKind::InvalidTypeAnnotation {
                             type_name: name.to_string(),
-                            reason: "the only integer type is int (i64)".to_string(),
+                            reason: "sized scalars are only allowed inside `#` contract directives; use `int` in regular code".to_string(),
                         },
                         hint.span,
                     )),
-                    "float" | "Float" | "f32" | "f64" => Ok(RhpType::Float),
+                    "float" | "Float" => Ok(RhpType::Float),
+                    "f32" | "f64" => Err(TypeError::new(
+                        TypeErrorKind::InvalidTypeAnnotation {
+                            type_name: name.to_string(),
+                            reason: "sized scalars are only allowed inside `#` contract directives; use `float` in regular code".to_string(),
+                        },
+                        hint.span,
+                    )),
                     "string" => Ok(RhpType::String),
                     "bytes" | "Bytes" | "byte" | "Byte" => Ok(RhpType::Bytes),
                     "rune" | "Rune" => Ok(RhpType::Rune),
@@ -918,6 +925,7 @@ pub struct FunctionSignature {
     pub is_override: bool,
     pub visibility: Visibility,
     pub span: Span,
+    pub contract: Option<crate::type_system::contracts::ContractInfo>,
 }
 
 impl FunctionSignature {
@@ -1055,6 +1063,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
             is_override: false,
             visibility: Visibility::Public,
             span: Span::default(),
+            contract: None,
         },
     );
     interfaces.insert(
@@ -1089,6 +1098,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
                 is_override: false,
                 visibility: Visibility::Public,
                 span: Span::default(),
+                contract: None,
             },
         );
     }
@@ -1117,6 +1127,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
             is_override: false,
             visibility: Visibility::Public,
             span: Span::default(),
+            contract: None,
         },
     );
     interfaces.insert(
@@ -1151,6 +1162,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
             is_override: false,
             visibility: Visibility::Public,
             span: Span::default(),
+            contract: None,
         },
     );
     array_access_methods.insert(
@@ -1173,6 +1185,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
             is_override: false,
             visibility: Visibility::Public,
             span: Span::default(),
+            contract: None,
         },
     );
     array_access_methods.insert(
@@ -1205,6 +1218,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
             is_override: false,
             visibility: Visibility::Public,
             span: Span::default(),
+            contract: None,
         },
     );
     array_access_methods.insert(
@@ -1227,6 +1241,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
             is_override: false,
             visibility: Visibility::Public,
             span: Span::default(),
+            contract: None,
         },
     );
     interfaces.insert(
@@ -1261,6 +1276,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
             is_override: false,
             visibility: Visibility::Public,
             span: Span::default(),
+            contract: None,
         },
     );
     interfaces.insert(
@@ -1327,6 +1343,44 @@ impl TypeHierarchy {
             return true;
         }
         if (sup_clean == "ArrayAccess" || sup_clean == "Countable") && sub_clean == "ArrayIterator" {
+            return true;
+        }
+
+        // Built-in Throwable / Exception / Error hierarchy
+        if sup_clean == "Throwable" && crate::type_system::contracts::is_builtin_throwable(sub_clean) {
+            return true;
+        }
+        if sup_clean == "Exception"
+            && matches!(
+                sub_clean,
+                "RuntimeException"
+                    | "LogicException"
+                    | "InvalidArgumentException"
+                    | "DomainException"
+                    | "RangeException"
+                    | "OutOfBoundsException"
+                    | "OverflowException"
+                    | "UnderflowException"
+                    | "UnexpectedValueException"
+                    | "BadMethodCallException"
+                    | "BadFunctionCallException"
+                    | "LengthException"
+                    | "OutOfRangeException"
+            )
+        {
+            return true;
+        }
+        if sup_clean == "Error"
+            && matches!(
+                sub_clean,
+                "TypeError"
+                    | "ValueError"
+                    | "ArithmeticError"
+                    | "DivisionByZeroError"
+                    | "AssertionError"
+                    | "ParseError"
+            )
+        {
             return true;
         }
 

@@ -800,7 +800,7 @@ impl<'s> CombinatorStream<'s> {
             return Ok(TypeHint::new(TypeHintKind::Named(ident), span));
         }
 
-        match self.advance() {
+        let result = match self.advance() {
             Some(spanned) => match spanned.token {
                 Token::TypeInt
                 | Token::TypeFloat
@@ -824,6 +824,18 @@ impl<'s> CombinatorStream<'s> {
                     Ok(TypeHint::new(TypeHintKind::Named(ident), spanned.span))
                 }
                 Token::Ident(name) => {
+                    if let Some(sized) = crate::ast::contract::SizedScalar::from_name(name) {
+                        let base_suggestion = if sized.is_int() { "int" } else { "float" };
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: format!(
+                                    "Sized scalar type '{}' is not allowed in regular code; use '{}' in regular code and `#param`/`#returns`/`#var` contracts for sized scalars.",
+                                    name, base_suggestion
+                                ),
+                            },
+                            spanned.span,
+                        ));
+                    }
                     if matches!(name, "String" | "Boolean" | "Integer" | "boolean" | "integer" | "Float") {
                         return Err(ParseError::new(
                             ParseErrorKind::Custom {
@@ -855,7 +867,19 @@ impl<'s> CombinatorStream<'s> {
                 },
                 span,
             )),
+        }?;
+
+        if self.check(&Token::LessThan) {
+            let lt_span = self.current_span();
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: "Generic type syntax `<...>` is not allowed in regular code; use base types (such as `array`) in regular code and `#param`/`#returns`/`#var` contracts for `list<T>` or `map<K, V>`.".to_string(),
+                },
+                result.span.merge(lt_span),
+            ));
         }
+
+        Ok(result)
     }
 
     /// Check if the upcoming token stream matches a prefix-typed variable declaration (`Type $var = ...`, `Type? $var`, or `Type $var;`).

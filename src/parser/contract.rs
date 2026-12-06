@@ -1,0 +1,393 @@
+use crate::ast::contract::{
+    Contract, ContractDirective, ContractDirectiveKind, ContractThrowsTarget, ContractType,
+    ContractTypeAtom, ContractTypeAtomNode, SizedScalar,
+};
+use crate::ast::types::Ident;
+use crate::lexer::{span::Span, token::Token};
+use crate::parser::combinator::CombinatorStream;
+use crate::parser::error::{ParseError, ParseErrorKind};
+
+pub fn is_contract_token(tok: &Token<'_>) -> bool {
+    matches!(
+        tok,
+        Token::ContractParam
+            | Token::ContractReturns
+            | Token::ContractThrows
+            | Token::ContractVar
+    )
+}
+
+impl<'s> CombinatorStream<'s> {
+    /// Parse an optional `#param` / `#returns` / `#throws` / `#var` contract block
+    /// immediately preceding a declaration, enforcing strict adjacency and single-line rules.
+    pub fn parse_optional_contract(&mut self) -> Result<Option<Contract<'s>>, ParseError> {
+        if !self.peek().map_or(false, |t| is_contract_token(&t.token)) {
+            return Ok(None);
+        }
+
+        let mut directives: Vec<ContractDirective<'s>> = Vec::new();
+        let mut seen_returns = false;
+        let mut seen_var = false;
+        let mut seen_fn_directive = false;
+
+        while self.peek().map_or(false, |t| is_contract_token(&t.token)) {
+            let next_start = self.current_span();
+            if let Some(prev) = directives.last() {
+                let prev_span: Span = prev.span;
+                self.check_contract_adjacency(prev_span, next_start, "contract directives")?;
+            }
+
+            let dir = self.parse_contract_directive()?;
+            match &dir.kind {
+                ContractDirectiveKind::Returns { .. } => {
+                    if seen_returns {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Duplicate `#returns` directive in contract; at most one `#returns` is allowed.".to_string(),
+                            },
+                            dir.span,
+                        ));
+                    }
+                    seen_returns = true;
+                    seen_fn_directive = true;
+                }
+                ContractDirectiveKind::Param { .. } | ContractDirectiveKind::Throws { .. } => {
+                    seen_fn_directive = true;
+                }
+                ContractDirectiveKind::Var { .. } => {
+                    if seen_var {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Duplicate `#var` directive in contract; at most one `#var` is allowed.".to_string(),
+                            },
+                            dir.span,
+                        ));
+                    }
+                    seen_var = true;
+                }
+            }
+
+            if seen_var && seen_fn_directive {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Cannot mix `#var` with `#param`, `#returns`, or `#throws` in the same contract.".to_string(),
+                    },
+                    dir.span,
+                ));
+            }
+
+            directives.push(dir);
+        }
+
+        let last_span = directives.last().unwrap().span;
+        if self.is_eof() {
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: "Detached contract: contract at end of file has no target declaration.".to_string(),
+                },
+                last_span,
+            ));
+        }
+
+        let target_span = self.current_span();
+        self.check_contract_adjacency(last_span, target_span, "a contract and its target declaration")?;
+
+        let full_span = directives.first().unwrap().span.merge(last_span);
+        Ok(Some(Contract::new(directives, full_span)))
+    }
+
+    fn check_contract_adjacency(
+        &self,
+        prev_span: Span,
+        next_span: Span,
+        between_desc: &str,
+    ) -> Result<(), ParseError> {
+        if next_span.line == prev_span.line {
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: format!(
+                        "Contract directives must be one per line (found unexpected token on line {}).",
+                        next_span.line
+                    ),
+                },
+                next_span,
+            ));
+        }
+        if next_span.line > prev_span.line + 1 {
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: format!(
+                        "Detached contract: blank lines or comments are not allowed between {}.",
+                        between_desc
+                    ),
+                },
+                prev_span.merge(next_span),
+            ));
+        }
+        if let Some(src) = self.source {
+            if prev_span.end <= next_span.start && next_span.start <= src.len() {
+                let gap = &src[prev_span.end..next_span.start];
+                // A `/* ... */` block comment anywhere in the gap, or a `//` comment on a line after `\n`, detaches the contract.
+                if gap.contains("/*") {
+                    return Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: format!(
+                                "Detached contract: comments are not allowed between {}.",
+                                between_desc
+                            ),
+                        },
+                        prev_span.merge(next_span),
+                    ));
+                }
+                if let Some(nl_pos) = gap.find('\n') {
+                    if gap[nl_pos + 1..].contains("//") {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: format!(
+                                    "Detached contract: comments are not allowed between {}.",
+                                    between_desc
+                                ),
+                            },
+                            prev_span.merge(next_span),
+                        ));
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
+    fn ensure_same_line(&self, dir_line: usize) -> Result<(), ParseError> {
+        if let Some(tok) = self.peek() {
+            if tok.span.line != dir_line {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Multi-line contract types are not allowed; each contract directive must fit on a single line.".to_string(),
+                    },
+                    tok.span,
+                ));
+            }
+        }
+        Ok(())
+    }
+
+    fn parse_contract_directive(&mut self) -> Result<ContractDirective<'s>, ParseError> {
+        let kw_tok = self.advance().unwrap();
+        let start_span = kw_tok.span;
+        let dir_line = start_span.line;
+
+        let (kind, end_span) = match kw_tok.token {
+            Token::ContractParam => {
+                self.ensure_same_line(dir_line)?;
+                let var = self.expect_variable()?;
+                self.ensure_same_line(dir_line)?;
+                self.expect(Token::Colon)?;
+                let ty = self.parse_contract_type(dir_line)?;
+                let end = ty.span;
+                (ContractDirectiveKind::Param { var, ty }, end)
+            }
+            Token::ContractVar => {
+                self.ensure_same_line(dir_line)?;
+                let var = self.expect_variable()?;
+                self.ensure_same_line(dir_line)?;
+                self.expect(Token::Colon)?;
+                let ty = self.parse_contract_type(dir_line)?;
+                let end = ty.span;
+                (ContractDirectiveKind::Var { var, ty }, end)
+            }
+            Token::ContractReturns => {
+                let ty = self.parse_contract_type(dir_line)?;
+                let end = ty.span;
+                (ContractDirectiveKind::Returns { ty }, end)
+            }
+            Token::ContractThrows => {
+                self.ensure_same_line(dir_line)?;
+                let (target, end) = if self.check(&Token::Ident("none")) {
+                    let t = self.advance().unwrap();
+                    (ContractThrowsTarget::None, t.span)
+                } else {
+                    let ident = self.expect_qualified_ident()?;
+                    if ident.span.line != dir_line {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Multi-line `#throws` directive is not allowed.".to_string(),
+                            },
+                            ident.span,
+                        ));
+                    }
+                    let s = ident.span;
+                    (ContractThrowsTarget::Class(ident), s)
+                };
+                (ContractDirectiveKind::Throws { target }, end)
+            }
+            _ => unreachable!(),
+        };
+
+        if let Some(next_tok) = self.peek() {
+            if next_tok.span.line == dir_line {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: format!(
+                            "Unexpected `{}` on contract directive line; only one directive per line is allowed (no `;` separators).",
+                            next_tok.token.as_str()
+                        ),
+                    },
+                    next_tok.span,
+                ));
+            }
+        }
+
+        Ok(ContractDirective {
+            span: start_span.merge(end_span),
+            kind,
+        })
+    }
+
+    fn parse_contract_type(&mut self, dir_line: usize) -> Result<ContractType<'s>, ParseError> {
+        let mut pending_gt: usize = 0;
+        self.parse_contract_type_inner(dir_line, &mut pending_gt)
+    }
+
+    fn parse_contract_type_inner(
+        &mut self,
+        dir_line: usize,
+        pending_gt: &mut usize,
+    ) -> Result<ContractType<'s>, ParseError> {
+        let first = self.parse_contract_atom(dir_line, pending_gt)?;
+        let start_span = first.span;
+        let mut members = vec![first];
+
+        while *pending_gt == 0
+            && self
+                .peek()
+                .map_or(false, |t| t.span.line == dir_line && t.token == Token::Pipe)
+        {
+            self.advance();
+            members.push(self.parse_contract_atom(dir_line, pending_gt)?);
+        }
+
+        let end_span = members.last().unwrap().span;
+        Ok(ContractType::new(members, start_span.merge(end_span)))
+    }
+
+    fn consume_contract_gt(
+        &mut self,
+        dir_line: usize,
+        pending_gt: &mut usize,
+    ) -> Result<Span, ParseError> {
+        if *pending_gt > 0 {
+            *pending_gt -= 1;
+            return Ok(self.current_span());
+        }
+        self.ensure_same_line(dir_line)?;
+        match self.peek() {
+            Some(tok) if tok.token == Token::GreaterThan => {
+                let s = tok.span;
+                self.advance();
+                Ok(s)
+            }
+            Some(tok) if tok.token == Token::ShiftRight => {
+                let s = tok.span;
+                self.advance();
+                *pending_gt += 1;
+                Ok(s)
+            }
+            Some(tok) => Err(ParseError::new(
+                ParseErrorKind::UnexpectedToken {
+                    expected: "'>'".to_string(),
+                    found: tok.token.as_str().to_string(),
+                },
+                tok.span,
+            )),
+            None => Err(ParseError::new(
+                ParseErrorKind::UnexpectedEof {
+                    expected: "'>'".to_string(),
+                },
+                self.current_span(),
+            )),
+        }
+    }
+
+    fn parse_contract_atom(
+        &mut self,
+        dir_line: usize,
+        pending_gt: &mut usize,
+    ) -> Result<ContractTypeAtomNode<'s>, ParseError> {
+        self.ensure_same_line(dir_line)?;
+
+        if self.check(&Token::Backslash)
+            || (matches!(self.peek().map(|t| &t.token), Some(Token::Ident(_)))
+                && matches!(self.peek_nth(1).map(|t| &t.token), Some(Token::Backslash)))
+        {
+            let ident = self.expect_qualified_ident()?;
+            let s = ident.span;
+            return Ok(ContractTypeAtomNode::new(ContractTypeAtom::Class(ident), s));
+        }
+
+        let tok = match self.advance() {
+            Some(t) => t,
+            None => {
+                return Err(ParseError::new(
+                    ParseErrorKind::UnexpectedEof {
+                        expected: "contract type".to_string(),
+                    },
+                    self.current_span(),
+                ))
+            }
+        };
+
+        let start_span = tok.span;
+        match tok.token {
+            Token::TypeInt => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Int, start_span)),
+            Token::TypeFloat => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Float, start_span)),
+            Token::TypeString => Ok(ContractTypeAtomNode::new(ContractTypeAtom::String, start_span)),
+            Token::TypeBool => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Bool, start_span)),
+            Token::Null => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Null, start_span)),
+            Token::TypeVoid => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Void, start_span)),
+            Token::TypeArray => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Array, start_span)),
+            Token::TypeList => {
+                self.ensure_same_line(dir_line)?;
+                self.expect(Token::LessThan)?;
+                let inner = self.parse_contract_type_inner(dir_line, pending_gt)?;
+                let end_span = self.consume_contract_gt(dir_line, pending_gt)?;
+                Ok(ContractTypeAtomNode::new(
+                    ContractTypeAtom::List(Box::new(inner)),
+                    start_span.merge(end_span),
+                ))
+            }
+            Token::Ident("map") => {
+                self.ensure_same_line(dir_line)?;
+                self.expect(Token::LessThan)?;
+                let key_ty = self.parse_contract_type_inner(dir_line, pending_gt)?;
+                self.ensure_same_line(dir_line)?;
+                self.expect(Token::Comma)?;
+                let val_ty = self.parse_contract_type_inner(dir_line, pending_gt)?;
+                let end_span = self.consume_contract_gt(dir_line, pending_gt)?;
+                Ok(ContractTypeAtomNode::new(
+                    ContractTypeAtom::Map(Box::new(key_ty), Box::new(val_ty)),
+                    start_span.merge(end_span),
+                ))
+            }
+            Token::Ident(name) => {
+                if let Some(sized) = SizedScalar::from_name(name) {
+                    Ok(ContractTypeAtomNode::new(
+                        ContractTypeAtom::SizedScalar(sized),
+                        start_span,
+                    ))
+                } else {
+                    Ok(ContractTypeAtomNode::new(
+                        ContractTypeAtom::Class(Ident::new(name, start_span)),
+                        start_span,
+                    ))
+                }
+            }
+            _ => Err(ParseError::new(
+                ParseErrorKind::UnexpectedToken {
+                    expected: "contract type".to_string(),
+                    found: tok.token.as_str().to_string(),
+                },
+                start_span,
+            )),
+        }
+    }
+}

@@ -629,8 +629,52 @@ fn scan_line_structural_tokens(line: &str) -> (usize, usize, bool, bool, char) {
     (opens, closes, in_comment, in_str, str_char)
 }
 
+fn is_contract_directive_line(trimmed: &str) -> bool {
+    trimmed.starts_with("#param")
+        || trimmed.starts_with("#returns")
+        || trimmed.starts_with("#throws")
+        || trimmed.starts_with("#var")
+}
+
+fn format_contract_directive_line(line: &str) -> String {
+    let trimmed = line.trim();
+    // Try parsing as a single contract directive via the lexer/parser for exact canonical output.
+    // Append a synthetic dummy target on the next line so parse_optional_contract's adjacency check succeeds.
+    let synthetic = format!("{}\nfunction __fmt_dummy__() {{}}", trimmed);
+    if let Ok(mut parser) = crate::parser::Parser::from_source(&synthetic) {
+        if let Ok(prog) = parser.parse_program() {
+            if let Some(stmt) = prog.statements.first() {
+                if let crate::ast::stmt::StmtKind::FunctionDecl(f) = &stmt.kind {
+                    if let Some(ref contract) = f.contract {
+                        if let Some(dir) = contract.directives.first() {
+                            return dir.to_string();
+                        }
+                    }
+                }
+            }
+        }
+    }
+    // Fallback for `#var`
+    let synthetic_var = format!("{}\n$__fmt_dummy__: int = 0;", trimmed);
+    if let Ok(mut parser) = crate::parser::Parser::from_source(&synthetic_var) {
+        if let Ok(prog) = parser.parse_program() {
+            if let Some(stmt) = prog.statements.first() {
+                if let crate::ast::stmt::StmtKind::VarDecl { contract: Some(ref c), .. } = stmt.kind {
+                    if let Some(dir) = c.directives.first() {
+                        return dir.to_string();
+                    }
+                }
+            }
+        }
+    }
+    trimmed.to_string()
+}
+
 /// Format whitespace and operator spacing within a single line.
 fn format_line_spacing(line: &str) -> String {
+    if is_contract_directive_line(line.trim()) {
+        return format_contract_directive_line(line);
+    }
     let mut output = String::with_capacity(line.len() + 16);
     let chars: Vec<char> = line.chars().collect();
     let n = chars.len();
@@ -2044,7 +2088,11 @@ fn should_add_semicolon(
     if end_paren > 0 || end_bracket > 0 {
         return false;
     }
-    if trimmed_code.starts_with("<?") || trimmed_code == "?>" || (trimmed_code.starts_with("#[") && trimmed_code.ends_with(']')) {
+    if trimmed_code.starts_with("<?")
+        || trimmed_code == "?>"
+        || (trimmed_code.starts_with("#[") && trimmed_code.ends_with(']'))
+        || is_contract_directive_line(trimmed_code)
+    {
         return false;
     }
 

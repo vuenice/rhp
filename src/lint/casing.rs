@@ -517,7 +517,7 @@ impl<'a> CasingCollector<'a> {
     fn visit_stmt(&mut self, stmt: &Stmt<'_>) {
         match &stmt.kind {
             StmtKind::Expr(e) => self.visit_expr(e),
-            StmtKind::VarDecl { var, type_hint, init } => {
+            StmtKind::VarDecl { var, type_hint, init, .. } => {
                 self.visit_var(var);
                 if let Some(h) = type_hint {
                     self.visit_type_hint(h);

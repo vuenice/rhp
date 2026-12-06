@@ -164,6 +164,8 @@ pub enum Constant {
     Bytes(Vec<u8>),
     /// Semantic RHP type contract used by runtime boundary assertions (`AssertType`).
     Type(RhpType),
+    /// Refined `#` contract type used by runtime contract guards (`AssertContract`).
+    Contract(crate::type_system::contracts::ContractTypeInfo),
 }
 
 impl fmt::Display for Constant {
@@ -177,6 +179,7 @@ impl fmt::Display for Constant {
             Self::String(s) => write!(f, "{:?}", s),
             Self::Bytes(b) => write!(f, "b{:?}", b),
             Self::Type(ty) => write!(f, "<type:{}>", ty),
+            Self::Contract(ct) => write!(f, "<contract:{}>", ct),
         }
     }
 }
@@ -233,6 +236,9 @@ pub enum OpCode {
 
     /// Enforce a Medium/Gradual Type System contract on `reg` against `constants[type_const]`.
     AssertType { reg: Reg, type_const: ConstantId },
+
+    /// Enforce a `#` contract refinement on `reg` against `constants[contract_const]`.
+    AssertContract { reg: Reg, contract_const: ConstantId },
 
     // =========================================================================
     // 3. Control Flow & Linear Branching
@@ -534,6 +540,9 @@ impl fmt::Display for OpCode {
             }
             OpCode::AssertType { reg, type_const } => {
                 write!(f, "ASSERT_TYPE     {}, {}", reg, type_const)
+            }
+            OpCode::AssertContract { reg, contract_const } => {
+                write!(f, "ASSERT_CONTRACT {}, {}", reg, contract_const)
             }
             OpCode::Jump { target } => write!(f, "JUMP            @{:04}", target),
             OpCode::JumpIfTrue { cond, target } => {
