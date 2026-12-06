@@ -2512,11 +2512,6 @@ fn rewrite_php_shell_and_quotes(source: &str) -> String {
                     i += 2;
                     continue;
                 }
-                if bytes[i] == b'{' && i + 1 < n && bytes[i + 1] == b'$' {
-                    out.push_str("\\{$");
-                    i += 2;
-                    continue;
-                }
                 out.push(bytes[i] as char);
                 if bytes[i] == b'\'' {
                     i += 1;

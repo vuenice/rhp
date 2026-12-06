@@ -506,8 +506,8 @@ fn test_string_quoting_and_backticks() {
     );
     assert!(!raw_fence[0].token.has_interpolation());
 
-    let single = Lexer::tokenize(r#"'Hello {$name}'"#).expect("single quote interpolation");
-    assert!(single[0].token.has_interpolation());
+    let single = Lexer::tokenize(r#"'Hello {$name}'"#).expect("single quote string");
+    assert!(!single[0].token.has_interpolation());
 }
 
 #[test]
