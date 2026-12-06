@@ -443,7 +443,7 @@ if ($method == "POST" && Str::startsWith($uri, "/todos") && !Str::contains($uri,
     $category = Request::get("category") ?? "General";
     $store->add($title, $category);
     $stats = $store->getStats();
-    echo TodoRenderer::renderList($store->todos, "all", $stats);
+    print(TodoRenderer::renderList($store->todos, "all", $stats));
     return;
 }
 
@@ -452,7 +452,7 @@ if ($method == "POST" && Str::contains($uri, "/todos/toggle")) {
     $id = int(Request::get("id") ?? "1");
     $store->toggle($id);
     $stats = $store->getStats();
-    echo TodoRenderer::renderList($store->todos, "all", $stats);
+    print(TodoRenderer::renderList($store->todos, "all", $stats));
     return;
 }
 
@@ -461,7 +461,7 @@ if ($method == "POST" && Str::contains($uri, "/todos/delete")) {
     $id = int(Request::get("id") ?? "1");
     $store->delete($id);
     $stats = $store->getStats();
-    echo TodoRenderer::renderList($store->todos, "all", $stats);
+    print(TodoRenderer::renderList($store->todos, "all", $stats));
     return;
 }
 
@@ -469,14 +469,14 @@ if ($method == "POST" && Str::contains($uri, "/todos/delete")) {
 if ($method == "POST" && Str::contains($uri, "/todos/clear-completed")) {
     $store->clearCompleted();
     $stats = $store->getStats();
-    echo TodoRenderer::renderList($store->todos, "all", $stats);
+    print(TodoRenderer::renderList($store->todos, "all", $stats));
     return;
 }
 
 // 5. GET /api/todos -> JSON representation
 if (Str::startsWith($uri, "/api/todos")) {
     $stats = $store->getStats();
-    echo $stats->toJson();
+    print($stats->toJson());
     return;
 }
 
@@ -487,8 +487,8 @@ $stats = $store->getStats();
 
 if ($isHtmx) {
     // If request is from HTMX filter tab, return only the list fragment!
-    echo TodoRenderer::renderList($filtered, $filter, $stats);
+    print(TodoRenderer::renderList($filtered, $filter, $stats));
 } else {
     // Standard browser visit: return the complete styled HTML page
-    echo TodoRenderer::renderFullPage($filtered, $filter, $stats);
+    print(TodoRenderer::renderFullPage($filtered, $filter, $stats));
 }
