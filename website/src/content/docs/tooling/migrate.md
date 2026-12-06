@@ -61,20 +61,46 @@ rhp migrate src/ --format=human
 
 ## Automated Migration Pipeline
 
-When invoked, `rhp migrate` analyzes target files and applies an 8-stage transformation pipeline:
+When invoked on a project directory, `rhp migrate` executes a deterministic, in-memory, multi-stage pipeline. The order of steps is strictly designed so syntactic rewrites—such as parameter types (`$a: Type`), return types (`-> Type`), named arguments (`'name' => val`), dot concatenation (`.` to `+`), and heredoc/nowdoc/backtick string conversions—never collide with one another:
 
 ```mermaid
 flowchart TD
-    A["Input File (.php / .rhp)"] --> B["Stage 1: Strip PHP Tags & Redundant declare()"]
-    B --> C["Stage 2: Modernize Casts, list(), & Remove @"]
-    C --> D["Stage 3: Replace Debugging & Comment Legacy ini_set"]
-    D --> E["Stage 4: Convert String Concatenation (. to +)"]
-    E --> F["Stage 5: Upgrade Superglobals, Cookies & cURL to Http Facade"]
-    F --> G["Stage 6: Automatically Add 'byte' Parameter Types"]
-    G --> H["Stage 7: Normalize Parameter Orders (Required Before Optional)"]
-    H --> I["Stage 8: Reorder Function Call Arguments & Strip Named Args"]
-    I --> J["Output: Clean, Idiomatic RHP Code"]
+    P0["Phase 0: Init rhp.toml (if missing)"] --> P1["Phase 1: Discover .php / .rhp / Template Files"]
+    P1 --> P2["Phase 2: Load into Memory & Rename (.php -> .rhp, Views -> .rade.rhp)"]
+    P2 --> S1["Stage 1: Signatures & Declarations (Tags, Param Types, Nullable, Return Type, Param Order, Void)"]
+    S1 --> S2["Stage 2: Cross-File Call Sites & Facades (Positional Swap, Named Args, Http/Json/DB/Response)"]
+    S2 --> S3["Stage 3: Operators, Control Flow & Strings (===, Casts, list, foreach, Dot ., Heredocs/Backticks)"]
+    S3 --> S4["Stage 4: Legacy Runtime Config (Comment ini_set & error_reporting)"]
+    S4 --> S5["Stage 5: Resilient Disk Write & Optional Compiler Verification"]
 ```
+
+### Project-Level Pipeline Steps
+
+1. **Phase 0 — Manifest Auto-Initialization**: Creates `rhp.toml` with PSR-4 autoloading if missing.
+2. **Phase 1 — File Discovery**: Recursively collects `.php`, `.phtml`, `.blade.php`, `.rhp`, and `.rade.rhp` files while skipping `target/`, `.git/`, `vendor/`, and `node_modules/`.
+3. **Phase 2 — In-Memory Load & Upfront Rename**: Loads all files into memory and renames `.php` to `.rhp` (and view templates to `.rade.rhp`) before any source transformations run.
+4. **Phase 3 — Stage 1: Function & Class Signatures Across All Files**
+   - Transpiles PHP template tags (`<?=`, `<?php if (...): ?>`) to Rade directives and strips `<?php` / `?>`.
+   - Rewrites parameter and property types from `Type $x` to `$x: Type` using lexer tokens, confining `:` annotations inside `(...)` and property declarations.
+   - Rewrites prefix nullable types (`?Type` to `Type?`) using lexer tokens.
+   - *(Return-type `:` to `->` normalization belongs here—after parameter/nullable rewrites and before AST-based passes—matching only `:` immediately after `)` or `use (...)` in `function`/`fn` headers so it never collides with `$x: Type`, `?:` ternaries, or named arguments.)*
+   - Infers `byte` parameter hints for binary string arguments.
+   - Reorders parameters (required before optional) and removes explicit `void` return types via the AST parser.
+   - Builds the project-wide `global_signatures` registry.
+5. **Phase 4 — Stage 2: Cross-File Call Sites & Built-in Facades**
+   - Swaps positional arguments at call sites for functions reordered in Stage 1.
+   - Rewrites PHP 8 named arguments (`name: val` to `'name' => val`) using `global_signatures`. Because Stage 1 has already normalized declarations, `:` in function headers is never confused with named-argument colons.
+   - Migrates output buffering (`ob_start`), legacy `include`/`require` to `use`/`namespace`, controller `echo` to `Response`, `echo`/`print` to `print()`/`println()`, `.php` string extensions, `json_*` to `Json::`, cURL to `Http::`, PDO to `DB::`, and `var_dump` to `dd()`.
+6. **Phase 5 — Stage 3: Operators, Control Flow, Strings & Superglobals**
+   - Rewrites `===`/`!==` to `==`/`!=`, strips `declare(...)`, converts `(type)$x` casts to `type($x)`, converts `list(...)` to `[...]`, rewrites `foreach` to `for-in`, and strips `@` error suppression.
+   - Rewrites `$_GET`, `$_POST`, `$GLOBALS`, `setcookie`, and `$_SESSION`.
+   - Replaces dot concatenation (`.` / `.=` to `+` / `+=`). Running this after Stage 1 and Stage 2 ensures object/return `->` syntax and call-site rewrites are already settled.
+   - Adds superglobal declarations where needed.
+   - Converts heredocs (`<<<EOD` to `"""`), nowdocs (`<<<'EOD'` to `` `...` ``), and legacy shell backticks (`` `cmd` `` to `"cmd"` with a warning). Running string-delimiter conversions at the end of Stage 3 guarantees newly introduced quotes and backticks are never misparsed by earlier dot or signature passes.
+7. **Phase 6 — Stage 4: Legacy Runtime Config**
+   - Comments out `ini_set(...)` and comments or strips `error_reporting(...)`.
+8. **Phase 7 — Stage 5: Resilient Disk Write & Verification**
+   - Writes migrated files to disk (unless `--check` is set) and optionally streams dependency-ordered compiler diagnostics (`--stream`).
 
 ---
 

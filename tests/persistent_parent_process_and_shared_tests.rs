@@ -862,7 +862,7 @@ fn test_global_registry_backstop_sweeps_rogue_driver_handles_on_fiber_exit() {
     use rhp::pkg::get_handle_registry;
     use rhp::{enter_fiber, Fiber};
 
-    let initial_count = get_handle_registry().count();
+    let mut leaked_ids = Vec::with_capacity(10);
 
     // 10 requests where a "rogue" driver accidentally calls get_handle_registry().insert()
     for i in 0..10 {
@@ -872,17 +872,20 @@ fn test_global_registry_backstop_sweeps_rogue_driver_handles_on_fiber_exit() {
         // Rogue driver inserts cursor into global registry!
         let leaked_cursor_id = get_handle_registry().insert("RogueCursor", format!("cursor-{}", i));
         assert!(get_handle_registry().has(leaked_cursor_id, "RogueCursor"));
+        leaked_ids.push(leaked_cursor_id);
 
         // Fiber finishes
         guard.finish(rhp::PhpValue::Null);
     }
 
     // Backstop sweep must have reclaimed every single rogue handle!
-    assert_eq!(
-        get_handle_registry().count(),
-        initial_count,
-        "Global registry length must be unchanged after requests with rogue drivers"
-    );
+    for leaked_cursor_id in leaked_ids {
+        assert!(
+            !get_handle_registry().has(leaked_cursor_id, "RogueCursor"),
+            "Rogue handle {} must be swept on fiber exit",
+            leaked_cursor_id
+        );
+    }
 }
 
 #[test]

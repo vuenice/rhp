@@ -2365,7 +2365,7 @@ fn to_assign_op(token: &Token<'_>) -> Option<AssignOp> {
     }
 }
 
-/// Interpolate `{$expr}` in a quote or `"""` body.
+/// Interpolate `{$expr}` in a double-quoted (`"..."` or `"""..."""`) body.
 ///
 /// `{` must be immediately followed by `$`. A bare `$` and `{ $expr }` stay literal.
 /// `\{` is a literal brace. When the closer sits on its own line, that indent is stripped.

@@ -57,6 +57,14 @@ pub const ALL_RULES: &[RuleMeta] = &[
         bad_example: "$msg = \"Hello, \" + $name + \"!\";",
     },
     RuleMeta {
+        name: "Single Quote Interpolation",
+        code: "single-quote-interpolation",
+        category: RuleCategory::Correctness,
+        description: "Flags unescaped `{$...}` inside single-quoted strings, which do not interpolate.",
+        good_example: "$msg = \"Hello, {$name}!\";\n$lit = 'Hello, \\{$name}!';",
+        bad_example: "$msg = 'Hello, {$name}!';",
+    },
+    RuleMeta {
         name: "No Redundant String Concat",
         code: "no-redundant-string-concat",
         category: RuleCategory::Redundancy,
@@ -530,6 +538,25 @@ impl<'a, 's> AstVisitor<'s> for RuleVisitor<'a> {
                             );
                         }
                     }
+                }
+            }
+            ExprKind::Literal(Literal::String { raw, .. }) => {
+                if raw.starts_with('\'') && crate::lexer::token::has_curly_interpolation_str(raw) {
+                    self.issues.push(
+                        Issue::new(
+                            IssueLevel::Warning,
+                            "single-quote-interpolation",
+                            "Single-quoted strings do not interpolate `{$...}`.",
+                            self.file_name,
+                            expr.span.line,
+                            expr.span.col,
+                            expr.span.start,
+                            expr.span.end,
+                        )
+                        .with_category(RuleCategory::Correctness)
+                        .with_note("`{$...}` in `'...'` is treated as literal text")
+                        .with_help("Use double quotes `\"...\"` to interpolate, or escape as `\\{$...}` if literal text is intended."),
+                    );
                 }
             }
             _ => {}
@@ -1150,5 +1177,49 @@ function check($flag) {
         assert!(json.contains("\"code\": \"string-style\""));
         assert!(json.contains("\"category\": \"Consistency\""));
         assert!(json.contains("\"help\": \"Use string interpolation"));
+    }
+
+    #[test]
+    fn test_single_quote_interpolation_warning() {
+        let opts = LintOptions {
+            fix: false,
+            case_change: false,
+            stream: false,
+        };
+
+        let bad = lint_source_with_options("$s = 'Hi {$name}';", "test.rhp", opts.clone());
+        let warn = bad
+            .issues
+            .iter()
+            .find(|i| i.code == "single-quote-interpolation");
+        assert!(warn.is_some(), "Expected warning for unescaped {{$ in single quotes");
+        assert_eq!(warn.unwrap().level, IssueLevel::Warning);
+
+        let escaped = lint_source_with_options(r#"$s = 'Hi \{$name}';"#, "test.rhp", opts.clone());
+        assert!(
+            escaped
+                .issues
+                .iter()
+                .all(|i| i.code != "single-quote-interpolation"),
+            "Escaped \\{{$ should not warn"
+        );
+
+        let double_q = lint_source_with_options(r#"$s = "Hi {$name}";"#, "test.rhp", opts.clone());
+        assert!(
+            double_q
+                .issues
+                .iter()
+                .all(|i| i.code != "single-quote-interpolation"),
+            "Double quotes should not warn"
+        );
+
+        let raw_bt = lint_source_with_options("$s = `Hi {$name}`;", "test.rhp", opts);
+        assert!(
+            raw_bt
+                .issues
+                .iter()
+                .all(|i| i.code != "single-quote-interpolation"),
+            "Raw backticks should not warn"
+        );
     }
 }

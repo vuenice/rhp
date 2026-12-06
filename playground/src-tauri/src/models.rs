@@ -40,7 +40,7 @@ $arr_dict = [
 
 $arr_list = [ 1, 2, 3 ];
 
-dd(
+dump(
   $int_value, 
   $float_value, 
   $bool_value, 

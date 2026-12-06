@@ -385,7 +385,7 @@ mod tests {
     fn handles_single_quotes_backticks_and_escapes_safely() {
         let src = r#"$s = 'Hi `user` {$raw} ' . $name . ` ({$role})`;"#;
         let out = convert_concat_to_template_strings(src);
-        assert_eq!(out, r#"$s = "Hi `user` {$raw} {$name} (\{$role})";"#);
+        assert_eq!(out, r#"$s = "Hi `user` \{$raw} {$name} (\{$role})";"#);
     }
 
     #[test]
