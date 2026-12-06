@@ -1072,19 +1072,56 @@ pub fn migrate_path(target: &Path, options: MigrateOptions) -> io::Result<Migrat
     Ok(report)
 }
 
-/// Migrate an entire project directory using a fast, multi-stage, in-memory pipeline:
+/// Migrate an entire project directory using a deterministic, multi-stage, in-memory pipeline.
 ///
-/// 1. Auto-initializes `rhp.toml` manifest with PSR-4 autoloading if missing.
-/// 2. Discovers and loads all PHP/RHP files into memory.
-/// 3. Stage 1: Changes all function & method parameter signatures and orders across
-///    the whole project upfront and builds a complete project-wide signature registry.
-/// 4. Stage 2: Rewrites function call patterns (positional argument swapping, PHP 8 named
-///    arguments, stdlib/facades like Http, Json, dd) using the global signature registry.
-/// 5. Stage 3: Rewrites typecasting patterns (`(int)$x` -> `int($x)`), array destructuring,
-///    equality operators, foreach loops, dot concatenations, and superglobals.
-/// 6. Stage 4: Comments legacy `ini_set(...)` and `error_reporting(...)` calls (`// error_reporting(...);`).
-/// 7. Stage 5: Resilient disk write: skips/warns on unsupported syntax or I/O errors without
-///    halting execution across remaining files.
+/// The steps are strictly ordered so syntactic rewrites never collide with one another
+/// (for example: parameter `: Type`, return type `-> Type`, named arguments `name: val`,
+/// dot concatenation `.` / `.=`, and heredoc/nowdoc/backtick string conversions):
+///
+/// - **Phase 0 (Manifest)**: Auto-initializes `rhp.toml` with PSR-4 autoloading if missing.
+/// - **Phase 1 (Discovery)**: Recursively collects all `.php`, `.phtml`, `.blade.php`, `.rhp`,
+///   and `.rade.rhp` files (skipping `target/`, `.git/`, `vendor/`, `node_modules/`).
+/// - **Phase 2 (Load & Upfront Rename)**: Loads files into memory and renames `.php` -> `.rhp`
+///   and template files -> `.rade.rhp` before any code transformations.
+/// - **Phase 3 — Stage 1 (Signatures & Declarations Across All Files)**:
+///   1. Transpile PHP template tags (`<?=`, `<?php if (...): ?>`) to Rade directives.
+///   2. Strip `<?php` / `?>` tags.
+///   3. Rewrite parameter & property types (`Type $x` -> `$x: Type`) via lexer tokens.
+///      *(Runs before return-type/named-arg passes so parameter `:` is confined to `(...)`.)*
+///   4. Rewrite prefix nullable types (`?Type` -> `Type?`) via lexer tokens.
+///   5. *(Planned return-type `:` -> `->` pass belongs here: after param/nullable rewrites
+///      and before AST-based parameter reordering / void-return removal, matching only `:`
+///      immediately after `)` or `use (...)` in `function`/`fn` headers so it never
+///      collides with `$x: Type`, `?:` ternaries, or `name: val`.)*
+///   6. Infer `byte` parameter hints for binary string arguments.
+///   7. Reorder function/method parameters (required before optional) via AST parser.
+///   8. Remove explicit `: void` / `-> void` return types via AST parser.
+///   9. Extract normalized project-wide `global_signatures` registry.
+/// - **Phase 4 — Stage 2 (Cross-File Call Sites & Built-in Facades)**:
+///   1. Swap positional arguments at call sites for functions reordered in Stage 1.
+///   2. Rewrite PHP 8 named arguments (`name: val` -> `'name' => val`) using `global_signatures`
+///      *(runs after Stage 1 signatures so `:` in declarations is already settled)*.
+///   3. Rewrite output buffering (`ob_start`), legacy `include`/`require` -> `use`/`namespace`,
+///      controller `echo` -> `Response`, `echo`/`print` -> `print()`/`println()`, `.php` string
+///      extensions, `json_*` -> `Json::`, cURL -> `Http::`, PDO -> `DB::`, `var_dump` -> `dd()`.
+/// - **Phase 5 — Stage 3 (Operators, Control Flow, Strings & Superglobals)**:
+///   1. Rewrite `===`/`!==` -> `==`/`!=`, strip `declare(...)`, convert `(type)$x` casts,
+///      `list(...)` -> `[...]`, `foreach` -> `for-in`, strip `@` error suppression.
+///   2. Rewrite `$_GET`/`$_POST`/`$GLOBALS`, `setcookie`/`$_SESSION`.
+///   3. Replace dot concatenation (`.` / `.=` -> `+` / `+=`) via lexer/mask.
+///      *(Runs after signatures, calls, and `->` object/return-type syntax are settled, and
+///      before heredoc/backtick string delimiter rewrites.)*
+///   4. Add superglobal declarations (`$_SERVER`, etc.) if referenced.
+///   5. Convert heredocs (`<<<EOD` -> `"""`), nowdocs (`<<<'EOD'` -> `` `...` ``), and
+///      legacy shell backticks (`` `cmd` `` -> `"cmd"` with warning).
+///      *(Runs last among syntax rewrites so newly introduced `"""` / `` `...` `` / quotes
+///      are never misparsed by earlier dot or signature passes.)*
+///   6. Emit non-blocking warnings for `rune`/`ctype` and unsupported PHP features.
+/// - **Phase 6 — Stage 4 (Legacy Runtime Config)**:
+///   Comment out `ini_set(...)` and comment/strip `error_reporting(...)`.
+/// - **Phase 7 — Stage 5 (Disk Write & Optional Streaming Verification)**:
+///   Write modified files to disk (when `--write` is enabled) and optionally stream
+///   dependency-ordered compiler diagnostics (`--stream`).
 pub fn migrate_project_in_stages(
     dir: &Path,
     options: MigrateOptions,
@@ -1241,6 +1278,11 @@ pub fn migrate_project_in_stages(
 
         // Postfix nullable (?int -> int?)
         item.current_content = rewrite_postfix_nullable(&item.current_content);
+
+        // NOTE: Return type `:` -> `->` migration belongs right here (after parameter & nullable
+        // rewrites, and before AST-based `fix_parameter_order_detailed` and
+        // `remove_explicit_void_returns`), matching only `:` after `)` / `use (...)` in
+        // `function`/`fn` headers.
 
         // Binary string parameter hints (byte)
         let (after_bytes, byte_c) = upgrade_binary_string_arguments(&item.current_content);
@@ -2467,11 +2509,6 @@ fn rewrite_php_shell_and_quotes(source: &str) -> String {
                 if bytes[i] == b'\\' && i + 1 < n {
                     out.push('\\');
                     out.push(bytes[i + 1] as char);
-                    i += 2;
-                    continue;
-                }
-                if bytes[i] == b'{' && i + 1 < n && bytes[i + 1] == b'$' {
-                    out.push_str("\\{$");
                     i += 2;
                     continue;
                 }

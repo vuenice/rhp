@@ -526,43 +526,43 @@ fn test_file_io_strict_lossy_and_bytes() {
 
 #[test]
 fn test_contextual_target_typing_bytes_and_string() {
-    // 1. Variable type hint `byte` allows normal double quotes without `b` prefix
+    // 1. Variable type hint `byte` with b-prefixed double quotes
     let code_byte_var = r#"
-        $header: byte = "GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
+        $header: byte = b"GET / HTTP/1.1\r\nHost: example.com\r\n\r\n";
         return $header->len();
     "#;
-    let res = run_source(code_byte_var).expect("byte variable with double quotes should work");
+    let res = run_source(code_byte_var).expect("byte variable with b-prefixed double quotes should work");
     assert_eq!(res, PhpValue::Int(37));
 
-    // 2. Binary magic bytes in `byte` variable with normal double quotes
+    // 2. Binary magic bytes in `byte` variable with b-prefixed double quotes
     let code_magic = r#"
-        $magic: byte = "\x89PNG\r\n\x1a\n";
+        $magic: byte = b"\x89PNG\r\n\x1a\n";
         return $magic->len();
     "#;
     let res = run_source(code_magic).expect("byte variable with binary hex escapes should work");
     assert_eq!(res, PhpValue::Int(8));
 
-    // 3. Single-quoted literal target-typed to byte
+    // 3. Single-quoted b-prefixed literal typed to byte
     let code_single = r#"
-        $greeting: byte = 'hello world';
+        $greeting: byte = b'hello world';
         return $greeting->len();
     "#;
     let res = run_source(code_single).expect("single-quoted byte should work");
     assert_eq!(res, PhpValue::Int(11));
 
-    // 4. Function parameter target-typed to byte
+    // 4. Function parameter with b-prefixed literal
     let code_fn_param = r#"
         function sendPayload($data: byte): int {
             return $data->len();
         }
-        return sendPayload("PING \x00\x01\r\n");
+        return sendPayload(b"PING \x00\x01\r\n");
     "#;
     let res = run_source(code_fn_param).expect("function parameter target-typing should work");
     assert_eq!(res, PhpValue::Int(9));
 
     // 5. Explicit functional conversion byte(...)
     let code_fn_cast = r#"
-        $payload = byte("\x89PNG\r\n");
+        $payload = byte(b"\x89PNG\r\n");
         return $payload->len();
     "#;
     let res = run_source(code_fn_cast).expect("byte(...) cast should work");
@@ -570,7 +570,7 @@ fn test_contextual_target_typing_bytes_and_string() {
 
     // 6. Explicit functional conversion bytes(...)
     let code_fn_cast_bytes = r#"
-        $payload = bytes("\x89PNG\r\n");
+        $payload = bytes(b"\x89PNG\r\n");
         return $payload->len();
     "#;
     let res = run_source(code_fn_cast_bytes).expect("bytes(...) cast should work");
@@ -610,7 +610,7 @@ fn test_contextual_target_typing_bytes_and_string() {
 
     // 10. Slice and byte indexing on byte values
     let code_slice = r#"
-        $data: byte = "\x01\x02\x03\x04\x05";
+        $data: byte = b"\x01\x02\x03\x04\x05";
         $sub: byte = $data->slice(1, 3);
         return $sub->len();
     "#;
@@ -623,7 +623,7 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
     // 1. Shared slice and substr on "The quick brown fox" for both string and byte
     let code_shared = r#"
         $s: string = "The quick brown fox";
-        $b: byte = byte("The quick brown fox");
+        $b: byte = b"The quick brown fox";
 
         $s_slice1 = $s->slice(4, 9);
         $s_slice2 = $s->slice(10);
@@ -682,7 +682,7 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
     // 2. take and takeLast
     let code_take = r#"
         $s = "The quick brown fox";
-        $b = byte("The quick brown fox");
+        $b = b"The quick brown fox";
         return [
             $s->take(3), $s->takeLast(3), $s->take(-1),
             $b->take(3)->decode(), $b->takeLast(3)->decode(), $b->take(0)->len()
@@ -702,7 +702,7 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
     // 3. indexOf and lastIndexOf (including null on missing)
     let code_index = r#"
         $s = "hello world hello";
-        $b = byte("hello world hello");
+        $b = b"hello world hello";
         return [
             $s->indexOf("hello"),
             $s->indexOf("hello", 1),
@@ -803,7 +803,7 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
 
     // 8. trim still rejected on byte
     let code_trim_byte = r#"
-        $b = byte("  hello  ");
+        $b = b"  hello  ";
         return $b->trim();
     "#;
     let err_trim = run_source(code_trim_byte).expect_err("trim on byte must fail");

@@ -278,14 +278,14 @@ mod tests {
 
     #[tokio::test]
     async fn test_run_script_async_lints_and_executes() {
-        let unformatted_code = "$int_val=42;\n$str_val='test';\necho $int_val;\n";
+        let unformatted_code = "$int_val=42;\n$str_val='test';\nprint($int_val);\n";
         let (_, cancelled) = CancelHandle::new();
         let res = run_script_async(unformatted_code.to_string(), String::new(), String::new(), cancelled).await;
 
         assert!(res.formatted_code.is_some());
         let formatted = res.formatted_code.unwrap();
-        assert!(formatted.contains("int $int_val = 42;"));
-        assert!(formatted.contains("string $str_val = 'test';"));
+        assert!(formatted.contains("$int_val: int = 42;"));
+        assert!(formatted.contains("$str_val: string = 'test';"));
 
         assert!(res.result.is_ok());
         let output = res.result.unwrap();
@@ -300,12 +300,12 @@ mod tests {
 
         assert!(res.formatted_code.is_some());
         let formatted = res.formatted_code.unwrap();
-        assert!(formatted.contains("int $int_value = 1;"));
-        assert!(formatted.contains("float $float_value = 1.1;"));
-        assert!(formatted.contains("bool $bool_value = true;"));
-        assert!(formatted.contains("string $string_value = 'hello world';"));
-        assert!(formatted.contains("dict $arr_dict = ["));
-        assert!(formatted.contains("list $arr_list = ["));
+        assert!(formatted.contains("$int_value: int = 1;"));
+        assert!(formatted.contains("$float_value: float = 1.1;"));
+        assert!(formatted.contains("$bool_value: bool = true;"));
+        assert!(formatted.contains("$string_value: string = 'hello world';"));
+        assert!(formatted.contains("$arr_dict: dict = ["));
+        assert!(formatted.contains("$arr_list: list = ["));
 
         assert!(res.result.is_ok());
         let output = res.result.unwrap();

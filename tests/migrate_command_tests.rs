@@ -152,7 +152,7 @@ fn test_migrate_cookie_set_assignment_and_functions() {
     assert!(res.migrated_content.contains("Cookie::set('theme', 'dark');"));
     assert!(res.migrated_content.contains("Cookie::set('user', $currentUser);"));
     assert!(res.migrated_content.contains("Cookie::set('auth', 'token123');"));
-    assert!(res.migrated_content.contains("Cookie::set('raw', 'val456');"));
+    assert!(res.migrated_content.contains("Response::rawCookie('raw', 'val456');"));
     // Since $_COOKIE was only written to and never read, $_COOKIE = Cookie::get(); is NOT added
     assert!(!res.migrated_content.contains("$_COOKIE = Cookie::get();"));
 }
@@ -309,7 +309,7 @@ fn test_migrate_ignores_comments_and_strings() {
     let input_clean = concat!(
         "// Don't add $_GET here\n",
         "/* Nor $_POST here */\n",
-        "$msg = \"This $_FILES is a string\";\n",
+        "$msg = \"This {$_FILES} is a string\";\n",
         "$msg2 = 'Single quoted $_COOKIE string';\n"
     );
     let res_clean = migrate_source(input_clean, "test.rhp");
@@ -1259,7 +1259,7 @@ fn test_migrate_type_casts_in_comments_and_strings_preserved() {
         "// (int)$x\n",
         "/* (string)$y */\n",
         "$msg = '(float)$z is a string';\n",
-        "$msg2 = \"(bool)$w in double quotes\";\n"
+        "$msg2 = \"(bool){$w} in double quotes\";\n"
     );
     let res = upgrade_php_source(input, "test.php");
     assert!(!res.modified);
@@ -1441,7 +1441,7 @@ fn test_migrate_foreach_to_for_in() {
     assert_eq!(res.foreach_count, 2);
     assert!(res.upgraded_content.contains("for ($name in $users) {"));
     assert!(res.upgraded_content.contains("for ($k => $v in $rows) {"));
-    assert!(res.upgraded_content.contains("\"foreach ($a as $b)\""));
+    assert!(res.upgraded_content.contains("\"foreach ({$a} as {$b})\""));
     assert!(res.upgraded_content.contains("for ($i = 0; $i < 10; $i++) {"));
     assert!(!res.upgraded_content.contains("foreach ($users"));
 }
@@ -1494,7 +1494,7 @@ fn test_migrate_list_preserves_comments_and_strings() {
         "// list($a, $b) = $x;\n",
         "/* list($c, $d) = $y; */\n",
         "$msg = 'list($a, $b) in single quotes';\n",
-        "$str = \"list($c, $d) in double quotes\";\n"
+        "$str = \"list({$c}, {$d}) in double quotes\";\n"
     );
     let res = upgrade_php_source(input, "test.php");
     assert!(!res.modified);
@@ -1569,7 +1569,7 @@ fn test_migrate_error_suppression_function_calls() {
     assert_eq!(res.error_suppress_count, 4);
     let expected = concat!(
         "unlink($file);\n",
-        "$content = file_get_contents($url);\n",
+        "$content = File::getContent($url);\n",
         "mkdir($dir, 0777, true);\n",
         "chmod($path, 0755);\n"
     );
@@ -1812,7 +1812,7 @@ fn test_migrate_var_dump_preserves_strings_and_comments() {
     let input = concat!(
         "// var_dump($x);\n",
         "/* var_export($y); */\n",
-        "$msg = \"calling var_dump($z)\";\n",
+        "$msg = \"calling var_dump({$z})\";\n",
         "$sql = 'SELECT var_export FROM logs';\n"
     );
     let res = upgrade_php_source(input, "test.php");

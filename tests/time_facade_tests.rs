@@ -404,8 +404,8 @@ fn test_date_with_timestamp() {
         assert_eq!(items[0].to_php_string(), "2024-05-20 12:00:00");
         assert_eq!(items[1].to_php_string(), "2024-05-20 12:00:00");
         assert_eq!(items[2].to_php_string(), "2024-05-20");
-        let today_utc = chrono::Utc::now().format("%Y-%m-%d").to_string();
-        assert_eq!(items[3].to_php_string(), today_utc);
+        let today_local = chrono::Local::now().format("%Y-%m-%d").to_string();
+        assert_eq!(items[3].to_php_string(), today_local);
     } else {
         panic!("Expected array, got: {:?}", res);
     }

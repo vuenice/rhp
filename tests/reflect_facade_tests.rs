@@ -147,7 +147,7 @@ fn test_reflect_function_exists_user_functions_and_builtins() {
     assert_eq!(vm.get_main_variable("$strlenExists"), Some(&PhpValue::Bool(true)));
     assert_eq!(vm.get_main_variable("$mergeExists"), Some(&PhpValue::Bool(true)));
     assert_eq!(vm.get_main_variable("$printExists"), Some(&PhpValue::Bool(true)));
-    assert_eq!(vm.get_main_variable("$echoExists"), Some(&PhpValue::Bool(true)));
+    assert_eq!(vm.get_main_variable("$echoExists"), Some(&PhpValue::Bool(false)));
     assert_eq!(vm.get_main_variable("$classExistsFunc"), Some(&PhpValue::Bool(true)));
     assert_eq!(vm.get_main_variable("$funcExistsFunc"), Some(&PhpValue::Bool(true)));
 }

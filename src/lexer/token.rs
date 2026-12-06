@@ -1113,13 +1113,11 @@ impl<'s> Token<'s> {
         }
     }
 
-    /// True when this quote literal contains an unescaped `{$expr}` (no space after `{`).
-    /// Backticks and `b` literals never interpolate.
+    /// True when this double-quoted literal (`"..."` or `"""..."""`) contains an unescaped `{$expr}`
+    /// (no space after `{`). Single-quoted strings, backticks, and `b` literals never interpolate.
     pub fn has_interpolation(&self) -> bool {
         match self {
-            Token::SingleQuotedString(s) | Token::DoubleQuotedString(s) => {
-                has_curly_interpolation_str(s)
-            }
+            Token::DoubleQuotedString(s) => has_curly_interpolation_str(s),
             _ => false,
         }
     }
