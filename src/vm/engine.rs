@@ -1883,6 +1883,39 @@ impl VM {
                     }
                 }
 
+                OpCode::AssertContract { reg, contract_const } => {
+                    let expected_ct = {
+                        let chunk = self.chunk_for_func(func_id);
+                        match chunk.get_constant(contract_const) {
+                            Some(Constant::Contract(ct)) => ct.clone(),
+                            _ => {
+                                return Err(self.make_error(
+                                    RuntimeErrorKind::InvalidConstantIndex {
+                                        index: contract_const.0,
+                                    },
+                                    span,
+                                ))
+                            }
+                        }
+                    };
+
+                    let actual_val = &self.registers[base_reg + reg.index()];
+                    if !self.matches_contract_type(actual_val, &expected_ct) {
+                        return Err(self.make_error(
+                            RuntimeErrorKind::TypeContractViolation {
+                                expected: RhpType::Mixed,
+                                actual: format!(
+                                    "{} (expected contract {})",
+                                    self.runtime_type_label(actual_val),
+                                    expected_ct
+                                ),
+                                value_preview: format!("{:?}", actual_val),
+                            },
+                            span,
+                        ));
+                    }
+                }
+
                 // -----------------------------------------------------------------
                 // 3. Control Flow & Linear Branching
                 // -----------------------------------------------------------------
@@ -12047,6 +12080,89 @@ impl VM {
         None
     }
 
+    fn matches_contract_type(
+        &self,
+        val: &PhpValue,
+        ct: &crate::type_system::contracts::ContractTypeInfo,
+    ) -> bool {
+        ct.members
+            .iter()
+            .any(|atom| self.matches_contract_atom(val, atom))
+    }
+
+    fn matches_contract_atom(
+        &self,
+        val: &PhpValue,
+        atom: &crate::type_system::contracts::ContractAtomInfo,
+    ) -> bool {
+        use crate::type_system::contracts::{sized_int_bounds, ContractAtomInfo};
+        match atom {
+            ContractAtomInfo::SizedScalar(s) => {
+                if s.is_int() {
+                    if let PhpValue::Int(n) = val {
+                        if let Some((min, max)) = sized_int_bounds(*s) {
+                            return (*n as i128) >= min && (*n as i128) <= max;
+                        }
+                        return true;
+                    }
+                    false
+                } else {
+                    matches!(val, PhpValue::Float(_) | PhpValue::Int(_))
+                }
+            }
+            ContractAtomInfo::Int => matches!(val, PhpValue::Int(_)),
+            ContractAtomInfo::Float => matches!(val, PhpValue::Float(_) | PhpValue::Int(_)),
+            ContractAtomInfo::String => matches!(val, PhpValue::String(_)),
+            ContractAtomInfo::Bool => matches!(val, PhpValue::Bool(_)),
+            ContractAtomInfo::Null => matches!(val, PhpValue::Null),
+            ContractAtomInfo::Void => matches!(val, PhpValue::Null),
+            ContractAtomInfo::Array => matches!(
+                val,
+                PhpValue::EmptyArray
+                    | PhpValue::Array(_)
+                    | PhpValue::List(_)
+                    | PhpValue::Dict(_)
+                    | PhpValue::HashMap(_)
+            ),
+            ContractAtomInfo::List(inner) => match val {
+                PhpValue::EmptyArray => true,
+                PhpValue::List(l) => l
+                    .borrow()
+                    .iter()
+                    .all(|elem| self.matches_contract_type(elem, inner)),
+                PhpValue::Array(arr) => arr
+                    .borrow()
+                    .iter()
+                    .all(|elem| self.matches_contract_type(elem, inner)),
+                _ => false,
+            },
+            ContractAtomInfo::Map(k_ty, v_ty) => match val {
+                PhpValue::EmptyArray => true,
+                PhpValue::Dict(d) => d.borrow().iter().all(|(k, v)| {
+                    let key_val = PhpValue::String(std::rc::Rc::from(k.as_str()));
+                    self.matches_contract_type(&key_val, k_ty)
+                        && self.matches_contract_type(v, v_ty)
+                }),
+                PhpValue::HashMap(hm) => hm
+                    .borrow()
+                    .iter()
+                    .all(|(k, v)| {
+                        self.matches_contract_type(k, k_ty) && self.matches_contract_type(v, v_ty)
+                    }),
+                _ => false,
+            },
+            ContractAtomInfo::Class(target_cls) => match val {
+                PhpValue::Object(obj) => {
+                    self.is_class_instance_of(&obj.borrow().class_name, target_cls)
+                }
+                PhpValue::SharedObject(obj) => {
+                    self.is_class_instance_of(&obj.class_name, target_cls)
+                }
+                _ => false,
+            },
+        }
+    }
+
     fn is_class_instance_of(&self, actual_cls: &str, target_cls: &str) -> bool {
         let actual_clean = actual_cls.strip_prefix('\\').unwrap_or(actual_cls);
         let target_clean = target_cls.strip_prefix('\\').unwrap_or(target_cls);
@@ -12528,6 +12644,7 @@ impl VM {
             Constant::String(s) => PhpValue::string(s.clone()),
             Constant::Bytes(b) => PhpValue::bytes(b.clone()),
             Constant::Type(ty) => PhpValue::string(ty.to_string()),
+            Constant::Contract(ct) => PhpValue::string(ct.to_string()),
         }
     }
 

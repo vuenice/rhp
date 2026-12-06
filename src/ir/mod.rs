@@ -130,6 +130,8 @@ pub struct CompiledFunction {
     pub visibility: Visibility,
     pub enclosing_class: Option<String>,
     pub declaring_class_id: Option<ClassId>,
+    pub no_unwind: bool,
+    pub contract: Option<crate::type_system::contracts::ContractInfo>,
     pub chunk: BytecodeChunk,
     pub span: Span,
 }

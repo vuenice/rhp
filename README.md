@@ -15,15 +15,53 @@
 
 ---
 
-## What is RHP?
+## Why RHP?
 
-**RHP** is a statically typed, compiled programming language built with the power and safety of **Rust** and the intuitive, developer-friendly syntax of **PHP**.
+The world needs a programming language that combines the best traits of modern ecosystems without the usual compromises:
+
+* **Easy to understand** like **Python**
+* **Easy to code review** like **JavaScript**
+* **Agent-ready formatted errors & warnings** like **Zero** (structured JSON diagnostics for AI coding assistants)
+* **Fast, persistent runtime** like **Swoole**
+* **Type-safe** like **TypeScript**
+* **Memory-safe** like **Rust** (zero-GC, deterministic RAII)
+* **Synchronous by default** like **PHP**
+
+---
+
+## How is RHP Different?
+
+### Mandatory, Intent-Aware Linter
+RHP comes with a **mandatory linter** that doesn't just complain—it adds types based on your **intention**.
+
+Write a familiar PHP-style array, and the linter analyzes how you use it to declare the right data structure automatically:
+* Sequential collection → `list`
+* Fixed-length heterogeneous values → `tuple`
+* Ordered key-value pairs → `dict`
+* Arbitrary key lookup map → `hashMap`
+
+```php
+// You write:
+$users = ["Alice", "Bob"];
+$config = ["host" => "127.0.0.1", "port" => 8080];
+$pair = [200, "OK"];
+
+// RHP's linter infers your intent and declares:
+list $users = ["Alice", "Bob"];
+dict $config = ["host" => "127.0.0.1", "port" => 8080];
+tuple $pair = (200, "OK");
+```
+
+And if you are using **AI** to write code, you don't have to worry about manual type boilerplate anyway—between the intent-aware linter and structured JSON diagnostics, RHP handles it for you.
+
+### Always on the Latest Version (Deterministic Migrations)
+RHP is committed to keeping your project **always on the latest version**. Whenever we introduce a language or standard-library change, we ship a **deterministic `rhp migrate` command** to automatically and safely transform your codebase.
 
 ---
 
 ## What is the Goal?
 
-* **Type Safety & Reliability:** Bring robust static typing and compiler guarantees to PHP applications, drastically reducing runtime bugs.
+* **Type Safety & Reliability:** Bring robust static typing and compiler guarantees to PHP-family applications, drastically reducing runtime bugs.
 * **Clean Code & Built-in Tooling:** Enforce clean, standardized code through an inbuilt linter, type-checker, and auto-formatter.
 * **First-Class AI Support:** All linting, compiler diagnostics, and runtime errors can be emitted in structured **JSON format**, enabling AI coding assistants to analyze issues and make accurate code corrections using fewer tokens.
 * **High Concurrency Without Leaks:** While we do not make premature claims on speed today, in the very near future RHP will obtain **Swoole-like speed** without state and memory leaks across requests.

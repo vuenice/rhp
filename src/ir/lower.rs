@@ -62,6 +62,10 @@ struct ChunkBuilder {
     enclosing_class: Option<String>,
     /// Pre-populated variable type inferences from the `TypeChecker` (if available).
     inferred_var_types: HashMap<String, RhpType>,
+    /// Optional `#returns` contract type for the enclosing function/method.
+    return_contract: Option<crate::type_system::contracts::ContractTypeInfo>,
+    /// Active `#var` contracts for local variables in this scope.
+    var_contracts: HashMap<String, crate::type_system::contracts::ContractTypeInfo>,
 }
 
 impl ChunkBuilder {
@@ -82,6 +86,8 @@ impl ChunkBuilder {
             expected_return_type,
             enclosing_class,
             inferred_var_types,
+            return_contract: None,
+            var_contracts: HashMap::new(),
         }
     }
 
@@ -232,6 +238,15 @@ impl ChunkBuilder {
         self.type_pool.insert(rhp_type, id);
         id
     }
+
+    fn intern_contract(
+        &mut self,
+        contract_type: crate::type_system::contracts::ContractTypeInfo,
+    ) -> ConstantId {
+        let id = ConstantId(self.chunk.constants.len() as u32);
+        self.chunk.constants.push(Constant::Contract(contract_type));
+        id
+    }
 }
 
 /// AST-to-Bytecode Intermediate Representation (IR) Lowering Compiler.
@@ -247,6 +262,8 @@ pub struct IrLowerer<'a> {
     escaped_classes: HashSet<String>,
     /// Empty array literals whose later local writes resolve to a list or dict.
     empty_promotions: HashMap<(usize, usize, usize), IrCollectionKind>,
+    /// Whether to emit runtime `AssertContract` guards (always true in debug builds; configurable in release).
+    pub emit_contract_guards: bool,
 }
 
 impl<'a> IrLowerer<'a> {
@@ -259,7 +276,14 @@ impl<'a> IrLowerer<'a> {
             synthetic_counter: 0,
             escaped_classes: HashSet::new(),
             empty_promotions: HashMap::new(),
+            emit_contract_guards: cfg!(debug_assertions),
         }
+    }
+
+    /// Configure whether runtime `AssertContract` boundary guards are emitted.
+    pub fn with_contract_guards(mut self, enabled: bool) -> Self {
+        self.emit_contract_guards = enabled;
+        self
     }
 
     /// Construct a new [`IrLowerer`] seeded with an existing parent [`IrModule`].
@@ -272,6 +296,7 @@ impl<'a> IrLowerer<'a> {
             synthetic_counter: 0,
             escaped_classes: HashSet::new(),
             empty_promotions: HashMap::new(),
+            emit_contract_guards: cfg!(debug_assertions),
         }
     }
 
@@ -483,6 +508,7 @@ impl<'a> IrLowerer<'a> {
                 var,
                 type_hint,
                 init,
+                contract,
             } => {
                 let locked_ty = type_hint
                     .as_ref()
@@ -537,6 +563,22 @@ impl<'a> IrLowerer<'a> {
                     if !matches!(ty, RhpType::Mixed | RhpType::Dynamic) {
                         let type_const = b.intern_type(ty);
                         b.emit(OpCode::AssertType { reg, type_const }, stmt.span);
+                    }
+                }
+
+                if let Some(c) = contract {
+                    if let Some(dir) = c.directives.first() {
+                        if let crate::ast::contract::ContractDirectiveKind::Var { ty, .. } = &dir.kind {
+                            let c_ty_info = crate::type_system::contracts::ContractTypeInfo::from_ast(
+                                ty,
+                                &|name| self.resolve_class_name(name, b.enclosing_class.as_deref()),
+                            );
+                            b.var_contracts.insert(normalize_var_name(var.name), c_ty_info.clone());
+                            if self.emit_contract_guards {
+                                let contract_const = b.intern_contract(c_ty_info);
+                                b.emit(OpCode::AssertContract { reg, contract_const }, dir.span);
+                            }
+                        }
                     }
                 }
 
@@ -913,6 +955,18 @@ impl<'a> IrLowerer<'a> {
                             );
                         }
                     }
+                    if let Some(ref ret_c) = b.return_contract.clone() {
+                        if self.emit_contract_guards {
+                            let contract_const = b.intern_contract(ret_c.clone());
+                            b.emit(
+                                OpCode::AssertContract {
+                                    reg: ret_reg,
+                                    contract_const,
+                                },
+                                stmt.span,
+                            );
+                        }
+                    }
                     b.emit(
                         OpCode::Return {
                             value: Some(ret_reg),
@@ -1220,6 +1274,8 @@ impl<'a> IrLowerer<'a> {
                     visibility: Visibility::Public,
                     enclosing_class: b.enclosing_class.clone(),
                     declaring_class_id: None,
+                    no_unwind: false,
+                    contract: None,
                     chunk: defer_builder.chunk,
                     span: stmt.span,
                 });
@@ -3675,6 +3731,19 @@ impl<'a> IrLowerer<'a> {
             body_inferences,
         );
 
+        let contract_info = func.contract.as_ref().map(|c| {
+            crate::type_system::contracts::ContractInfo::from_ast(c, &|name| {
+                self.resolve_class_name(name, enclosing_class.as_deref())
+            })
+        });
+        let no_unwind = matches!(
+            contract_info.as_ref().and_then(|c| c.throws.as_ref()),
+            Some(crate::type_system::contracts::ContractThrowsInfo::None(_))
+        );
+        if let Some(ref c_info) = contract_info {
+            fb.return_contract = c_info.returns.as_ref().map(|(ty, _)| ty.clone());
+        }
+
         // For instance methods, reserve register `r0` for `$this`
         let mut this_reg_opt = None;
         if let Some(ref cls_name) = enclosing_class {
@@ -3722,7 +3791,7 @@ impl<'a> IrLowerer<'a> {
 
         if let Some(ref body_stmts) = func.body {
             // 1. Emit default parameter initialization prologue
-            for (param_ast, compiled_param) in func.params.iter().zip(compiled_params.iter()) {
+            for (idx, (param_ast, compiled_param)) in func.params.iter().zip(compiled_params.iter()).enumerate() {
                 if let Some(ref def_expr) = param_ast.default_value {
                     let skip_jmp = fb.emit(
                         OpCode::JumpIfNotNull {
@@ -3746,6 +3815,22 @@ impl<'a> IrLowerer<'a> {
                         },
                         param_ast.span,
                     );
+                }
+
+                // 2b. Emit `#param` contract guard if enabled
+                if self.emit_contract_guards {
+                    if let Some(ref c_info) = contract_info {
+                        if let Some(c_param) = c_info.params.get(idx) {
+                            let contract_const = fb.intern_contract(c_param.ty.clone());
+                            fb.emit(
+                                OpCode::AssertContract {
+                                    reg: compiled_param.reg,
+                                    contract_const,
+                                },
+                                c_param.span,
+                            );
+                        }
+                    }
                 }
 
                 // 3. Constructor property promotion (`public readonly int $id` in `__construct`)
@@ -3801,6 +3886,8 @@ impl<'a> IrLowerer<'a> {
             visibility,
             enclosing_class,
             declaring_class_id: None,
+            no_unwind,
+            contract: contract_info,
             chunk: fb.chunk,
             span: func.span,
         });
@@ -3969,6 +4056,8 @@ impl<'a> IrLowerer<'a> {
             visibility: Visibility::Public,
             enclosing_class: parent.enclosing_class.clone(),
             declaring_class_id: None,
+            no_unwind: false,
+            contract: None,
             chunk: fb.chunk,
             span,
         });
@@ -4107,6 +4196,8 @@ impl<'a> IrLowerer<'a> {
                 parent.enclosing_class.clone()
             },
             declaring_class_id: None,
+            no_unwind: false,
+            contract: None,
             chunk: fb.chunk,
             span,
         });

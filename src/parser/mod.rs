@@ -1,4 +1,5 @@
 pub mod combinator;
+pub mod contract;
 pub mod error;
 pub mod pratt;
 pub mod stmt;

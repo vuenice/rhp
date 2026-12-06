@@ -27,7 +27,11 @@ impl TypeError {
 
 impl fmt::Display for TypeError {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
-        write!(f, "Type error at {}: {}", self.span, self.kind)
+        write!(f, "Type error at {}: {}", self.span, self.kind)?;
+        if let Some((sec_span, ref sec_msg)) = self.secondary_label {
+            write!(f, " (see {} at line {})", sec_msg, sec_span.line)?;
+        }
+        Ok(())
     }
 }
 
@@ -448,6 +452,12 @@ pub enum TypeErrorKind {
     StringCallbackForbidden {
         function_name: String,
         callback_name: String,
+    },
+
+    #[error("Contract Error [{rule}]: {message}")]
+    ContractViolation {
+        rule: String,
+        message: String,
     },
 
     #[error("TypeError: {message}")]

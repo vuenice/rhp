@@ -1,9 +1,51 @@
 ---
 // WhyRhp.astro
+const traits = [
+  { label: "Easy to read", like: "Python" },
+  { label: "Easy to review", like: "JavaScript" },
+  { label: "Agent diagnostics", like: "Zero" },
+  { label: "Fast runtime", like: "Swoole" },
+  { label: "Type-safe", like: "TypeScript" },
+  { label: "Memory-safe", like: "Rust" },
+  { label: "Synchronous", like: "PHP" },
+];
+
 const features = [
   {
-    title: "Persistent Parent Architecture",
-    description: "Eliminates PHP-FPM's per-request bootstrap overhead. Your application code, routing, and framework state are compiled once into immutable Arc<EngineState>.",
+    title: "Mandatory Intent-Aware Linter",
+    description: "Write a familiar PHP-style array and RHP's mandatory linter infers your intent—declaring it as a list, tuple, dict, or hashMap automatically. Using AI? You don't have to do anything anyway.",
+    badge: "Auto-Typed by Intent",
+    code: `// You write a PHP-style array:
+$users = ['Alice', 'Bob'];
+$pair  = [200, 'OK'];
+
+// Linter infers your intent:
+list  $users = ['Alice', 'Bob'];
+tuple $pair  = (200, 'OK');`
+  },
+  {
+    title: "Deterministic Version Migrations",
+    description: "RHP is committed to keeping your project always on the latest version. Whenever we ship a language or syntax change, we provide a deterministic migrate command to update your code.",
+    badge: "Always Latest Version",
+    code: `// Upgrade your codebase deterministically
+rhp migrate
+
+// Check & format everything in one pass
+rhp lint .`
+  },
+  {
+    title: "Agent-Ready Formatted Diagnostics",
+    description: "Returns structured, formatted errors and warnings built for AI agents like Zero—enabling coding assistants to parse, reason, and fix issues with minimal token overhead.",
+    badge: "JSON Diagnostics",
+    code: `// Machine-readable errors & warnings
+rhp check --format=json
+
+// { "code": "E0401", "hint": "Use dict",
+//   "line": 12, "fixable": true }`
+  },
+  {
+    title: "Fast Persistent Runtime",
+    description: "Swoole-class throughput without per-request bootstrap overhead. Your application code, routing, and framework state are compiled once into immutable Arc<EngineState>.",
     badge: "0ms Per-Request Re-parse",
     code: `// Bootstrapped once in Parent Process
 shared class AppEngine {
@@ -13,37 +55,18 @@ shared class AppEngine {
 }`
   },
   {
-    title: "Native Rust Collection Subtypes",
-    description: "Standard arrays map directly to high-performance Rust heap structures with Copy-On-Write (COW) semantics and CPU cache locality.",
-    badge: "Cache-Friendly Heap",
-    code: `// Explicit Rust collection subtypes
-list $nums = Arr::list([1, 2, 3]);
-dict $user = Arr::dict(['name' => 'Alice']);
-set  $tags = Arr::set(['fast', 'rust']);`
-  },
-  {
-    title: "Tokio Async Concurrency & Fibers",
-    description: "Synchronous by default on local fibers, but non-blocking when needed. Run background tasks or parallel queries with Dart-inspired Futures.",
+    title: "Synchronous First, Async When Needed",
+    description: "Synchronous by default like PHP so business logic stays easy to read and code-review, with non-blocking Tokio fibers and Futures when you need parallel I/O.",
     badge: "Tokio Thread Pool",
-    code: `// Parallel queries evaluated cleanly
+    code: `// Synchronous flow, parallel when needed
 [$orders, $stats] = Future::wait([
     fn() => DB::table('orders')->recent(),
     fn() => HTTP::get('https://analytics')->json()
 ]);`
   },
   {
-    title: "Dual-Engine Execution Strategy",
-    description: "Tree-walking AST interpreter for sub-millisecond dev cold starts and hot-reload. Lowers to Register Bytecode VM with Cranelift JIT in production.",
-    badge: "Dev & Prod Engines",
-    code: `// Development (picks index.rhp in pwd)
-rhp run dev
-
-// Production (specify target via --file)
-rhp run build --file="/your-path/index.rhp"`
-  },
-  {
-    title: "Zero-GC Deterministic RAII",
-    description: "No stop-the-world garbage collection sweeps or pause times. Request memory is deallocated in O(1) time via bump arena resets.",
+    title: "Type-Safe & Memory-Safe (Zero-GC)",
+    description: "Type-safe like TypeScript and memory-safe like Rust. No stop-the-world garbage collection pauses—request memory is reclaimed in O(1) time via deterministic RAII.",
     badge: "0.0ms GC Pause Time",
     code: `// Bump arena reclaimed in O(1)
 Memory::scope(function() {
@@ -51,14 +74,6 @@ Memory::scope(function() {
     // Drops instantly on return
 });
 print(Memory::gcPauseMs()); // 0.0`
-  },
-  {
-    title: "AST-Guided Lint & Auto-Typing",
-    description: "Integrated toolchain inspired by Mago. Formats code to 4-space standard, automatically infers variable type hints, and normalizes casing.",
-    badge: "Built-in Toolchain",
-    code: `// Before: $fullName = 'alice';
-// After 'rhp run lint':
-string $full_name = 'alice';`
   }
 ];
 ---
@@ -67,16 +82,25 @@ string $full_name = 'alice';`
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
     
     <!-- Section Header -->
-    <div class="text-center max-w-3xl mx-auto mb-16 space-y-4">
+    <div class="text-center max-w-4xl mx-auto mb-16 space-y-5">
       <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-brand-500/10 text-brand-500 border border-brand-500/20">
-        Engine Fundamentals
+        Why RHP &amp; How It's Different
       </div>
       <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-        Why RHP? Built from the ground up in Rust
+        Why RHP? The Best of Every World
       </h2>
-      <p class="text-base sm:text-lg text-slate-600 dark:text-slate-400">
-        Solve the core scalability and architectural limits of traditional dynamic runtimes without sacrificing developer velocity.
+      <p class="text-base sm:text-lg text-slate-600 dark:text-slate-400 leading-relaxed">
+        The world needs a programming language that is easy to understand like <strong class="text-slate-900 dark:text-slate-200">Python</strong>, easy to code review like <strong class="text-slate-900 dark:text-slate-200">JavaScript</strong>, returns formatted errors and warnings for agents like <strong class="text-slate-900 dark:text-slate-200">Zero</strong>, has a fast runtime like <strong class="text-slate-900 dark:text-slate-200">Swoole</strong>, is type-safe like <strong class="text-slate-900 dark:text-slate-200">TypeScript</strong>, memory-safe like <strong class="text-slate-900 dark:text-slate-200">Rust</strong>, and synchronous like <strong class="text-slate-900 dark:text-slate-200">PHP</strong>.
       </p>
+      <div class="flex flex-wrap items-center justify-center gap-2 pt-2">
+        {traits.map((t) => (
+          <span class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-medium bg-white dark:bg-[#0D121C] border border-slate-200 dark:border-slate-800 text-slate-600 dark:text-slate-300 shadow-xs">
+            <span>{t.label}</span>
+            <span class="text-slate-400 dark:text-slate-500">like</span>
+            <span class="font-semibold text-brand-600 dark:text-brand-400">{t.like}</span>
+          </span>
+        ))}
+      </div>
     </div>
 
     <!-- 6 Feature Cards Grid -->
