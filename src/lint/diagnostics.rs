@@ -109,6 +109,7 @@ fn collect_declaration_diagnostics(stmts: &[Stmt<'_>], file_name: &str, issues: 
                 var,
                 type_hint: Some(hint),
                 init: Some(init_expr),
+                ..
             } => {
                 // Check if the typed variable declaration has a mismatched initial value
                 if let Err((expected, found)) = check_expr_assignable_to_hint(init_expr, hint, None) {
@@ -468,7 +469,7 @@ impl<'a> DivisionIntoIntVisitor<'a> {
 impl<'a, 's> AstVisitor<'s> for DivisionIntoIntVisitor<'a> {
     fn visit_stmt(&mut self, stmt: &Stmt<'s>) {
         match &stmt.kind {
-            StmtKind::VarDecl { var, type_hint, init } => {
+            StmtKind::VarDecl { var, type_hint, init, .. } => {
                 if let Some(hint) = type_hint {
                     if hint_is_int(hint) {
                         if let Some(init_expr) = init {
@@ -906,6 +907,7 @@ pub fn type_error_to_code(kind: &TypeErrorKind) -> &'static str {
         TypeErrorKind::DictPropertyAccessForbidden { .. } => "dict-property-access-forbidden",
         TypeErrorKind::DynamicCallForbidden => "dynamic-call-forbidden",
         TypeErrorKind::StringCallbackForbidden { .. } => "string-callback-forbidden",
+        TypeErrorKind::ContractViolation { .. } => "contract-violation",
         TypeErrorKind::Custom { .. } => "type-error",
     }
 }
@@ -1085,7 +1087,7 @@ fn collect_scope_undetermined_variables(
     // Pass 1: Identify typed variables and dict variables in this scope
     for stmt in stmts {
         match &stmt.kind {
-            StmtKind::VarDecl { var, type_hint, init } => {
+            StmtKind::VarDecl { var, type_hint, init, .. } => {
                 let name = var.name.to_string();
                 if let Some(hint) = type_hint {
                     typed_vars.insert(name.clone());

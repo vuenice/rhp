@@ -45,6 +45,48 @@ impl<'s> CombinatorStream<'s> {
             return self.parse_declaration_with_attributes(attributes, start_span);
         }
 
+        // 3a. Contract directives preceding functions or local variable declarations
+        if let Some(contract) = self.parse_optional_contract()? {
+            if !contract.vars().is_empty() {
+                // Local `#var` contract must be immediately followed by `$var: type [= expr];`
+                if let Some(tok) = self.peek() {
+                    if matches!(tok.token, Token::Variable(_))
+                        && self.peek_nth(1).map(|t| &t.token) == Some(&Token::Colon)
+                    {
+                        let var = self.expect_variable()?;
+                        self.expect(Token::Colon)?;
+                        let type_hint = self.parse_type_hint()?;
+                        let init = if self.matches(&Token::Assign) {
+                            Some(self.parse_expr_lowest()?)
+                        } else {
+                            None
+                        };
+                        self.expect_statement_terminator()?;
+                        let end_span = init
+                            .as_ref()
+                            .map(|e| e.span)
+                            .unwrap_or(type_hint.span);
+                        return Ok(Stmt::new(
+                            StmtKind::VarDecl {
+                                var,
+                                type_hint: Some(type_hint),
+                                init,
+                                contract: Some(contract),
+                            },
+                            start_span.merge(end_span),
+                        ));
+                    }
+                }
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "`#var` contract must be immediately followed by a typed local variable declaration (`$name: type = ...;`).".to_string(),
+                    },
+                    contract.span,
+                ));
+            }
+            return self.parse_declaration_with_contract(Vec::new(), Some(contract), start_span);
+        }
+
         // 3b. Disallow template directives in RHP source code
         if self.check(&Token::At) {
             let at_span = self.current_span();
@@ -141,6 +183,7 @@ impl<'s> CombinatorStream<'s> {
                         var,
                         type_hint: Some(type_hint),
                         init,
+                        contract: None,
                     },
                     start_span.merge(end_span),
                 ));
@@ -965,6 +1008,27 @@ impl<'s> CombinatorStream<'s> {
         attributes: Vec<Attribute<'s>>,
         start_span: Span,
     ) -> Result<Stmt<'s>, ParseError> {
+        let contract = self.parse_optional_contract()?;
+        if let Some(ref c) = contract {
+            if !c.vars().is_empty() {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "`#var` contract is only valid immediately above a local variable declaration.".to_string(),
+                    },
+                    c.span,
+                ));
+            }
+        }
+        self.parse_declaration_with_contract(attributes, contract, start_span)
+    }
+
+    /// Parse declarations that may carry attribute annotations and/or a contract.
+    fn parse_declaration_with_contract(
+        &mut self,
+        attributes: Vec<Attribute<'s>>,
+        contract: Option<crate::ast::contract::Contract<'s>>,
+        start_span: Span,
+    ) -> Result<Stmt<'s>, ParseError> {
         let is_async = self.matches(&Token::Async);
 
         // Standalone Function
@@ -990,6 +1054,7 @@ impl<'s> CombinatorStream<'s> {
                 StmtKind::FunctionDecl(FunctionDecl {
                     span,
                     attributes,
+                    contract,
                     is_async,
                     name,
                     params,
@@ -997,6 +1062,15 @@ impl<'s> CombinatorStream<'s> {
                     body,
                 }),
                 span,
+            ));
+        }
+
+        if let Some(c) = contract {
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: "Function contract (`#param`, `#returns`, `#throws`) must be immediately followed by a function or method declaration.".to_string(),
+                },
+                c.span,
             ));
         }
 
@@ -1257,6 +1331,17 @@ impl<'s> CombinatorStream<'s> {
     pub fn parse_class_member(&mut self) -> Result<ClassMember<'s>, ParseError> {
         let start_span = self.current_span();
         let attributes = self.parse_attributes()?;
+        let contract = self.parse_optional_contract()?;
+        if let Some(ref c) = contract {
+            if !c.vars().is_empty() {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "`#var` contract is only valid immediately above a local variable declaration.".to_string(),
+                    },
+                    c.span,
+                ));
+            }
+        }
 
         // Trait use statement inside class or trait
         if self.matches(&Token::Use) {
@@ -1450,6 +1535,7 @@ impl<'s> CombinatorStream<'s> {
                     function: FunctionDecl {
                         span,
                         attributes,
+                        contract,
                         is_async,
                         name,
                         params,
@@ -1458,6 +1544,15 @@ impl<'s> CombinatorStream<'s> {
                     },
                 }),
             });
+        }
+
+        if let Some(c) = contract {
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: "Method contract (`#param`, `#returns`, `#throws`) must be immediately followed by a method declaration.".to_string(),
+                },
+                c.span,
+            ));
         }
 
         // Property member `[visibility] [static] [readonly] $name[: type] [= default];`

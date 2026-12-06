@@ -463,7 +463,7 @@ fn collect_scope_edits(
     // Pass 1: Identify all variable declarations and assignments in this scope
     for stmt in stmts {
         match &stmt.kind {
-            StmtKind::VarDecl { var, type_hint, init } => {
+            StmtKind::VarDecl { var, type_hint, init, .. } => {
                 let var_name = var.name.to_string();
                 if type_hint.is_some() {
                     // Already typed: DO NOT change it!

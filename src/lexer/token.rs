@@ -55,6 +55,14 @@ fn err_invalid_variable<'s>(_lex: &mut Lexer<'s, Token<'s>>) -> Result<(), LexEr
     ))
 }
 
+fn err_unknown_contract_directive<'s>(lex: &mut Lexer<'s, Token<'s>>) -> Result<(), LexError> {
+    let slice = lex.slice();
+    Err(LexError::UnknownContractDirective(format!(
+        "Unknown contract directive '{}'. Valid `#` directives are `#param`, `#returns`, `#throws`, `#var`, or `#[...]` attributes (`#` is not a comment in RHP; use `//` for comments).",
+        slice
+    )))
+}
+
 /// Scan a `"""` or `b"""` literal. The opener is already consumed.
 /// A backslash escapes the next byte, so `\"` does not count toward the closer.
 fn lex_triple_quote<'s>(lex: &mut Lexer<'s, Token<'s>>) -> Result<&'s str, LexError> {
@@ -639,6 +647,21 @@ pub enum Token<'s> {
     #[token("#[")]
     AttributeStart,
 
+    #[token("#param")]
+    ContractParam,
+
+    #[token("#returns")]
+    ContractReturns,
+
+    #[token("#throws")]
+    ContractThrows,
+
+    #[token("#var")]
+    ContractVar,
+
+    #[regex(r"#[a-zA-Z0-9_]*", err_unknown_contract_directive)]
+    UnknownContractDirective,
+
     // -------------------------------------------------------------------------
     // Single-Character Operators & Delimiters
     // -------------------------------------------------------------------------
@@ -872,6 +895,11 @@ impl<'s> Token<'s> {
             Token::PlusPlus => "++",
             Token::MinusMinus => "--",
             Token::AttributeStart => "#[",
+            Token::ContractParam => "#param",
+            Token::ContractReturns => "#returns",
+            Token::ContractThrows => "#throws",
+            Token::ContractVar => "#var",
+            Token::UnknownContractDirective => "#...",
             Token::Plus => "+",
             Token::Minus => "-",
             Token::Star => "*",

@@ -134,6 +134,9 @@ fn main() {
         "check" => {
             handle_run_check(&args[2..]);
         }
+        "contracts" => {
+            handle_run_contracts(&args[2..]);
+        }
         "explain" => {
             handle_run_explain(&args[2..]);
         }
@@ -501,6 +504,30 @@ fn handle_run_check(sub_args: &[String]) {
             let d = DiagnosticBuilder::internal_error(target_path, msg);
             emitter.emit(d);
             process::exit(2);
+        }
+    }
+}
+
+fn handle_run_contracts(args: &[String]) {
+    if args.is_empty() || args.iter().any(|a| a == "--help" || a == "-h") {
+        println!("USAGE:\n    rhp contracts <FILE>\n\nDumps all parsed `#` contracts from <FILE> as JSON for LSP, linter, and AI tooling.");
+        return;
+    }
+    let file_path = &args[0];
+    let source = match std::fs::read_to_string(file_path) {
+        Ok(s) => s,
+        Err(e) => {
+            eprintln!("Error reading '{}': {}", file_path, e);
+            process::exit(1);
+        }
+    };
+    match rhp::parser::Parser::from_source_with_path(&source, file_path, 0)
+        .and_then(|mut p| p.parse_program())
+    {
+        Ok(prog) => println!("{}", prog.contracts_to_json()),
+        Err(e) => {
+            eprintln!("Parse error: {}", e);
+            process::exit(1);
         }
     }
 }

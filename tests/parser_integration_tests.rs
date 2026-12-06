@@ -402,7 +402,7 @@ fn test_typed_variable_declarations() {
     assert_eq!(program.statements.len(), 4);
 
     match &program.statements[0].kind {
-        StmtKind::VarDecl { var, type_hint, init } => {
+        StmtKind::VarDecl { var, type_hint, init, .. } => {
             assert_eq!(var.name, "$x");
             assert_eq!(type_hint.as_ref().unwrap().simple_name(), Some("int"));
             assert!(init.is_some());
@@ -411,7 +411,7 @@ fn test_typed_variable_declarations() {
     }
 
     match &program.statements[3].kind {
-        StmtKind::VarDecl { var, type_hint, init } => {
+        StmtKind::VarDecl { var, type_hint, init, .. } => {
             assert_eq!(var.name, "$flag");
             assert_eq!(type_hint.as_ref().unwrap().simple_name(), Some("bool"));
             assert!(init.is_none());
