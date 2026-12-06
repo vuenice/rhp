@@ -24,6 +24,9 @@ pub enum LexError {
 
     #[error("{0}")]
     InvalidVariableIdentifier(String),
+
+    #[error("{0}")]
+    UnknownContractDirective(String),
 }
 
 /// A lexical error bundled with its source span for precise diagnostics.

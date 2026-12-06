@@ -92,6 +92,8 @@ struct CallableContext {
     return_type: RhpType,
     enclosing_class: Option<String>,
     is_constructor: bool,
+    throws_contract: Option<crate::type_system::contracts::ContractThrowsInfo>,
+    catch_stack: Vec<Vec<String>>,
 }
 
 /// RHP Medium/Gradual Type Checker.
@@ -131,6 +133,7 @@ impl TypeChecker {
         self.collect_declarations(&program.statements)?;
         self.compose_and_validate_traits()?;
         self.validate_hierarchy_contracts()?;
+        self.validate_all_contracts()?;
 
         self.current_namespace = None;
         self.use_aliases.clear();
@@ -693,6 +696,12 @@ impl TypeChecker {
             }
         };
 
+        let contract = func.contract.as_ref().map(|c| {
+            crate::type_system::contracts::ContractInfo::from_ast(c, &|name| {
+                self.resolve_class_name(name, None)
+            })
+        });
+
         Ok(FunctionSignature {
             name: func.name.name.to_string(),
             params: param_sigs,
@@ -704,6 +713,7 @@ impl TypeChecker {
             is_override,
             visibility,
             span: func.span,
+            contract,
         })
     }
 
@@ -887,6 +897,7 @@ impl TypeChecker {
                     is_override: false,
                     visibility: Visibility::Public,
                     span: enm.span,
+                    contract: None,
                 },
             );
         }
@@ -914,6 +925,7 @@ impl TypeChecker {
                         is_override: false,
                         visibility: Visibility::Public,
                         span: enm.span,
+                        contract: None,
                     },
                 );
             }
@@ -938,6 +950,7 @@ impl TypeChecker {
                         is_override: false,
                         visibility: Visibility::Public,
                         span: enm.span,
+                        contract: None,
                     },
                 );
             }
@@ -1900,6 +1913,434 @@ impl TypeChecker {
             });
         }
 
+        self.verify_contract_compatibility(child_sig, contract_sig, class_name, contract_owner, is_interface)?;
+
+        Ok(())
+    }
+
+    /// Rule 7: Verify interface/override contract variance:
+    /// - params contravariant or equal (`iface_param <: impl_param`)
+    /// - return covariant or equal (`impl_ret <: iface_ret`)
+    /// - `#throws` a subset (`impl_throws ⊆ iface_throws`)
+    fn verify_contract_compatibility(
+        &self,
+        child_sig: &FunctionSignature,
+        contract_sig: &FunctionSignature,
+        class_name: &str,
+        contract_owner: &str,
+        is_interface: bool,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::contracts::{is_contract_type_subtype, ContractThrowsInfo};
+
+        let Some(ref iface_c) = contract_sig.contract else {
+            return Ok(());
+        };
+        let hierarchy = &self.result.hierarchy;
+
+        let Some(ref impl_c) = child_sig.contract else {
+            return Err(TypeError::new(
+                TypeErrorKind::ContractViolation {
+                    rule: "Rule 7: Interface Contract".to_string(),
+                    message: format!(
+                        "Method '{}::{}()' implements '{}::{}()' which has a `#` contract, so the implementing method must also declare a compatible contract.",
+                        class_name, child_sig.name, contract_owner, contract_sig.name
+                    ),
+                },
+                child_sig.span,
+            )
+            .with_secondary_label(
+                iface_c.span,
+                format!(
+                    "{} contract declared on '{}::{}()'",
+                    if is_interface { "Interface" } else { "Parent" },
+                    contract_owner,
+                    contract_sig.name
+                ),
+            ));
+        };
+
+        // 1. Parameter contravariance: iface_param <: impl_param
+        for (idx, iface_p) in iface_c.params.iter().enumerate() {
+            if let Some(impl_p) = impl_c.params.get(idx) {
+                if !is_contract_type_subtype(&iface_p.ty, &impl_p.ty, hierarchy) {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 7: Interface Contract".to_string(),
+                            message: format!(
+                                "Parameter '{}' contract '{}' in '{}::{}()' is not contravariant with interface contract '{}'",
+                                impl_p.name, impl_p.ty, class_name, child_sig.name, iface_p.ty
+                            ),
+                        },
+                        impl_p.span,
+                    )
+                    .with_secondary_label(iface_p.span, "Interface `#param` contract declared here"));
+                }
+            }
+        }
+
+        // 2. Return covariance: impl_ret <: iface_ret
+        if let Some((ref iface_ret, iface_ret_span)) = iface_c.returns {
+            match &impl_c.returns {
+                Some((impl_ret, impl_ret_span)) => {
+                    if !is_contract_type_subtype(impl_ret, iface_ret, hierarchy) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::ContractViolation {
+                                rule: "Rule 7: Interface Contract".to_string(),
+                                message: format!(
+                                    "Return contract '{}' in '{}::{}()' is not covariant with interface contract '{}'",
+                                    impl_ret, class_name, child_sig.name, iface_ret
+                                ),
+                            },
+                            *impl_ret_span,
+                        )
+                        .with_secondary_label(iface_ret_span, "Interface `#returns` contract declared here"));
+                    }
+                }
+                None => {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 7: Interface Contract".to_string(),
+                            message: format!(
+                                "Method '{}::{}()' must declare `#returns` compatible with interface `#returns {}`",
+                                class_name, child_sig.name, iface_ret
+                            ),
+                        },
+                        impl_c.span,
+                    )
+                    .with_secondary_label(iface_ret_span, "Interface `#returns` contract declared here"));
+                }
+            }
+        }
+
+        // 3. `#throws` subset: impl_throws ⊆ iface_throws
+        if let Some(ref iface_throws) = iface_c.throws {
+            match (iface_throws, &impl_c.throws) {
+                (ContractThrowsInfo::None(iface_t_span), Some(ContractThrowsInfo::None(_))) => {
+                    let _ = iface_t_span;
+                }
+                (ContractThrowsInfo::None(iface_t_span), Some(ContractThrowsInfo::Classes(impl_excs))) => {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 7: Interface Contract".to_string(),
+                            message: format!(
+                                "Method '{}::{}()' declares `#throws {}` which violates interface `#throws none`",
+                                class_name, child_sig.name, impl_excs[0].0
+                            ),
+                        },
+                        impl_excs[0].1,
+                    )
+                    .with_secondary_label(*iface_t_span, "Interface `#throws none` declared here"));
+                }
+                (ContractThrowsInfo::None(iface_t_span), None) => {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 7: Interface Contract".to_string(),
+                            message: format!(
+                                "Method '{}::{}()' omits `#throws`, which is not a subset of interface `#throws none`",
+                                class_name, child_sig.name
+                            ),
+                        },
+                        impl_c.span,
+                    )
+                    .with_secondary_label(*iface_t_span, "Interface `#throws none` declared here"));
+                }
+                (ContractThrowsInfo::Classes(_), Some(ContractThrowsInfo::None(_))) => {
+                    // Empty set is a subset of any set.
+                }
+                (ContractThrowsInfo::Classes(iface_excs), Some(ContractThrowsInfo::Classes(impl_excs))) => {
+                    for (impl_exc, impl_exc_span) in impl_excs {
+                        let covered = iface_excs.iter().any(|(iface_exc, _)| {
+                            impl_exc == iface_exc || hierarchy.is_subtype_of(impl_exc, iface_exc)
+                        });
+                        if !covered {
+                            return Err(TypeError::new(
+                                TypeErrorKind::ContractViolation {
+                                    rule: "Rule 7: Interface Contract".to_string(),
+                                    message: format!(
+                                        "Method '{}::{}()' declares `#throws {}` which is not a subset of interface `#throws`",
+                                        class_name, child_sig.name, impl_exc
+                                    ),
+                                },
+                                *impl_exc_span,
+                            )
+                            .with_secondary_label(iface_excs[0].1, "Interface `#throws` declared here"));
+                        }
+                    }
+                }
+                (ContractThrowsInfo::Classes(iface_excs), None) => {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 7: Interface Contract".to_string(),
+                            message: format!(
+                                "Method '{}::{}()' omits `#throws`, which is not a subset of interface `#throws`",
+                                class_name, child_sig.name
+                            ),
+                        },
+                        impl_c.span,
+                    )
+                    .with_secondary_label(iface_excs[0].1, "Interface `#throws` declared here"));
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    /// Validate Rules 1–4 for all registered functions, classes, interfaces, traits, and enums.
+    fn validate_all_contracts(&self) -> Result<(), TypeError> {
+        for (name, sig) in &self.result.functions {
+            self.validate_callable_contract(sig, name)?;
+        }
+        for (cls_name, cls_info) in &self.result.hierarchy.classes {
+            for (m_name, sig) in &cls_info.methods {
+                self.validate_callable_contract(sig, &format!("{}::{}", cls_name, m_name))?;
+            }
+        }
+        for (iface_name, iface_info) in &self.result.hierarchy.interfaces {
+            for (m_name, sig) in &iface_info.methods {
+                self.validate_callable_contract(sig, &format!("{}::{}", iface_name, m_name))?;
+            }
+        }
+        for (tr_name, tr_info) in &self.result.hierarchy.traits {
+            for (m_name, sig) in &tr_info.methods {
+                self.validate_callable_contract(sig, &format!("{}::{}", tr_name, m_name))?;
+            }
+        }
+        for (enum_name, enum_info) in &self.result.hierarchy.enums {
+            for (m_name, sig) in &enum_info.methods {
+                self.validate_callable_contract(sig, &format!("{}::{}", enum_name, m_name))?;
+            }
+        }
+        Ok(())
+    }
+
+    fn validate_callable_contract(
+        &self,
+        sig: &FunctionSignature,
+        display_name: &str,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::contracts::{
+            is_builtin_throwable, is_contract_type_refinement, ContractThrowsInfo,
+        };
+
+        let Some(ref contract) = sig.contract else {
+            return Ok(());
+        };
+        let hierarchy = &self.result.hierarchy;
+
+        // Rule 2: Params must match count, order, and names, and Rule 1: refine signature types
+        if contract.params.len() != sig.params.len() {
+            return Err(TypeError::new(
+                TypeErrorKind::ContractViolation {
+                    rule: "Rule 2: Params".to_string(),
+                    message: format!(
+                        "Contract for '{}()' has {} `#param` directive(s), but signature has {} parameter(s).",
+                        display_name,
+                        contract.params.len(),
+                        sig.params.len()
+                    ),
+                },
+                contract.span,
+            )
+            .with_secondary_label(
+                sig.span,
+                format!("Target signature '{}()' declared here", display_name),
+            ));
+        }
+
+        for (idx, (c_param, sig_param)) in
+            contract.params.iter().zip(sig.params.iter()).enumerate()
+        {
+            let c_bare = c_param.name.strip_prefix('$').unwrap_or(&c_param.name);
+            let s_bare = sig_param.name.strip_prefix('$').unwrap_or(&sig_param.name);
+            if c_bare != s_bare {
+                return Err(TypeError::new(
+                    TypeErrorKind::ContractViolation {
+                        rule: "Rule 2: Params".to_string(),
+                        message: format!(
+                            "`#param` #{} in contract for '{}()' is '${}', but signature parameter #{} is '${}' (must match in order and name).",
+                            idx + 1,
+                            display_name,
+                            c_bare,
+                            idx + 1,
+                            s_bare
+                        ),
+                    },
+                    c_param.span,
+                )
+                .with_secondary_label(
+                    sig_param.span,
+                    format!("Signature parameter '${}' declared here", s_bare),
+                ));
+            }
+            if !is_contract_type_refinement(&c_param.ty, &sig_param.rhp_type, hierarchy) {
+                return Err(TypeError::new(
+                    TypeErrorKind::ContractViolation {
+                        rule: "Rule 1: Refinement".to_string(),
+                        message: format!(
+                            "`#param ${}` contract type '{}' is not a refinement of signature parameter type '{}' in '{}()'.",
+                            s_bare, c_param.ty, sig_param.rhp_type, display_name
+                        ),
+                    },
+                    c_param.span,
+                )
+                .with_secondary_label(
+                    sig_param.span,
+                    format!("Signature parameter '${}: {}' declared here", s_bare, sig_param.rhp_type),
+                ));
+            }
+        }
+
+        // Rule 3: Returns
+        if let Some((ref ret_ty, ret_span)) = contract.returns {
+            if !is_contract_type_refinement(ret_ty, &sig.return_type, hierarchy) {
+                return Err(TypeError::new(
+                    TypeErrorKind::ContractViolation {
+                        rule: "Rule 1: Refinement".to_string(),
+                        message: format!(
+                            "`#returns` contract type '{}' is not a refinement of signature return type '{}' in '{}()'.",
+                            ret_ty, sig.return_type, display_name
+                        ),
+                    },
+                    ret_span,
+                )
+                .with_secondary_label(
+                    sig.span,
+                    format!("Signature return type '{}' declared here", sig.return_type),
+                ));
+            }
+        } else if sig.return_type != RhpType::Void {
+            return Err(TypeError::new(
+                TypeErrorKind::ContractViolation {
+                    rule: "Rule 3: Returns".to_string(),
+                    message: format!(
+                        "Contract for '{}()' is missing `#returns` (signature returns '{}'; use `#returns void` for none).",
+                        display_name, sig.return_type
+                    ),
+                },
+                contract.span,
+            )
+            .with_secondary_label(
+                sig.span,
+                format!("Signature '{}()' declared here", display_name),
+            ));
+        }
+
+        // Rule 4: Throws class existence & Throwable check
+        if let Some(ContractThrowsInfo::Classes(ref classes)) = contract.throws {
+            for (cls_name, cls_span) in classes {
+                let clean = cls_name.strip_prefix('\\').unwrap_or(cls_name);
+                if !is_builtin_throwable(clean) {
+                    if !hierarchy.classes.contains_key(clean) && !hierarchy.interfaces.contains_key(clean) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::ContractViolation {
+                                rule: "Rule 4: Throws".to_string(),
+                                message: format!(
+                                    "`#throws` class '{}' in '{}()' does not exist.",
+                                    cls_name, display_name
+                                ),
+                            },
+                            *cls_span,
+                        )
+                        .with_secondary_label(sig.span, format!("Function '{}()' declared here", display_name)));
+                    }
+                    if !hierarchy.is_subtype_of(clean, "Throwable") {
+                        return Err(TypeError::new(
+                            TypeErrorKind::ContractViolation {
+                                rule: "Rule 4: Throws".to_string(),
+                                message: format!(
+                                    "`#throws` class '{}' in '{}()' does not implement `Throwable`.",
+                                    cls_name, display_name
+                                ),
+                            },
+                            *cls_span,
+                        )
+                        .with_secondary_label(sig.span, format!("Function '{}()' declared here", display_name)));
+                    }
+                }
+            }
+        }
+
+        Ok(())
+    }
+
+    fn check_thrown_exception(
+        &self,
+        exc_name: &str,
+        expr_span: Span,
+        ctx: Option<&CallableContext>,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::contracts::ContractThrowsInfo;
+
+        let Some(fctx) = ctx else {
+            return Ok(());
+        };
+        let Some(ref throws_info) = fctx.throws_contract else {
+            return Ok(());
+        };
+
+        let clean_exc = exc_name.strip_prefix('\\').unwrap_or(exc_name);
+        for caught_list in &fctx.catch_stack {
+            for caught in caught_list {
+                let clean_caught = caught.strip_prefix('\\').unwrap_or(caught);
+                if clean_exc == clean_caught
+                    || self.result.hierarchy.is_subtype_of(clean_exc, clean_caught)
+                {
+                    return Ok(());
+                }
+            }
+        }
+
+        match throws_info {
+            ContractThrowsInfo::None(throws_span) => Err(TypeError::new(
+                TypeErrorKind::ContractViolation {
+                    rule: "Rule 4: Throws".to_string(),
+                    message: format!(
+                        "Function '{}' declares `#throws none`, but may throw uncaught '{}'.",
+                        fctx.callable_name, exc_name
+                    ),
+                },
+                expr_span,
+            )
+            .with_secondary_label(*throws_span, "`#throws none` declared here")),
+            ContractThrowsInfo::Classes(allowed) => {
+                let covered = allowed.iter().any(|(a, _)| {
+                    let clean_a = a.strip_prefix('\\').unwrap_or(a);
+                    clean_exc == clean_a || self.result.hierarchy.is_subtype_of(clean_exc, clean_a)
+                });
+                if !covered {
+                    Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 4: Throws".to_string(),
+                            message: format!(
+                                "Function '{}' may throw uncaught '{}' which is not declared in `#throws`.",
+                                fctx.callable_name, exc_name
+                            ),
+                        },
+                        expr_span,
+                    )
+                    .with_secondary_label(allowed[0].1, "`#throws` contract declared here"))
+                } else {
+                    Ok(())
+                }
+            }
+        }
+    }
+
+    fn check_callee_throws(
+        &self,
+        callee_sig: &FunctionSignature,
+        call_span: Span,
+        ctx: Option<&CallableContext>,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::contracts::ContractThrowsInfo;
+        if let Some(ref c) = callee_sig.contract {
+            if let Some(ContractThrowsInfo::Classes(ref exc_classes)) = c.throws {
+                for (exc_cls, _) in exc_classes {
+                    self.check_thrown_exception(exc_cls, call_span, ctx)?;
+                }
+            }
+        }
         Ok(())
     }
 
@@ -2006,6 +2447,7 @@ impl TypeChecker {
                 var,
                 type_hint,
                 init,
+                contract,
             } => {
                 let current_class = ctx.and_then(|c| c.enclosing_class.as_deref());
                 let declared_ty = if let Some(hint) = type_hint {
@@ -2026,6 +2468,73 @@ impl TypeChecker {
                 } else {
                     None
                 };
+
+                if let Some(c) = contract {
+                    use crate::ast::contract::ContractDirectiveKind;
+                    use crate::type_system::contracts::{
+                        is_contract_type_refinement, sized_int_bounds, ContractAtomInfo,
+                        ContractTypeInfo,
+                    };
+                    if let Some(dir) = c.directives.first() {
+                        if let ContractDirectiveKind::Var { var: c_var, ty: c_ty } = &dir.kind {
+                            let c_bare = c_var.bare_name();
+                            let v_bare = var.bare_name();
+                            if c_bare != v_bare {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::ContractViolation {
+                                        rule: "Rule 5: Local #var".to_string(),
+                                        message: format!(
+                                            "`#var` variable '${}' does not match declared variable '${}'",
+                                            c_bare, v_bare
+                                        ),
+                                    },
+                                    dir.span,
+                                )
+                                .with_secondary_label(var.span, "Target variable declared here"));
+                            }
+                            let c_ty_info = ContractTypeInfo::from_ast(c_ty, &|name| {
+                                self.resolve_class_name(name, current_class)
+                            });
+                            let base_ty = declared_ty.as_ref().unwrap_or(&RhpType::Mixed);
+                            if !is_contract_type_refinement(&c_ty_info, base_ty, &self.result.hierarchy) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::ContractViolation {
+                                        rule: "Rule 1: Refinement".to_string(),
+                                        message: format!(
+                                            "`#var ${}` contract type '{}' is not a refinement of declared type '{}'",
+                                            v_bare, c_ty_info, base_ty
+                                        ),
+                                    },
+                                    dir.span,
+                                )
+                                .with_secondary_label(stmt.span, "Target variable declared here"));
+                            }
+                            if let Some(init_expr) = init {
+                                if c_ty_info.members.len() == 1 {
+                                    if let ContractAtomInfo::SizedScalar(s) = c_ty_info.members[0] {
+                                        if let Some((min, max)) = sized_int_bounds(s) {
+                                            if let Some(val) = extract_const_int(init_expr) {
+                                                if val < min || val > max {
+                                                    return Err(TypeError::new(
+                                                        TypeErrorKind::ContractViolation {
+                                                            rule: "Rule 5: Local #var".to_string(),
+                                                            message: format!(
+                                                                "Initial value {} for '${}' is out of range for `{}` ({}..={})",
+                                                                val, v_bare, s, min, max
+                                                            ),
+                                                        },
+                                                        init_expr.span,
+                                                    )
+                                                    .with_secondary_label(dir.span, format!("`#var` contract `{}` declared here", s)));
+                                                }
+                                            }
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                    }
+                }
 
                 if let Some(declared_ty) = declared_ty {
                     env.declare_typed(
@@ -2231,7 +2740,12 @@ impl TypeChecker {
             }
 
             StmtKind::Throw(expr) => {
-                self.infer_expr(expr, env, ctx, None)?;
+                let thrown_ty = self.infer_expr(expr, env, ctx, None)?;
+                if let RhpType::Class(ref exc_name) = thrown_ty {
+                    self.check_thrown_exception(exc_name, stmt.span, ctx)?;
+                } else {
+                    self.check_thrown_exception("Throwable", stmt.span, ctx)?;
+                }
                 Ok(true)
             }
 
@@ -2240,8 +2754,19 @@ impl TypeChecker {
                 catches,
                 finally_block,
             } => {
+                let current_class = ctx.and_then(|c| c.enclosing_class.as_deref());
+                let caught_names: Vec<String> = catches
+                    .iter()
+                    .flat_map(|c| c.types.iter())
+                    .map(|id| self.resolve_class_name(id.name, current_class))
+                    .collect();
+                let try_ctx = ctx.map(|c| {
+                    let mut cloned = c.clone();
+                    cloned.catch_stack.push(caught_names);
+                    cloned
+                });
                 let mut try_env = env.clone();
-                let try_returns = self.check_statements(try_block, &mut try_env, ctx)?;
+                let try_returns = self.check_statements(try_block, &mut try_env, try_ctx.as_ref())?;
                 let mut all_catches_return = true;
 
                 for catch in catches {
@@ -2495,6 +3020,8 @@ impl TypeChecker {
                 return_type: sig.return_type.clone(),
                 enclosing_class: enclosing_class.map(|s| s.to_string()),
                 is_constructor: enclosing_class.is_some() && func.name.name == "__construct",
+                throws_contract: sig.contract.as_ref().and_then(|c| c.throws.clone()),
+                catch_stack: Vec::new(),
             };
 
             let all_paths_return = self.check_statements(body_stmts, &mut body_env, Some(&ctx))?;
@@ -3069,6 +3596,8 @@ impl TypeChecker {
                     return_type: declared_ret.clone().unwrap_or(RhpType::Dynamic),
                     enclosing_class: current_class.map(|s| s.to_string()),
                     is_constructor: false,
+                    throws_contract: None,
+                    catch_stack: Vec::new(),
                 };
 
                 self.check_statements(body, &mut closure_env, Some(&closure_ctx))?;
@@ -3173,6 +3702,7 @@ impl TypeChecker {
                 {
                     let display = format!("{}::__construct", class_name);
                     self.verify_call_arguments(&display, &ctor_sig, args, &arg_types, expr.span)?;
+                    self.check_callee_throws(&ctor_sig, expr.span, ctx)?;
                 }
 
                 RhpType::Class(class_name)
@@ -3193,6 +3723,7 @@ impl TypeChecker {
                 {
                     let display = format!("{}::__construct", class_name);
                     self.verify_call_arguments(&display, &ctor_sig, args, &arg_types, expr.span)?;
+                    self.check_callee_throws(&ctor_sig, expr.span, ctx)?;
                 }
 
                 RhpType::Class(class_name)
@@ -3368,6 +3899,7 @@ impl TypeChecker {
                             &arg_types,
                             expr.span,
                         )?;
+                        self.check_callee_throws(&sig, expr.span, ctx)?;
                         return Ok(self.record_expr_type(expr.span, sig.return_type));
                     }
                 }
@@ -3400,6 +3932,7 @@ impl TypeChecker {
                                 self.infer_arguments(args, env, ctx, Some(&param_hints))?;
                             let display = format!("{}::__invoke", cls_name);
                             self.verify_call_arguments(&display, &sig, args, &arg_types, expr.span)?;
+                    self.check_callee_throws(&sig, expr.span, ctx)?;
                             sig.return_type
                         } else {
                             let _ = self.infer_arguments(args, env, ctx, None)?;
@@ -3468,6 +4001,7 @@ impl TypeChecker {
                     let arg_types = self.infer_arguments(args, env, ctx, Some(&param_hints))?;
                     let display = format!("{}::{}", resolved_target, method.name);
                     self.verify_call_arguments(&display, &sig, args, &arg_types, expr.span)?;
+                    self.check_callee_throws(&sig, expr.span, ctx)?;
                     sig.return_type
                 } else {
                     let _ = self.infer_arguments(args, env, ctx, None)?;
@@ -3560,6 +4094,7 @@ impl TypeChecker {
                             self.infer_arguments(args, env, ctx, Some(&param_hints))?;
                         let display = format!("{}::{}", cls_name, method.name);
                         self.verify_call_arguments(&display, &sig, args, &arg_types, expr.span)?;
+                    self.check_callee_throws(&sig, expr.span, ctx)?;
                         let final_ty = if *is_nullsafe {
                             sig.return_type.into_nullable()
                         } else {
@@ -4957,5 +5492,23 @@ fn is_weak_reference_expression(expr: &Expr<'_>) -> bool {
             _ => false,
         },
         _ => false,
+    }
+}
+
+fn extract_const_int(expr: &crate::ast::expr::Expr<'_>) -> Option<i128> {
+    use crate::ast::expr::{ExprKind, Literal, UnaryOp};
+    match &expr.kind {
+        ExprKind::Literal(Literal::Int { value, .. }) => Some(*value as i128),
+        ExprKind::Unary {
+            op: UnaryOp::Neg,
+            expr: inner,
+            ..
+        } => extract_const_int(inner).map(|v| -v),
+        ExprKind::Unary {
+            op: UnaryOp::Plus,
+            expr: inner,
+            ..
+        } => extract_const_int(inner),
+        _ => None,
     }
 }

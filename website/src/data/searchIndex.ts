@@ -69,6 +69,13 @@ const rawSearchIndex: SearchItem[] = [
     keywords: ["functions", "arrow", "fn", "closures", "$this", "lexical capture", "parameters", "returns", "lambdas"]
   },
   {
+    title: "Contracts",
+    section: "Language Guide",
+    description: "Compiler-enforced type refinements and exception declarations (#param, #returns, #throws, #var) for static verification and optimization.",
+    url: "/docs/guide/contracts",
+    keywords: ["contracts", "#param", "#returns", "#throws", "#var", "u8", "u16", "u32", "u64", "i8", "i16", "i32", "i64", "f32", "f64", "list<", "map<", "throws none", "refinement"]
+  },
+  {
     title: "Classes, Objects, Enums & Shared Classes",
     section: "Language Guide",
     description: "OOP architecture, visibility, invokable objects (__invoke), enums (cases, from, tryFrom), interfaces, traits, persistent shared classes, and facade macro extensibility.",

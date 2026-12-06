@@ -402,6 +402,7 @@ impl<'a> ExpansionEngine<'a> {
         Ok(FunctionDecl {
             span: func.span,
             attributes: Vec::new(),
+            contract: None,
             is_async: func.is_async,
             name: ident,
             params: static_params,

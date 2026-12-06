@@ -10,6 +10,7 @@
 //!   captures (`use (&$var)`) in favor of explicit returns, object handles, and Copy-On-Write (COW) collections.
 
 pub mod checker;
+pub mod contracts;
 pub mod env;
 pub mod error;
 pub mod types;

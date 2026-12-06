@@ -35,6 +35,7 @@ export const docsNavigation: DocNavSection[] = [
       item("Operators", "guide/operators"),
       item("Control Flow", "guide/control-flow"),
       item("Functions and Closures", "guide/functions"),
+      item("Contracts", "guide/contracts"),
       item("Classes, Objects & Enums", "guide/classes-and-objects"),
       item("Serialization", "guide/serialization"),
       item("Error Handling", "guide/error-handling"),
