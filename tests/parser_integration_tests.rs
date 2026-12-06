@@ -1170,11 +1170,11 @@ fn test_spec_legacy_php_functions_phpfun_lowering_and_signature_map() {
     );
     assert_eq!(
         sig_map.get("implode"),
-        Some(&"Str::join(string $separator, array $array): string")
+        Some(&"phpFun::implode(string|array $separator, array? $array = null): string")
     );
     assert_eq!(
         sig_map.get("file_get_contents"),
-        Some(&"File::read(string $path): string")
+        Some(&"File::getContent(string $path, bool $use_include_path = false, mixed $context = null, int $offset = 0, int? $length = null): string|false")
     );
 
     // 2. Verify Pratt parser rewrites legacy PHP functions to phpFun::<func_name>(args)
