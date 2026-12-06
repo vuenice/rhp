@@ -311,6 +311,14 @@ pub fn handle_init(root_dir: &Path, args: &[String]) {
     match init_project(root_dir, custom_name.as_deref()) {
         Ok(path) => {
             println!("✨ Created '{}'", path.display());
+            let agents_path = root_dir.join("AGENTS.md");
+            if !agents_path.exists() {
+                if let Err(e) = std::fs::write(&agents_path, crate::spec::generate_agents_md()) {
+                    eprintln!("Warning: could not write AGENTS.md: {}", e);
+                } else {
+                    println!("✨ Created '{}'", agents_path.display());
+                }
+            }
             println!("💡 Run 'rhp add <package>' to add your first dependency.");
             process::exit(0);
         }

@@ -21,8 +21,9 @@ fn print_help() {
             "    serve [OPTIONS]                  Start HTTP server for RHP web apps (defaults to 'examples/todo/app.rhp')\n",
             "    migrate [PATH] [OPTIONS]         Migrate PHP code to RHP (supports --stream / --format=ndjson)\n",
             "    lint [PATH] [OPTIONS]            Lint, auto-format, auto-type variables, enforce casing (supports --stream / --format=ndjson)\n",
-            "    check [PATH] [OPTIONS]           Check syntax and type boundary contracts (supports --format=json)\n",
-            "    explain <CODE> [OPTIONS]         Explain a compiler diagnostic code (e.g. 'rhp explain RHP0102')\n\n",
+            "    check [PATH] [OPTIONS]           Check syntax and type boundary contracts (supports --format=json / --json)\n",
+            "    explain <CODE> [OPTIONS]         Explain a compiler diagnostic code (e.g. 'rhp explain RHP0102')\n",
+            "    spec [OPTIONS]                   Display language spec (--agent for compact AI spec, --write-agents for AGENTS.md)\n\n",
             "PROCESS SUPERVISION (RHPM / PM2-STYLE):\n",
             "    start <NAME> [OPTIONS]           Start application instance in background (PM2 supervisor)\n",
             "    stop <NAME|ID|all>               Stop running application instance\n",
@@ -136,6 +137,9 @@ fn main() {
         "explain" => {
             handle_run_explain(&args[2..]);
         }
+        "spec" => {
+            rhp::spec::handle_run_spec(&args[2..]);
+        }
         "migrate" | "migrate-php" | "migrate_php" | "upgrade-php" | "upgrade_php" => {
             handle_run_migrate(&args[2..]);
         }
@@ -241,6 +245,9 @@ fn main() {
                 }
                 "explain" => {
                     handle_run_explain(&args[3..]);
+                }
+                "spec" => {
+                    rhp::spec::handle_run_spec(&args[3..]);
                 }
                 "dev" => {
                     handle_run_script(&args[3..], RunMode::Dev { hot_reload: true, dap_port: None });
@@ -390,11 +397,14 @@ fn handle_run_check(sub_args: &[String]) {
                     "OPTIONS:\n",
                     "    PATH                         Target file or directory (default: current directory '.')\n",
                     "    --format, --error-format     Output format: 'human' (default), 'json' (NDJSON), or 'json-short'\n",
+                    "    --json                       Shorthand for --format=json\n",
                     "    --max-errors <N>             Maximum errors per file before cascading suppression (default: 5)\n",
                     "    --help, -h                   Show this help message\n"
                 )
             );
             process::exit(0);
+        } else if arg == "--json" {
+            format = DiagnosticFormat::Json;
         } else if let Some(val) = arg.strip_prefix("--format=") {
             if let Some(fmt) = DiagnosticFormat::parse(val) {
                 format = fmt;
@@ -428,6 +438,36 @@ fn handle_run_check(sub_args: &[String]) {
 
     let mut emitter = DiagnosticEmitter::new(format);
     let path = Path::new(&target_path);
+
+    if let Some(stale) = rhp::spec::check_agents_md_staleness(path) {
+        let pos = rhp::diagnostic::Position::new(1, 1, 0);
+        let diag = rhp::diagnostic::Diagnostic {
+            level: rhp::diagnostic::DiagnosticLevel::Warning,
+            code: "RHP0404".to_string(),
+            message: format!(
+                "AGENTS.md is stamped for RHP v{}, which is older than installed compiler v{}.",
+                stale.stamped_version, stale.current_version
+            ),
+            span: rhp::diagnostic::DiagnosticSpan {
+                file: stale.path.display().to_string(),
+                start: pos,
+                end: pos,
+            },
+            found: None,
+            expected: None,
+            labels: Vec::new(),
+            snippet: Vec::new(),
+            suggestions: vec![rhp::diagnostic::DiagnosticSuggestion {
+                message: "Run 'rhp spec --write-agents' to update AGENTS.md.".to_string(),
+                applicability: rhp::diagnostic::Applicability::MachineApplicable,
+                edits: Vec::new(),
+            }],
+            explain: "rhp explain RHP0404".to_string(),
+            rendered: None,
+            caused_by: None,
+        };
+        emitter.emit(diag);
+    }
 
     let res = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
         check_path(path, max_errors)

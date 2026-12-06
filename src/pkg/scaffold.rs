@@ -62,6 +62,11 @@ pub fn scaffold_package(target_dir: &Path, options: &ScaffoldOptions) -> Result<
         }
     }
 
+    let agents_path = target_dir.join("AGENTS.md");
+    if !agents_path.exists() {
+        fs::write(&agents_path, crate::spec::generate_agents_md())?;
+    }
+
     Ok(())
 }
 
