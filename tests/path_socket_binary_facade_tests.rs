@@ -195,8 +195,8 @@ fn test_file_rmdir_and_path_glob_workflow() {
         $files = Path::glob("{$dir}/*");
         $files_legacy = glob("{$dir}/*.txt");
 
-        // Delete with array_map using string callable
-        array_map('unlink', $files);
+        // Delete with array_map using closure
+        array_map(fn($f) => unlink($f), $files);
 
         $empty_check = glob("{$dir}/*");
         $removed = rmdir($dir);
