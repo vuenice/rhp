@@ -15,8 +15,153 @@ use crate::ir::ClosureCategory;
 use crate::type_system::types::{CollectionSubtype, RhpType, TypeHierarchy};
 use crate::vm::parent_process::FrozenValue;
 
-/// String value representation in RHP backed by `Rc<str>`.
-pub type RhpString = Rc<str>;
+/// Small-String-Optimized string value in RHP:
+/// - Strings <= 23 bytes are stored inline with zero heap allocation.
+/// - Strings > 23 bytes are stored in an `Arc<str>` (thread-safe, O(1) clone).
+#[derive(Clone)]
+pub enum RhpString {
+    Inline { len: u8, buf: [u8; 23] },
+    Heap(Arc<str>),
+}
+
+impl RhpString {
+    pub const MAX_INLINE_BYTES: usize = 23;
+
+    #[inline]
+    pub fn from_str(s: &str) -> Self {
+        let bytes = s.as_bytes();
+        if bytes.len() <= Self::MAX_INLINE_BYTES {
+            let mut buf = [0u8; 23];
+            buf[..bytes.len()].copy_from_slice(bytes);
+            Self::Inline {
+                len: bytes.len() as u8,
+                buf,
+            }
+        } else {
+            Self::Heap(Arc::from(s))
+        }
+    }
+
+    #[inline]
+    pub fn as_str(&self) -> &str {
+        match self {
+            Self::Inline { len, buf } => {
+                // SAFETY: `buf[..*len]` was copied from a valid UTF-8 `&str`.
+                unsafe { std::str::from_utf8_unchecked(&buf[..*len as usize]) }
+            }
+            Self::Heap(arc) => arc.as_ref(),
+        }
+    }
+
+    #[inline]
+    pub fn is_inline(&self) -> bool {
+        matches!(self, Self::Inline { .. })
+    }
+
+    #[inline]
+    pub fn strong_count(&self) -> usize {
+        match self {
+            Self::Inline { .. } => 1,
+            Self::Heap(arc) => Arc::strong_count(arc),
+        }
+    }
+}
+
+impl Default for RhpString {
+    #[inline]
+    fn default() -> Self {
+        Self::Inline {
+            len: 0,
+            buf: [0u8; 23],
+        }
+    }
+}
+
+impl std::ops::Deref for RhpString {
+    type Target = str;
+
+    #[inline]
+    fn deref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl AsRef<str> for RhpString {
+    #[inline]
+    fn as_ref(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl std::borrow::Borrow<str> for RhpString {
+    #[inline]
+    fn borrow(&self) -> &str {
+        self.as_str()
+    }
+}
+
+impl From<&str> for RhpString {
+    #[inline]
+    fn from(s: &str) -> Self {
+        Self::from_str(s)
+    }
+}
+
+impl From<String> for RhpString {
+    #[inline]
+    fn from(s: String) -> Self {
+        Self::from_str(&s)
+    }
+}
+
+impl From<Rc<str>> for RhpString {
+    #[inline]
+    fn from(s: Rc<str>) -> Self {
+        Self::from_str(&s)
+    }
+}
+
+impl PartialEq for RhpString {
+    #[inline]
+    fn eq(&self, other: &Self) -> bool {
+        self.as_str() == other.as_str()
+    }
+}
+
+impl Eq for RhpString {}
+
+impl PartialOrd for RhpString {
+    #[inline]
+    fn partial_cmp(&self, other: &Self) -> Option<Ordering> {
+        Some(self.cmp(other))
+    }
+}
+
+impl Ord for RhpString {
+    #[inline]
+    fn cmp(&self, other: &Self) -> Ordering {
+        self.as_str().cmp(other.as_str())
+    }
+}
+
+impl Hash for RhpString {
+    #[inline]
+    fn hash<H: Hasher>(&self, state: &mut H) {
+        self.as_str().hash(state);
+    }
+}
+
+impl fmt::Debug for RhpString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Debug::fmt(self.as_str(), f)
+    }
+}
+
+impl fmt::Display for RhpString {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        fmt::Display::fmt(self.as_str(), f)
+    }
+}
 
 /// Object Shape (Hidden Class) structure inspired by Bun & JavaScriptCore.
 ///
@@ -370,7 +515,7 @@ pub enum PhpValue {
     Float(f64),
     /// A single Unicode scalar value (0..=0x10FFFF, excluding surrogates).
     Rune(char),
-    String(Rc<str>),
+    String(RhpString),
     Bytes(Rc<[u8]>),
     /// Untyped `[]` before the first write. No heap buffer.
     /// A later read treats it as both an empty list and an empty dict.
@@ -900,7 +1045,7 @@ impl PhpValue {
 
     #[inline]
     pub fn string(s: impl AsRef<str>) -> Self {
-        Self::String(Rc::from(s.as_ref()))
+        Self::String(RhpString::from_str(s.as_ref()))
     }
 
     #[inline]
@@ -1739,7 +1884,7 @@ impl PhpValue {
     /// Primitives, scalars, and inline SSO strings always return 1.
     pub fn ref_count(&self) -> usize {
         match self {
-            Self::String(s) => Rc::strong_count(s),
+            Self::String(s) => s.strong_count(),
             Self::Bytes(b) => Rc::strong_count(b),
             Self::Array(rc) | Self::List(rc) => Rc::strong_count(rc),
             Self::Dict(rc) => Rc::strong_count(rc),
@@ -2358,7 +2503,7 @@ impl From<String> for PhpValue {
 impl From<Rc<str>> for PhpValue {
     #[inline]
     fn from(s: Rc<str>) -> Self {
-        PhpValue::String(s)
+        PhpValue::String(s.into())
     }
 }
 

@@ -1,3 +1,4 @@
+use crate::ast::contract::{StringContractSpec, StringEncoding};
 use crate::lexer::span::Span;
 use crate::type_system::{
     error::{TypeError, TypeErrorKind},
@@ -25,12 +26,14 @@ impl VariableBinding {
 #[derive(Debug, Clone, Default)]
 pub struct TypeEnvironment {
     vars: HashMap<String, VariableBinding>,
+    string_specs: HashMap<String, StringContractSpec>,
 }
 
 impl TypeEnvironment {
     pub fn new() -> Self {
         Self {
             vars: HashMap::new(),
+            string_specs: HashMap::new(),
         }
     }
 
@@ -155,6 +158,29 @@ impl TypeEnvironment {
             .collect()
     }
 
+    pub fn set_string_spec(&mut self, name: impl Into<String>, spec: StringContractSpec) {
+        let var_name = normalize_var_name(name.into());
+        self.string_specs.insert(var_name, spec);
+    }
+
+    pub fn get_string_spec(&self, name: &str) -> Option<StringContractSpec> {
+        let var_name = if name.starts_with('$') {
+            name.to_string()
+        } else {
+            format!("${}", name)
+        };
+        self.string_specs.get(&var_name).copied()
+    }
+
+    pub fn clear_string_spec(&mut self, name: &str) {
+        let var_name = if name.starts_with('$') {
+            name.to_string()
+        } else {
+            format!("${}", name)
+        };
+        self.string_specs.remove(&var_name);
+    }
+
     /// Merge variable inferences from two conditional execution branches (`if` / `else`).
     pub fn merge_branch(&mut self, other: &TypeEnvironment) {
         for (name, other_binding) in &other.vars {
@@ -163,6 +189,41 @@ impl TypeEnvironment {
                     RhpType::unify(&existing.inferred_type, &other_binding.inferred_type);
             } else {
                 self.vars.insert(name.clone(), other_binding.clone());
+            }
+        }
+        let keys: Vec<String> = self.string_specs.keys().cloned().collect();
+        for name in keys {
+            match (self.string_specs.get(&name).copied(), other.string_specs.get(&name).copied()) {
+                (Some(a), Some(b)) => {
+                    let encoding = match (a.encoding, b.encoding) {
+                        (x, y) if x == y => Some(x),
+                        (StringEncoding::Ascii, StringEncoding::Utf8)
+                        | (StringEncoding::Utf8, StringEncoding::Ascii) => Some(StringEncoding::Utf8),
+                        _ => None,
+                    };
+                    if let Some(enc) = encoding {
+                        self.string_specs.insert(
+                            name,
+                            StringContractSpec {
+                                encoding: enc,
+                                has_explicit_encoding: a.has_explicit_encoding || b.has_explicit_encoding,
+                                min_len: match (a.min_len, b.min_len) {
+                                    (Some(x), Some(y)) => Some(x.min(y)),
+                                    _ => None,
+                                },
+                                max_len: match (a.max_len, b.max_len) {
+                                    (Some(x), Some(y)) => Some(x.max(y)),
+                                    _ => None,
+                                },
+                            },
+                        );
+                    } else {
+                        self.string_specs.remove(&name);
+                    }
+                }
+                _ => {
+                    self.string_specs.remove(&name);
+                }
             }
         }
     }
@@ -345,7 +406,8 @@ pub fn resolve_facade_static_call(
         },
 
         "Str" => match method {
-            "check" | "compare" | "digit" | "isDigit" | "alpha" | "isAlpha" | "alnum" | "isAlnum" => Ok(RhpType::Bool),
+            "check" | "compare" | "digit" | "isDigit" | "alpha" | "isAlpha" | "alnum"
+            | "isAlnum" | "isAscii" | "is_ascii" => Ok(RhpType::Bool),
             "utf8" => Ok(RhpType::String),
             "bytes" => Ok(RhpType::Bytes),
             "runes" => Ok(RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Rune)))),

@@ -436,3 +436,309 @@ function process($a: list, $b: dict, $c: hashMap, $d: set, $e: array): int {
         );
     }
 }
+
+#[test]
+fn test_bytes_and_rune_contracts_and_indexing() {
+    let valid = r#"<?php
+#param $raw: bytes
+#param $ch: rune
+#param $runes: list<rune>
+#returns u8 | null
+function inspect($raw: bytes, $ch: rune, $runes: list): int | null {
+    #var $buf: bytes
+    $buf: bytes = b"AB\x00";
+    #var $items: list<rune>
+    $items: list = [rune("a"), $ch];
+    return $raw[0];
+}
+"#;
+    let typed = parse_and_check(valid).expect("bytes and rune contracts should pass type checking");
+    let module = IrLowerer::new(Some(&typed.type_info))
+        .with_contract_guards(true)
+        .lower_program(&typed.program)
+        .expect("IR lowering should succeed");
+    let mut vm = VM::new(module, false);
+    vm.run().expect("VM execution should succeed");
+
+    // Strict separation: bytes contract must not refine string, and rune must not refine string
+    let bad_bytes_on_string = r#"<?php
+#param $s: bytes
+function f($s: string): void {}
+"#;
+    assert!(
+        parse_and_check(bad_bytes_on_string).is_err(),
+        "bytes contract must not refine string parameter"
+    );
+
+    let bad_rune_on_string = r#"<?php
+#param $r: rune
+function f($r: string): void {}
+"#;
+    assert!(
+        parse_and_check(bad_rune_on_string).is_err(),
+        "rune contract must not refine string parameter"
+    );
+}
+
+#[test]
+fn test_runtime_contract_guard_for_bytes_and_rune() {
+    let ok_code = r#"<?php
+#param $raw: bytes
+#param $ch: rune
+#returns u8
+function first_byte($raw: bytes, $ch: rune): int {
+    return $raw[0];
+}
+return first_byte(b"\x2A\x00", rune("x"));
+"#;
+    let typed = parse_and_check(ok_code).unwrap();
+    let module = IrLowerer::new(Some(&typed.type_info))
+        .with_contract_guards(true)
+        .lower_program(&typed.program)
+        .unwrap();
+    let mut vm = VM::new(module, false);
+    let res = vm.run().unwrap();
+    assert_eq!(res.to_i64(), Some(42));
+
+    let bad_runtime = r#"<?php
+#param $raw: bytes
+#returns bytes
+function take_bytes($raw: mixed): mixed {
+    return $raw;
+}
+$r = take_bytes("not-bytes");
+"#;
+    let typed_bad = parse_and_check(bad_runtime).unwrap();
+    let module_bad = IrLowerer::new(Some(&typed_bad.type_info))
+        .with_contract_guards(true)
+        .lower_program(&typed_bad.program)
+        .unwrap();
+    let mut vm_bad = VM::new(module_bad, false);
+    let err = vm_bad
+        .run()
+        .expect_err("passing string to #param bytes should fail at runtime");
+    let msg = format!("{}", err);
+    assert!(
+        msg.contains("bytes") || msg.contains("TypeContractViolation") || msg.contains("contract"),
+        "unexpected error: {}",
+        msg
+    );
+}
+
+#[test]
+fn test_string_subtype_contracts_and_variance() {
+    let valid = r#"<?php
+interface Codec {
+    #param $code: string<ascii, len 2..8>
+    #returns string<utf8, nonempty>
+    public function encode($code: string): string;
+}
+
+class Utf8Codec implements Codec {
+    #param $code: string<utf8>
+    #returns string<ascii, nonempty>
+    public function encode($code: string): string {
+        #var $tag: string<ascii, max 23>
+        $tag: string = "OK";
+        return $tag;
+    }
+}
+"#;
+    parse_and_check(valid).expect("ascii <: utf8 covariance/contravariance should pass");
+
+    // Reversed return variance: interface promises ascii, impl returns utf8 -> error
+    let bad_variance = r#"<?php
+interface StrictCodec {
+    #returns string<ascii>
+    public function tag(): string;
+}
+
+class LooseCodec implements StrictCodec {
+    #returns string<utf8>
+    public function tag(): string {
+        return "hi";
+    }
+}
+"#;
+    assert!(
+        parse_and_check(bad_variance).is_err(),
+        "utf8 return cannot satisfy ascii interface contract"
+    );
+
+    // Disjoint encoding: sjis cannot satisfy utf8
+    let bad_disjoint = r#"<?php
+interface TextSink {
+    #param $s: string<utf8>
+    public function write($s: string): void;
+}
+
+class SjisSink implements TextSink {
+    #param $s: string<sjis>
+    public function write($s: string): void {}
+}
+"#;
+    assert!(
+        parse_and_check(bad_disjoint).is_err(),
+        "sjis and utf8 are disjoint encodings"
+    );
+}
+
+#[test]
+fn test_string_concat_lattice_and_literal_checks() {
+    let ok_concat = r#"<?php
+#param $a: string<ascii>
+#param $b: string<ascii>
+#returns string<ascii>
+function join_ascii($a: string, $b: string): string {
+    return $a + ":" + $b;
+}
+
+#param $a: string<ascii>
+#param $b: string<utf8>
+#returns string<utf8>
+function join_utf8($a: string, $b: string): string {
+    return $a + $b;
+}
+"#;
+    parse_and_check(ok_concat).expect("ascii.ascii -> ascii and ascii.utf8 -> utf8 should pass");
+
+    // Disjoint concat: sjis + utf8 -> compile error
+    let bad_concat = r#"<?php
+#param $a: string<sjis>
+#param $b: string<utf8>
+#returns string<sjis>
+function bad_join($a: string, $b: string): string {
+    return $a + $b;
+}
+"#;
+    assert!(
+        parse_and_check(bad_concat).is_err(),
+        "sjis . utf8 concatenation must fail"
+    );
+
+    // Literal violating ascii / nonempty / max N
+    for bad_lit in [
+        "<?php\n#param $s: string<ascii>\nfunction f($s: string): void {}\nf(\"あ\");\n",
+        "<?php\n#param $s: string<nonempty>\nfunction f($s: string): void {}\nf(\"\");\n",
+        "<?php\n#param $s: string<ascii, max 3>\nfunction f($s: string): void {}\nf(\"abcd\");\n",
+    ] {
+        assert!(
+            parse_and_check(bad_lit).is_err(),
+            "Invalid literal for string contract must fail: {}",
+            bad_lit
+        );
+    }
+}
+
+#[test]
+fn test_string_flow_narrowing_and_runtime_guards() {
+    let ok_flow = r#"<?php
+#param $s: string<utf8>
+#returns string<ascii>
+function to_ascii_or_default($s: string): string {
+    if (!Str::isAscii($s)) {
+        return "DEFAULT";
+    }
+    return $s;
+}
+
+#param $s: string<utf8>
+#returns bool
+function check_both($s: string): bool {
+    if (Str::isAscii($s)) {
+        return true;
+    }
+    return false;
+}
+
+return to_ascii_or_default("hello");
+"#;
+    let typed = parse_and_check(ok_flow).expect("Str::isAscii flow narrowing should pass");
+    let module = IrLowerer::new(Some(&typed.type_info))
+        .with_contract_guards(true)
+        .lower_program(&typed.program)
+        .unwrap();
+    let mut vm = VM::new(module, false);
+    let res = vm.run().unwrap();
+    assert_eq!(res.to_php_string(), "hello");
+
+    // Runtime guard rejects non-ASCII passed to string<ascii, max 5>
+    let bad_runtime_ascii = r#"<?php
+#param $code: string<ascii, max 5>
+#returns string<ascii, max 5>
+function accept_code($code: string): string {
+    return $code;
+}
+$dyn: string = "あいう";
+return accept_code($dyn);
+"#;
+    let typed_bad = parse_and_check(bad_runtime_ascii).unwrap();
+    let module_bad = IrLowerer::new(Some(&typed_bad.type_info))
+        .with_contract_guards(true)
+        .lower_program(&typed_bad.program)
+        .unwrap();
+    let mut vm_bad = VM::new(module_bad, false);
+    let err = vm_bad
+        .run()
+        .expect_err("non-ASCII runtime value must fail string<ascii> contract guard");
+    let msg = format!("{}", err);
+    assert!(
+        msg.contains("ascii") || msg.contains("TypeContractViolation") || msg.contains("contract"),
+        "unexpected error: {}",
+        msg
+    );
+}
+
+#[test]
+fn test_sso_ascii_fast_paths_and_profiler_stats() {
+    use rhp::ast::contract::StringEncoding;
+    use rhp::type_system::contracts::StringProfileStats;
+    use rhp::vm::value::{PhpValue, RhpString};
+
+    // 1. SSO: <= 23 bytes inline (zero heap), > 23 bytes heap
+    let inline_23 = RhpString::from_str("12345678901234567890123");
+    assert_eq!(inline_23.len(), 23);
+    assert!(inline_23.is_inline(), "23-byte string must be SSO inline");
+    assert_eq!(inline_23.strong_count(), 1);
+
+    let heap_24 = RhpString::from_str("123456789012345678901234");
+    assert_eq!(heap_24.len(), 24);
+    assert!(!heap_24.is_inline(), "24-byte string must spill to heap");
+
+    let val = PhpValue::string("OK");
+    assert_eq!(val.to_php_string(), "OK");
+
+    // 2. O(1) ASCII indexing + length/runeLen via VM
+    let code = r#"<?php
+#param $code: string<ascii, max 23>
+#returns string<ascii>
+function pick_char($code: string): string {
+    if ($code->length() == 5 && $code->runeLen() == 5) {
+        return $code[1];
+    }
+    return "";
+}
+return pick_char("ALPHA");
+"#;
+    let typed = parse_and_check(code).unwrap();
+    let module = IrLowerer::new(Some(&typed.type_info))
+        .with_contract_guards(true)
+        .lower_program(&typed.program)
+        .unwrap();
+    let mut vm = VM::new(module, false);
+    let res = vm.run().unwrap();
+    assert_eq!(res.to_php_string(), "L");
+
+    // 3. Profiler observation -> contract suggestion
+    let mut stats = StringProfileStats::new();
+    stats.observe("US");
+    stats.observe("IN");
+    stats.observe("JP");
+    let suggested = stats.suggest_contract().unwrap();
+    assert_eq!(suggested.encoding, StringEncoding::Ascii);
+    assert_eq!(suggested.min_len, Some(1));
+    assert_eq!(suggested.max_len, Some(2));
+}
+
+
+

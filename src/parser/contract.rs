@@ -340,7 +340,200 @@ impl<'s> CombinatorStream<'s> {
         match tok.token {
             Token::TypeInt => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Int, start_span)),
             Token::TypeFloat => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Float, start_span)),
-            Token::TypeString => Ok(ContractTypeAtomNode::new(ContractTypeAtom::String, start_span)),
+            Token::TypeString => {
+                if !self.check(&Token::LessThan) {
+                    return Ok(ContractTypeAtomNode::new(
+                        ContractTypeAtom::String(None),
+                        start_span,
+                    ));
+                }
+                self.ensure_same_line(dir_line)?;
+                self.advance(); // consume '<'
+                let mut spec = crate::ast::StringContractSpec::default();
+                let mut seen_encoding = false;
+
+                loop {
+                    self.ensure_same_line(dir_line)?;
+                    let mod_tok = match self.advance() {
+                        Some(t) => t,
+                        None => {
+                            return Err(ParseError::new(
+                                ParseErrorKind::UnexpectedEof {
+                                    expected: "string contract qualifier".to_string(),
+                                },
+                                self.current_span(),
+                            ))
+                        }
+                    };
+                    let mod_span = mod_tok.span;
+                    match mod_tok.token {
+                        Token::Ident(name) => {
+                            if let Some(enc) = crate::ast::StringEncoding::from_name(name) {
+                                if seen_encoding {
+                                    return Err(ParseError::new(
+                                        ParseErrorKind::Custom {
+                                            message: format!(
+                                                "Duplicate encoding '{}' in string<...> contract",
+                                                name
+                                            ),
+                                        },
+                                        mod_span,
+                                    ));
+                                }
+                                spec.encoding = enc;
+                                spec.has_explicit_encoding = true;
+                                seen_encoding = true;
+                            } else if name == "nonempty" {
+                                spec.min_len = Some(spec.min_len.unwrap_or(1).max(1));
+                            } else if name == "max" {
+                                self.ensure_same_line(dir_line)?;
+                                let num_tok = self.advance().ok_or_else(|| {
+                                    ParseError::new(
+                                        ParseErrorKind::UnexpectedEof {
+                                            expected: "non-negative integer for `max`".to_string(),
+                                        },
+                                        self.current_span(),
+                                    )
+                                })?;
+                                let max_val = match num_tok.token {
+                                    Token::IntLiteral(_) => {
+                                        num_tok.token.parse_int().and_then(|v| usize::try_from(v).ok())
+                                    }
+                                    _ => None,
+                                }
+                                .ok_or_else(|| {
+                                    ParseError::new(
+                                        ParseErrorKind::Custom {
+                                            message: "Expected non-negative integer after `max` in string<...> contract".to_string(),
+                                        },
+                                        num_tok.span,
+                                    )
+                                })?;
+                                spec.max_len = Some(match spec.max_len {
+                                    Some(prev) => prev.min(max_val),
+                                    None => max_val,
+                                });
+                            } else if name == "len" {
+                                self.ensure_same_line(dir_line)?;
+                                let min_tok = self.advance().ok_or_else(|| {
+                                    ParseError::new(
+                                        ParseErrorKind::UnexpectedEof {
+                                            expected: "range start integer for `len`".to_string(),
+                                        },
+                                        self.current_span(),
+                                    )
+                                })?;
+                                let min_val = match min_tok.token {
+                                    Token::IntLiteral(_) => {
+                                        min_tok.token.parse_int().and_then(|v| usize::try_from(v).ok())
+                                    }
+                                    _ => None,
+                                }
+                                .ok_or_else(|| {
+                                    ParseError::new(
+                                        ParseErrorKind::Custom {
+                                            message: "Expected non-negative integer after `len` in string<...> contract".to_string(),
+                                        },
+                                        min_tok.span,
+                                    )
+                                })?;
+                                self.ensure_same_line(dir_line)?;
+                                self.expect(Token::DotDot)?;
+                                self.ensure_same_line(dir_line)?;
+                                let max_tok = self.advance().ok_or_else(|| {
+                                    ParseError::new(
+                                        ParseErrorKind::UnexpectedEof {
+                                            expected: "range end integer for `len`".to_string(),
+                                        },
+                                        self.current_span(),
+                                    )
+                                })?;
+                                let max_val = match max_tok.token {
+                                    Token::IntLiteral(_) => {
+                                        max_tok.token.parse_int().and_then(|v| usize::try_from(v).ok())
+                                    }
+                                    _ => None,
+                                }
+                                .ok_or_else(|| {
+                                    ParseError::new(
+                                        ParseErrorKind::Custom {
+                                            message: "Expected non-negative integer after `..` in `len` contract".to_string(),
+                                        },
+                                        max_tok.span,
+                                    )
+                                })?;
+                                if min_val > max_val {
+                                    return Err(ParseError::new(
+                                        ParseErrorKind::Custom {
+                                            message: format!(
+                                                "Invalid string length range {}..{}: min cannot exceed max",
+                                                min_val, max_val
+                                            ),
+                                        },
+                                        min_tok.span.merge(max_tok.span),
+                                    ));
+                                }
+                                spec.min_len = Some(match spec.min_len {
+                                    Some(prev) => prev.max(min_val),
+                                    None => min_val,
+                                });
+                                spec.max_len = Some(match spec.max_len {
+                                    Some(prev) => prev.min(max_val),
+                                    None => max_val,
+                                });
+                            } else {
+                                return Err(ParseError::new(
+                                    ParseErrorKind::Custom {
+                                        message: format!(
+                                            "Unknown string contract qualifier '{}'. Expected utf8, ascii, sjis, eucjp, nonempty, max N, or len A..B.",
+                                            name
+                                        ),
+                                    },
+                                    mod_span,
+                                ));
+                            }
+                        }
+                        other => {
+                            return Err(ParseError::new(
+                                ParseErrorKind::UnexpectedToken {
+                                    expected: "string contract qualifier".to_string(),
+                                    found: other.as_str().to_string(),
+                                },
+                                mod_span,
+                            ));
+                        }
+                    }
+
+                    self.ensure_same_line(dir_line)?;
+                    if self.check(&Token::Comma) {
+                        self.advance();
+                        continue;
+                    }
+                    break;
+                }
+
+                if let (Some(min), Some(max)) = (spec.min_len, spec.max_len) {
+                    if min > max {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: format!(
+                                    "Conflicting string length bounds: min {} exceeds max {}",
+                                    min, max
+                                ),
+                            },
+                            start_span,
+                        ));
+                    }
+                }
+
+                let end_span = self.consume_contract_gt(dir_line, pending_gt)?;
+                Ok(ContractTypeAtomNode::new(
+                    ContractTypeAtom::String(Some(spec)),
+                    start_span.merge(end_span),
+                ))
+            }
+            Token::TypeBytes => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Bytes, start_span)),
+            Token::TypeRune => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Rune, start_span)),
             Token::TypeBool => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Bool, start_span)),
             Token::Null => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Null, start_span)),
             Token::TypeVoid => Ok(ContractTypeAtomNode::new(ContractTypeAtom::Void, start_span)),

@@ -90,13 +90,132 @@ impl<'s> ContractTypeAtomNode<'s> {
     }
 }
 
+/// Encoding qualifier for `string<...>` contracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
+#[serde(rename_all = "lowercase")]
+pub enum StringEncoding {
+    #[default]
+    Utf8,
+    Ascii,
+    Sjis,
+    EucJp,
+}
+
+impl StringEncoding {
+    pub fn from_name(name: &str) -> Option<Self> {
+        match name {
+            "utf8" => Some(Self::Utf8),
+            "ascii" => Some(Self::Ascii),
+            "sjis" => Some(Self::Sjis),
+            "eucjp" => Some(Self::EucJp),
+            _ => None,
+        }
+    }
+
+    pub fn as_str(self) -> &'static str {
+        match self {
+            Self::Utf8 => "utf8",
+            Self::Ascii => "ascii",
+            Self::Sjis => "sjis",
+            Self::EucJp => "eucjp",
+        }
+    }
+}
+
+impl fmt::Display for StringEncoding {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "{}", self.as_str())
+    }
+}
+
+/// Optional encoding and length constraints for `string<...>` contracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Hash, Serialize, Default)]
+pub struct StringContractSpec {
+    pub encoding: StringEncoding,
+    pub has_explicit_encoding: bool,
+    pub min_len: Option<usize>,
+    pub max_len: Option<usize>,
+}
+
+impl StringContractSpec {
+    pub fn concat_with(self, other: Self) -> Result<Self, String> {
+        let encoding = match (self.encoding, other.encoding) {
+            (a, b) if a == b => a,
+            (StringEncoding::Ascii, StringEncoding::Utf8)
+            | (StringEncoding::Utf8, StringEncoding::Ascii) => StringEncoding::Utf8,
+            (a, b) => {
+                return Err(format!(
+                    "Cannot concatenate string<{}> and string<{}>. Convert explicitly.",
+                    a, b
+                ));
+            }
+        };
+        let min_len = match (self.min_len, other.min_len) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            (Some(a), None) | (None, Some(a)) if a > 0 => Some(a),
+            _ => None,
+        };
+        let max_len = match (self.max_len, other.max_len) {
+            (Some(a), Some(b)) => Some(a.saturating_add(b)),
+            _ => None,
+        };
+        Ok(Self {
+            encoding,
+            has_explicit_encoding: self.has_explicit_encoding || other.has_explicit_encoding,
+            min_len,
+            max_len,
+        })
+    }
+}
+
+impl fmt::Display for StringContractSpec {
+    fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
+        write!(f, "string<")?;
+        let mut first = true;
+        if self.has_explicit_encoding || (self.min_len.is_none() && self.max_len.is_none()) {
+            write!(f, "{}", self.encoding)?;
+            first = false;
+        }
+        match (self.min_len, self.max_len) {
+            (Some(1), None) => {
+                if !first {
+                    write!(f, ", ")?;
+                }
+                write!(f, "nonempty")?;
+            }
+            (Some(min), Some(max)) => {
+                if !first {
+                    write!(f, ", ")?;
+                }
+                write!(f, "len {}..{}", min, max)?;
+            }
+            (Some(min), None) => {
+                if !first {
+                    write!(f, ", ")?;
+                }
+                write!(f, "len {}..", min)?;
+            }
+            (None, Some(max)) => {
+                if !first {
+                    write!(f, ", ")?;
+                }
+                write!(f, "max {}", max)?;
+            }
+            (None, None) => {}
+        }
+        write!(f, ">")
+    }
+}
+
 /// Atomic type inside a `#` contract directive.
 #[derive(Debug, Clone, PartialEq)]
 pub enum ContractTypeAtom<'s> {
     SizedScalar(SizedScalar),
     Int,
     Float,
-    String,
+    String(Option<StringContractSpec>),
+    Bytes,
+    Rune,
     Bool,
     Null,
     Void,
@@ -112,7 +231,10 @@ impl<'s> fmt::Display for ContractTypeAtomNode<'s> {
             ContractTypeAtom::SizedScalar(s) => write!(f, "{}", s),
             ContractTypeAtom::Int => write!(f, "int"),
             ContractTypeAtom::Float => write!(f, "float"),
-            ContractTypeAtom::String => write!(f, "string"),
+            ContractTypeAtom::String(None) => write!(f, "string"),
+            ContractTypeAtom::String(Some(spec)) => write!(f, "{}", spec),
+            ContractTypeAtom::Bytes => write!(f, "bytes"),
+            ContractTypeAtom::Rune => write!(f, "rune"),
             ContractTypeAtom::Bool => write!(f, "bool"),
             ContractTypeAtom::Null => write!(f, "null"),
             ContractTypeAtom::Void => write!(f, "void"),
