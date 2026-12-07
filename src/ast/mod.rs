@@ -6,7 +6,7 @@ pub mod visitor;
 
 pub use contract::{
     Contract, ContractDirective, ContractDirectiveKind, ContractThrowsTarget, ContractType,
-    ContractTypeAtom, ContractTypeAtomNode, SizedScalar,
+    ContractTypeAtom, ContractTypeAtomNode, SizedScalar, StringContractSpec, StringEncoding,
 };
 
 pub use expr::{

@@ -1245,6 +1245,19 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
             };
             Ok(PhpValue::Bool(is_match))
         }
+        "isAscii" | "is_ascii" => {
+            let arg = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
+                callable: "Str::isAscii".to_string(),
+                passed: args.len(),
+                expected: 1,
+            })?;
+            let is_ascii = match arg {
+                PhpValue::String(s) => s.is_ascii(),
+                PhpValue::Bytes(b) => b.is_ascii(),
+                _ => false,
+            };
+            Ok(PhpValue::Bool(is_ascii))
+        }
         "contains" | "includes" => {
             let haystack = get_arg_str(args, 0, "Str::contains")?;
             let needle = get_arg_str(args, 1, "Str::contains")?;

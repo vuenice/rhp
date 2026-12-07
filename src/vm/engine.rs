@@ -2496,10 +2496,30 @@ impl VM {
                         PhpValue::String(s) => {
                             let i = idx_val.to_i64().unwrap_or(-1);
                             if i >= 0 {
-                                s.chars()
-                                    .nth(i as usize)
-                                    .map(|c| PhpValue::string(c.to_string()))
-                                    .unwrap_or(PhpValue::Null)
+                                if s.is_ascii() {
+                                    s.as_bytes()
+                                        .get(i as usize)
+                                        .map(|&b| {
+                                            let ch = [b];
+                                            PhpValue::string(unsafe {
+                                                std::str::from_utf8_unchecked(&ch)
+                                            })
+                                        })
+                                        .unwrap_or(PhpValue::Null)
+                                } else {
+                                    s.chars()
+                                        .nth(i as usize)
+                                        .map(|c| PhpValue::string(c.to_string()))
+                                        .unwrap_or(PhpValue::Null)
+                                }
+                            } else {
+                                PhpValue::Null
+                            }
+                        }
+                        PhpValue::Bytes(b) => {
+                            let i = idx_val.to_i64().unwrap_or(-1);
+                            if i >= 0 && (i as usize) < b.len() {
+                                PhpValue::Int(b[i as usize] as i64)
                             } else {
                                 PhpValue::Null
                             }
@@ -9618,7 +9638,8 @@ impl VM {
                     }
                 }
                 "length" => {
-                    Ok(PhpValue::Int(s.chars().count() as i64))
+                    let len = if s.is_ascii() { s.len() } else { s.chars().count() };
+                    Ok(PhpValue::Int(len as i64))
                 }
                 "split" | "explode" => {
                     let sep = args.first().map(|v| v.to_php_string()).unwrap_or_default();
@@ -9712,7 +9733,8 @@ impl VM {
                     Ok(PhpValue::list(rune_list))
                 }
                 "runeLen" => {
-                    Ok(PhpValue::Int(s.chars().count() as i64))
+                    let len = if s.is_ascii() { s.len() } else { s.chars().count() };
+                    Ok(PhpValue::Int(len as i64))
                 }
                 "byteLen" => {
                     Ok(PhpValue::Int(s.len() as i64))
@@ -12112,7 +12134,36 @@ impl VM {
             }
             ContractAtomInfo::Int => matches!(val, PhpValue::Int(_)),
             ContractAtomInfo::Float => matches!(val, PhpValue::Float(_) | PhpValue::Int(_)),
-            ContractAtomInfo::String => matches!(val, PhpValue::String(_)),
+            ContractAtomInfo::String(spec) => match val {
+                PhpValue::String(s) => {
+                    if let Some(spec) = spec {
+                        if spec.encoding == crate::ast::contract::StringEncoding::Ascii
+                            && !s.is_ascii()
+                        {
+                            return false;
+                        }
+                        let len = if spec.encoding == crate::ast::contract::StringEncoding::Ascii {
+                            s.len()
+                        } else {
+                            s.chars().count()
+                        };
+                        if let Some(min) = spec.min_len {
+                            if len < min {
+                                return false;
+                            }
+                        }
+                        if let Some(max) = spec.max_len {
+                            if len > max {
+                                return false;
+                            }
+                        }
+                    }
+                    true
+                }
+                _ => false,
+            },
+            ContractAtomInfo::Bytes => matches!(val, PhpValue::Bytes(_)),
+            ContractAtomInfo::Rune => matches!(val, PhpValue::Rune(_)),
             ContractAtomInfo::Bool => matches!(val, PhpValue::Bool(_)),
             ContractAtomInfo::Null => matches!(val, PhpValue::Null),
             ContractAtomInfo::Void => matches!(val, PhpValue::Null),
@@ -12139,7 +12190,7 @@ impl VM {
             ContractAtomInfo::Map(k_ty, v_ty) => match val {
                 PhpValue::EmptyArray => true,
                 PhpValue::Dict(d) => d.borrow().iter().all(|(k, v)| {
-                    let key_val = PhpValue::String(std::rc::Rc::from(k.as_str()));
+                    let key_val = PhpValue::string(k.as_str());
                     self.matches_contract_type(&key_val, k_ty)
                         && self.matches_contract_type(v, v_ty)
                 }),

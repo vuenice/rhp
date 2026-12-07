@@ -93,6 +93,7 @@ struct CallableContext {
     enclosing_class: Option<String>,
     is_constructor: bool,
     throws_contract: Option<crate::type_system::contracts::ContractThrowsInfo>,
+    return_contract: Option<crate::type_system::contracts::ContractTypeInfo>,
     catch_stack: Vec<Vec<String>>,
 }
 
@@ -2509,27 +2510,49 @@ impl TypeChecker {
                                 )
                                 .with_secondary_label(stmt.span, "Target variable declared here"));
                             }
-                            if let Some(init_expr) = init {
-                                if c_ty_info.members.len() == 1 {
-                                    if let ContractAtomInfo::SizedScalar(s) = c_ty_info.members[0] {
-                                        if let Some((min, max)) = sized_int_bounds(s) {
-                                            if let Some(val) = extract_const_int(init_expr) {
-                                                if val < min || val > max {
-                                                    return Err(TypeError::new(
-                                                        TypeErrorKind::ContractViolation {
-                                                            rule: "Rule 5: Local #var".to_string(),
-                                                            message: format!(
-                                                                "Initial value {} for '${}' is out of range for `{}` ({}..={})",
-                                                                val, v_bare, s, min, max
-                                                            ),
-                                                        },
-                                                        init_expr.span,
-                                                    )
-                                                    .with_secondary_label(dir.span, format!("`#var` contract `{}` declared here", s)));
+                            if c_ty_info.members.len() == 1 {
+                                match c_ty_info.members[0] {
+                                    ContractAtomInfo::SizedScalar(s) => {
+                                        if let Some(init_expr) = init {
+                                            if let Some((min, max)) = sized_int_bounds(s) {
+                                                if let Some(val) = extract_const_int(init_expr) {
+                                                    if val < min || val > max {
+                                                        return Err(TypeError::new(
+                                                            TypeErrorKind::ContractViolation {
+                                                                rule: "Rule 5: Local #var".to_string(),
+                                                                message: format!(
+                                                                    "Initial value {} for '${}' is out of range for `{}` ({}..={})",
+                                                                    val, v_bare, s, min, max
+                                                                ),
+                                                            },
+                                                            init_expr.span,
+                                                        )
+                                                        .with_secondary_label(dir.span, format!("`#var` contract `{}` declared here", s)));
+                                                    }
                                                 }
                                             }
                                         }
                                     }
+                                    ContractAtomInfo::String(Some(spec)) => {
+                                        if let Some(init_expr) = init {
+                                            if let Some((actual_spec, is_lit)) = infer_string_spec_from_expr(
+                                                init_expr,
+                                                env,
+                                                &self.result.functions,
+                                            ) {
+                                                check_string_spec_compatibility(
+                                                    actual_spec,
+                                                    is_lit,
+                                                    spec,
+                                                    init_expr.span,
+                                                    "Rule 5: Local #var",
+                                                    &format!("Initial value for `#var ${}`", v_bare),
+                                                )?;
+                                            }
+                                        }
+                                        env.set_string_spec(v_bare, spec);
+                                    }
+                                    _ => {}
                                 }
                             }
                         }
@@ -2562,8 +2585,15 @@ impl TypeChecker {
                 else_branch,
             } => {
                 self.infer_expr(condition, env, ctx, None)?;
+                let ascii_narrow = extract_str_is_ascii_var(condition);
 
                 let mut then_env = env.clone();
+                if let Some((ref var_name, true)) = ascii_narrow {
+                    let mut spec = then_env.get_string_spec(var_name).unwrap_or_default();
+                    spec.encoding = crate::ast::contract::StringEncoding::Ascii;
+                    spec.has_explicit_encoding = true;
+                    then_env.set_string_spec(var_name, spec);
+                }
                 let then_returns = self.check_stmt(then_branch, &mut then_env, ctx)?;
                 let mut merged_env = then_env;
 
@@ -2571,6 +2601,12 @@ impl TypeChecker {
                 for elif in elseif_branches {
                     self.infer_expr(&elif.condition, env, ctx, None)?;
                     let mut elif_env = env.clone();
+                    if let Some((ref var_name, true)) = extract_str_is_ascii_var(&elif.condition) {
+                        let mut spec = elif_env.get_string_spec(var_name).unwrap_or_default();
+                        spec.encoding = crate::ast::contract::StringEncoding::Ascii;
+                        spec.has_explicit_encoding = true;
+                        elif_env.set_string_spec(var_name, spec);
+                    }
                     let elif_ret = self.check_stmt(&elif.body, &mut elif_env, ctx)?;
                     if !elif_ret {
                         all_elseif_return = false;
@@ -2580,12 +2616,26 @@ impl TypeChecker {
 
                 if let Some(else_stmt) = else_branch {
                     let mut else_env = env.clone();
+                    if let Some((ref var_name, false)) = ascii_narrow {
+                        let mut spec = else_env.get_string_spec(var_name).unwrap_or_default();
+                        spec.encoding = crate::ast::contract::StringEncoding::Ascii;
+                        spec.has_explicit_encoding = true;
+                        else_env.set_string_spec(var_name, spec);
+                    }
                     let else_returns = self.check_stmt(else_stmt, &mut else_env, ctx)?;
                     merged_env.merge_branch(&else_env);
                     *env = merged_env;
                     Ok(then_returns && all_elseif_return && else_returns)
                 } else {
                     env.merge_branch(&merged_env);
+                    if then_returns {
+                        if let Some((ref var_name, false)) = ascii_narrow {
+                            let mut spec = env.get_string_spec(var_name).unwrap_or_default();
+                            spec.encoding = crate::ast::contract::StringEncoding::Ascii;
+                            spec.has_explicit_encoding = true;
+                            env.set_string_spec(var_name, spec);
+                        }
+                    }
                     Ok(false)
                 }
             }
@@ -2871,6 +2921,36 @@ impl TypeChecker {
                                     stmt.span,
                                 ));
                             }
+                            if let (Some(ret_expr), Some(ret_contract)) =
+                                (opt_expr, &callable.return_contract)
+                            {
+                                if ret_contract.members.len() == 1 {
+                                    if let crate::type_system::contracts::ContractAtomInfo::String(
+                                        Some(ret_spec),
+                                    ) = ret_contract.members[0]
+                                    {
+                                        if let Some((actual_spec, is_lit)) =
+                                            infer_string_spec_from_expr(
+                                                ret_expr,
+                                                env,
+                                                &self.result.functions,
+                                            )
+                                        {
+                                            check_string_spec_compatibility(
+                                                actual_spec,
+                                                is_lit,
+                                                ret_spec,
+                                                ret_expr.span,
+                                                "Rule 3: Returns",
+                                                &format!(
+                                                    "Return value of '{}'",
+                                                    callable.callable_name
+                                                ),
+                                            )?;
+                                        }
+                                    }
+                                }
+                            }
                         }
                     }
                 }
@@ -3011,6 +3091,21 @@ impl TypeChecker {
                 param.span,
                 Some(&self.result.hierarchy),
             )?;
+
+            if let Some(ref contract) = sig.contract {
+                let p_bare = param.name.name.strip_prefix('$').unwrap_or(param.name.name);
+                if let Some(cp) = contract.params.iter().find(|cp| {
+                    cp.name.strip_prefix('$').unwrap_or(&cp.name) == p_bare
+                }) {
+                    if cp.ty.members.len() == 1 {
+                        if let crate::type_system::contracts::ContractAtomInfo::String(Some(spec)) =
+                            cp.ty.members[0]
+                        {
+                            body_env.set_string_spec(param.name.name, spec);
+                        }
+                    }
+                }
+            }
         }
 
         if let Some(ref body_stmts) = func.body {
@@ -3021,6 +3116,7 @@ impl TypeChecker {
                 enclosing_class: enclosing_class.map(|s| s.to_string()),
                 is_constructor: enclosing_class.is_some() && func.name.name == "__construct",
                 throws_contract: sig.contract.as_ref().and_then(|c| c.throws.clone()),
+                return_contract: sig.contract.as_ref().and_then(|c| c.returns.as_ref().map(|(t, _)| t.clone())),
                 catch_stack: Vec::new(),
             };
 
@@ -3369,7 +3465,64 @@ impl TypeChecker {
             ExprKind::Binary { op, left, right } => {
                 let left_ty = self.infer_expr(left, env, ctx, None)?;
                 let right_ty = self.infer_expr(right, env, ctx, None)?;
-                self.infer_binary_op(*op, &left_ty, &right_ty, expr.span)?
+                let res_ty = self.infer_binary_op(*op, &left_ty, &right_ty, expr.span)?;
+                if *op == BinaryOp::Concat
+                    || (*op == BinaryOp::Add && res_ty == RhpType::String)
+                {
+                    let l_spec = infer_string_spec_from_expr(left, env, &self.result.functions);
+                    let r_spec = infer_string_spec_from_expr(right, env, &self.result.functions);
+                    match (l_spec, r_spec) {
+                        (Some((l, _)), Some((r, _))) => {
+                            if let Err(msg) = l.concat_with(r) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::ContractViolation {
+                                        rule: "String Encoding Lattice".to_string(),
+                                        message: msg,
+                                    },
+                                    expr.span,
+                                ));
+                            }
+                        }
+                        (Some((l, _)), None)
+                            if matches!(
+                                l.encoding,
+                                crate::ast::contract::StringEncoding::Sjis
+                                    | crate::ast::contract::StringEncoding::EucJp
+                            ) && right_ty == RhpType::String =>
+                        {
+                            return Err(TypeError::new(
+                                TypeErrorKind::ContractViolation {
+                                    rule: "String Encoding Lattice".to_string(),
+                                    message: format!(
+                                        "Cannot concatenate string<{}> and string<utf8>. Convert explicitly.",
+                                        l.encoding
+                                    ),
+                                },
+                                expr.span,
+                            ));
+                        }
+                        (None, Some((r, _)))
+                            if matches!(
+                                r.encoding,
+                                crate::ast::contract::StringEncoding::Sjis
+                                    | crate::ast::contract::StringEncoding::EucJp
+                            ) && left_ty == RhpType::String =>
+                        {
+                            return Err(TypeError::new(
+                                TypeErrorKind::ContractViolation {
+                                    rule: "String Encoding Lattice".to_string(),
+                                    message: format!(
+                                        "Cannot concatenate string<utf8> and string<{}>. Convert explicitly.",
+                                        r.encoding
+                                    ),
+                                },
+                                expr.span,
+                            ));
+                        }
+                        _ => {}
+                    }
+                }
+                res_ty
             }
 
             ExprKind::Assign { op, target, value } => {
@@ -3472,6 +3625,7 @@ impl TypeChecker {
                         }
                     }
                     RhpType::String => RhpType::String,
+                    RhpType::Bytes => RhpType::Int,
                     _ => RhpType::Dynamic,
                 }
             }
@@ -3597,6 +3751,7 @@ impl TypeChecker {
                     enclosing_class: current_class.map(|s| s.to_string()),
                     is_constructor: false,
                     throws_contract: None,
+                    return_contract: None,
                     catch_stack: Vec::new(),
                 };
 
@@ -3900,6 +4055,7 @@ impl TypeChecker {
                             expr.span,
                         )?;
                         self.check_callee_throws(&sig, expr.span, ctx)?;
+                        self.check_call_string_contracts(&resolved_fn_name, &sig, args, env)?;
                         return Ok(self.record_expr_type(expr.span, sig.return_type));
                     }
                 }
@@ -4866,6 +5022,50 @@ impl TypeChecker {
         }
     }
 
+    fn check_call_string_contracts(
+        &self,
+        callable_name: &str,
+        sig: &FunctionSignature,
+        args: &[Argument<'_>],
+        env: &TypeEnvironment,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::contracts::ContractAtomInfo;
+        let Some(ref contract) = sig.contract else {
+            return Ok(());
+        };
+        for (idx, arg) in args.iter().enumerate() {
+            if arg.is_unpack {
+                continue;
+            }
+            let cp = if let Some(ref label) = arg.name {
+                contract
+                    .params
+                    .iter()
+                    .find(|p| p.name.strip_prefix('$').unwrap_or(&p.name) == label.name)
+            } else {
+                contract.params.get(idx)
+            };
+            let Some(cp) = cp else { continue };
+            if cp.ty.members.len() == 1 {
+                if let ContractAtomInfo::String(Some(expected_spec)) = cp.ty.members[0] {
+                    if let Some((actual_spec, is_lit)) =
+                        infer_string_spec_from_expr(&arg.value, env, &self.result.functions)
+                    {
+                        check_string_spec_compatibility(
+                            actual_spec,
+                            is_lit,
+                            expected_spec,
+                            arg.span,
+                            "Rule 2: Params",
+                            &format!("Argument #{} to '{}()'", idx + 1, callable_name),
+                        )?;
+                    }
+                }
+            }
+        }
+        Ok(())
+    }
+
     /// Verify call-site arguments against a declared function or method `FunctionSignature`.
     fn verify_call_arguments(
         &self,
@@ -5512,3 +5712,155 @@ fn extract_const_int(expr: &crate::ast::expr::Expr<'_>) -> Option<i128> {
         _ => None,
     }
 }
+
+fn infer_string_spec_from_expr(
+    expr: &crate::ast::expr::Expr<'_>,
+    env: &TypeEnvironment,
+    functions: &HashMap<String, FunctionSignature>,
+) -> Option<(crate::ast::contract::StringContractSpec, bool)> {
+    use crate::ast::contract::{StringContractSpec, StringEncoding};
+    use crate::ast::expr::{BinaryOp, ExprKind, Literal};
+    use crate::type_system::contracts::ContractAtomInfo;
+
+    match &expr.kind {
+        ExprKind::Literal(Literal::String { value, .. }) => {
+            let encoding = if value.is_ascii() {
+                StringEncoding::Ascii
+            } else {
+                StringEncoding::Utf8
+            };
+            let len = if encoding == StringEncoding::Ascii {
+                value.len()
+            } else {
+                value.chars().count()
+            };
+            Some((
+                StringContractSpec {
+                    encoding,
+                    has_explicit_encoding: true,
+                    min_len: Some(len),
+                    max_len: Some(len),
+                },
+                true,
+            ))
+        }
+        ExprKind::Variable(v) => env.get_string_spec(v.name).map(|s| (s, false)),
+        ExprKind::Grouping(inner) => infer_string_spec_from_expr(inner, env, functions),
+        ExprKind::Binary {
+            op: BinaryOp::Concat | BinaryOp::Add,
+            left,
+            right,
+        } => {
+            let (l_spec, l_lit) = infer_string_spec_from_expr(left, env, functions)?;
+            let (r_spec, r_lit) = infer_string_spec_from_expr(right, env, functions)?;
+            l_spec
+                .concat_with(r_spec)
+                .ok()
+                .map(|combined| (combined, l_lit && r_lit))
+        }
+        ExprKind::Call { callee, .. } => {
+            if let ExprKind::Ident(fn_ident) = &callee.kind {
+                let clean = fn_ident.name.strip_prefix('\\').unwrap_or(fn_ident.name);
+                let sig = functions.get(clean)?;
+                let ret = sig.contract.as_ref()?.returns.as_ref()?;
+                if ret.0.members.len() == 1 {
+                    if let ContractAtomInfo::String(Some(spec)) = ret.0.members[0] {
+                        return Some((spec, false));
+                    }
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn extract_str_is_ascii_var(expr: &crate::ast::expr::Expr<'_>) -> Option<(String, bool)> {
+    use crate::ast::expr::{ExprKind, UnaryOp};
+    match &expr.kind {
+        ExprKind::Grouping(inner) => extract_str_is_ascii_var(inner),
+        ExprKind::Unary {
+            op: UnaryOp::Not,
+            expr: inner,
+            ..
+        } => extract_str_is_ascii_var(inner).map(|(v, pos)| (v, !pos)),
+        ExprKind::StaticCall {
+            target,
+            method,
+            args,
+        } => {
+            let ExprKind::Ident(cls_ident) = &target.kind else {
+                return None;
+            };
+            let cls_clean = cls_ident.name.strip_prefix('\\').unwrap_or(cls_ident.name);
+            if cls_clean == "Str"
+                && matches!(method.name, "isAscii" | "is_ascii")
+                && args.len() == 1
+            {
+                if let ExprKind::Variable(v) = &args[0].value.kind {
+                    return Some((v.name.to_string(), true));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn check_string_spec_compatibility(
+    actual: crate::ast::contract::StringContractSpec,
+    is_exact_literal: bool,
+    expected: crate::ast::contract::StringContractSpec,
+    span: Span,
+    rule: &str,
+    context_label: &str,
+) -> Result<(), TypeError> {
+    use crate::ast::contract::StringEncoding;
+    use crate::type_system::contracts::string_spec_is_subtype;
+
+    if is_exact_literal {
+        if !string_spec_is_subtype(actual, expected) {
+            return Err(TypeError::new(
+                TypeErrorKind::ContractViolation {
+                    rule: rule.to_string(),
+                    message: format!(
+                        "{}: value ({}) does not satisfy `{}`",
+                        context_label, actual, expected
+                    ),
+                },
+                span,
+            ));
+        }
+        return Ok(());
+    }
+
+    let encodings_disjoint = matches!(
+        (actual.encoding, expected.encoding),
+        (StringEncoding::Sjis, e) if e != StringEncoding::Sjis
+    ) || matches!(
+        (actual.encoding, expected.encoding),
+        (StringEncoding::EucJp, e) if e != StringEncoding::EucJp
+    ) || matches!(
+        (actual.encoding, expected.encoding),
+        (e, StringEncoding::Sjis) if e != StringEncoding::Sjis
+    ) || matches!(
+        (actual.encoding, expected.encoding),
+        (e, StringEncoding::EucJp) if e != StringEncoding::EucJp
+    );
+
+    if encodings_disjoint {
+        return Err(TypeError::new(
+            TypeErrorKind::ContractViolation {
+                rule: rule.to_string(),
+                message: format!(
+                    "{}: incompatible string encodings `{}` and `{}` (explicit conversion required)",
+                    context_label, actual, expected
+                ),
+            },
+            span,
+        ));
+    }
+
+    Ok(())
+}
+

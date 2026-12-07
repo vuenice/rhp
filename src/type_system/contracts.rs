@@ -1,6 +1,6 @@
 use crate::ast::contract::{
     Contract, ContractDirectiveKind, ContractThrowsTarget, ContractType, ContractTypeAtom,
-    SizedScalar,
+    SizedScalar, StringContractSpec, StringEncoding,
 };
 use crate::lexer::span::Span;
 use crate::type_system::types::{CollectionSubtype, RhpType, TypeHierarchy};
@@ -12,7 +12,9 @@ pub enum ContractAtomInfo {
     SizedScalar(SizedScalar),
     Int,
     Float,
-    String,
+    String(Option<StringContractSpec>),
+    Bytes,
+    Rune,
     Bool,
     Null,
     Void,
@@ -28,7 +30,10 @@ impl fmt::Display for ContractAtomInfo {
             ContractAtomInfo::SizedScalar(s) => write!(f, "{}", s),
             ContractAtomInfo::Int => write!(f, "int"),
             ContractAtomInfo::Float => write!(f, "float"),
-            ContractAtomInfo::String => write!(f, "string"),
+            ContractAtomInfo::String(None) => write!(f, "string"),
+            ContractAtomInfo::String(Some(spec)) => write!(f, "{}", spec),
+            ContractAtomInfo::Bytes => write!(f, "bytes"),
+            ContractAtomInfo::Rune => write!(f, "rune"),
             ContractAtomInfo::Bool => write!(f, "bool"),
             ContractAtomInfo::Null => write!(f, "null"),
             ContractAtomInfo::Void => write!(f, "void"),
@@ -56,7 +61,9 @@ impl ContractTypeInfo {
                 ContractTypeAtom::SizedScalar(s) => ContractAtomInfo::SizedScalar(*s),
                 ContractTypeAtom::Int => ContractAtomInfo::Int,
                 ContractTypeAtom::Float => ContractAtomInfo::Float,
-                ContractTypeAtom::String => ContractAtomInfo::String,
+                ContractTypeAtom::String(spec) => ContractAtomInfo::String(*spec),
+                ContractTypeAtom::Bytes => ContractAtomInfo::Bytes,
+                ContractTypeAtom::Rune => ContractAtomInfo::Rune,
                 ContractTypeAtom::Bool => ContractAtomInfo::Bool,
                 ContractTypeAtom::Null => ContractAtomInfo::Null,
                 ContractTypeAtom::Void => ContractAtomInfo::Void,
@@ -248,7 +255,9 @@ fn atom_refines_rhp_type(
             ContractAtomInfo::SizedScalar(s) => s.is_float(),
             _ => false,
         },
-        RhpType::String => matches!(atom, ContractAtomInfo::String),
+        RhpType::String => matches!(atom, ContractAtomInfo::String(_)),
+        RhpType::Bytes => matches!(atom, ContractAtomInfo::Bytes),
+        RhpType::Rune => matches!(atom, ContractAtomInfo::Rune),
         RhpType::Bool => matches!(atom, ContractAtomInfo::Bool),
         RhpType::Null => matches!(atom, ContractAtomInfo::Null),
         RhpType::Void => matches!(atom, ContractAtomInfo::Void),
@@ -326,7 +335,13 @@ fn atom_is_subtype(
         (ContractAtomInfo::SizedScalar(s), ContractAtomInfo::Float) => s.is_float(),
         (ContractAtomInfo::Int, ContractAtomInfo::Int) => true,
         (ContractAtomInfo::Float, ContractAtomInfo::Float) => true,
-        (ContractAtomInfo::String, ContractAtomInfo::String) => true,
+        (ContractAtomInfo::String(a), ContractAtomInfo::String(b)) => {
+            let sub_spec = a.unwrap_or_default();
+            let sup_spec = b.unwrap_or_default();
+            string_spec_is_subtype(sub_spec, sup_spec)
+        }
+        (ContractAtomInfo::Bytes, ContractAtomInfo::Bytes) => true,
+        (ContractAtomInfo::Rune, ContractAtomInfo::Rune) => true,
         (ContractAtomInfo::Bool, ContractAtomInfo::Bool) => true,
         (ContractAtomInfo::Null, ContractAtomInfo::Null) => true,
         (ContractAtomInfo::Void, ContractAtomInfo::Void) => true,
@@ -348,3 +363,90 @@ fn atom_is_subtype(
         _ => false,
     }
 }
+
+/// Returns `true` if `sub` string contract is a subtype of `sup` (`sub <: sup`).
+///
+/// Rules:
+/// - `ascii <: utf8` (and bare `string` defaults to `utf8`), never the reverse.
+/// - `sjis` and `eucjp` are disjoint from each other and from `utf8`/`ascii`.
+/// - Length bounds: `sub.min_len >= sup.min_len` and `sub.max_len <= sup.max_len`.
+pub fn string_spec_is_subtype(sub: StringContractSpec, sup: StringContractSpec) -> bool {
+    let enc_ok = match (sub.encoding, sup.encoding) {
+        (a, b) if a == b => true,
+        (StringEncoding::Ascii, StringEncoding::Utf8) => true,
+        _ => false,
+    };
+    if !enc_ok {
+        return false;
+    }
+    if let Some(sup_min) = sup.min_len {
+        if sub.min_len.map_or(true, |m| m < sup_min) {
+            return false;
+        }
+    }
+    if let Some(sup_max) = sup.max_len {
+        if sub.max_len.map_or(true, |m| m > sup_max) {
+            return false;
+        }
+    }
+    true
+}
+
+/// Runtime profiler accumulator for observing string properties (encoding & length)
+/// to suggest `string<ascii, max N>` / `string<utf8, nonempty>` contracts.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub struct StringProfileStats {
+    pub samples: u64,
+    pub all_ascii: bool,
+    pub min_len: usize,
+    pub max_len: usize,
+}
+
+impl Default for StringProfileStats {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+impl StringProfileStats {
+    pub fn new() -> Self {
+        Self {
+            samples: 0,
+            all_ascii: true,
+            min_len: usize::MAX,
+            max_len: 0,
+        }
+    }
+
+    #[inline]
+    pub fn observe(&mut self, s: &str) {
+        let ascii = s.is_ascii();
+        let len = if ascii { s.len() } else { s.chars().count() };
+        self.samples += 1;
+        self.all_ascii &= ascii;
+        if len < self.min_len {
+            self.min_len = len;
+        }
+        if len > self.max_len {
+            self.max_len = len;
+        }
+    }
+
+    pub fn suggest_contract(&self) -> Option<StringContractSpec> {
+        if self.samples == 0 {
+            return None;
+        }
+        Some(StringContractSpec {
+            encoding: if self.all_ascii {
+                StringEncoding::Ascii
+            } else {
+                StringEncoding::Utf8
+            },
+            has_explicit_encoding: true,
+            min_len: if self.min_len >= 1 { Some(1) } else { None },
+            max_len: Some(self.max_len),
+        })
+    }
+}
+
+
