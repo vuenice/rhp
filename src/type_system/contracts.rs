@@ -154,7 +154,7 @@ impl ContractInfo {
                         throws_classes.push((clean, dir.span));
                     }
                 },
-                ContractDirectiveKind::Var { .. } => {}
+                ContractDirectiveKind::Var { .. } | ContractDirectiveKind::Prop { .. } => {}
             }
         }
 

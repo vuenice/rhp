@@ -931,3 +931,199 @@ fn execute_in_process_cache_or_log(
         span,
     ))
 }
+
+/// Field metadata extracted from an exported Rust `pub struct`.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustStructFieldMeta {
+    pub name: String,
+    pub rust_type: String,
+}
+
+/// Metadata for a Rust `pub struct` imported into RHP.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct RustStructMeta {
+    pub name: String,
+    pub fields: Vec<RustStructFieldMeta>,
+}
+
+/// Extract `pub struct Name { pub field: Type, ... }` definitions from Rust crate source code.
+pub fn extract_rust_structs(source: &str) -> Vec<RustStructMeta> {
+    let mut out = Vec::new();
+    let lines: Vec<&str> = source.lines().collect();
+    let mut i = 0;
+    while i < lines.len() {
+        let trimmed = lines[i].trim();
+        if let Some(rest) = trimmed.strip_prefix("pub struct ") {
+            if let Some(name) = rest.split(|c: char| !c.is_alphanumeric() && c != '_').next() {
+                if trimmed.contains('{') {
+                    let mut fields = Vec::new();
+                    i += 1;
+                    while i < lines.len() {
+                        let ft = lines[i].trim();
+                        if ft.starts_with('}') {
+                            break;
+                        }
+                        if let Some(field_rest) = ft.strip_prefix("pub ") {
+                            if let Some((fname, fty)) = field_rest.split_once(':') {
+                                let clean_ty = fty.trim().trim_end_matches(',').trim();
+                                fields.push(RustStructFieldMeta {
+                                    name: fname.trim().to_string(),
+                                    rust_type: clean_ty.to_string(),
+                                });
+                            }
+                        }
+                        i += 1;
+                    }
+                    if !name.is_empty() {
+                        out.push(RustStructMeta {
+                            name: name.to_string(),
+                            fields,
+                        });
+                    }
+                }
+            }
+        }
+        i += 1;
+    }
+    out
+}
+
+fn map_rust_type_to_rhp(rust_ty: &str) -> (String, Option<String>) {
+    let t = rust_ty.trim();
+    if let Some(inner) = t.strip_prefix("Option<").and_then(|s| s.strip_suffix('>')) {
+        let (base, _) = map_rust_type_to_rhp(inner);
+        return (format!("{}?", base.trim_end_matches('?')), None);
+    }
+    if let Some(inner) = t.strip_prefix("Vec<").and_then(|s| s.strip_suffix('>')) {
+        let (base, _) = map_rust_type_to_rhp(inner);
+        return ("list".to_string(), Some(format!("list<{}>", base)));
+    }
+    if t.starts_with("HashMap<") || t.starts_with("BTreeMap<") || t.starts_with("IndexMap<") {
+        return ("dict".to_string(), None);
+    }
+    match t {
+        "u8" | "u16" | "u32" | "u64" | "i8" | "i16" | "i32" | "i64" | "usize" | "isize" => {
+            ("int".to_string(), Some(t.to_string()))
+        }
+        "f32" | "f64" => ("float".to_string(), Some(t.to_string())),
+        "bool" => ("bool".to_string(), None),
+        "String" | "&str" => ("string".to_string(), None),
+        other => (other.to_string(), None),
+    }
+}
+
+/// Generate an RHP `struct` declaration (with `#prop` contracts for sized/generic types)
+/// from an imported [`RustStructMeta`].
+pub fn rust_struct_to_rhp_decl(meta: &RustStructMeta) -> String {
+    let mut contracts = Vec::new();
+    let mut fields = Vec::new();
+    for f in &meta.fields {
+        let (rhp_ty, prop_contract) = map_rust_type_to_rhp(&f.rust_type);
+        if let Some(c) = prop_contract {
+            contracts.push(format!("#prop {}: {}", f.name, c));
+        }
+        fields.push(format!("    {}: {},", f.name, rhp_ty));
+    }
+    let mut out = String::new();
+    for c in contracts {
+        out.push_str(&c);
+        out.push('\n');
+    }
+    out.push_str(&format!("struct {} {{\n", meta.name));
+    for line in fields {
+        out.push_str(&line);
+        out.push('\n');
+    }
+    out.push('}');
+    out
+}
+
+/// Generate a 1:1 Rust `#[derive(Debug, Clone, PartialEq, Serialize, Deserialize)]` struct
+/// from a compiled RHP [`CompiledStruct`].
+pub fn rhp_struct_to_rust_code(s: &crate::ir::CompiledStruct) -> String {
+    use crate::type_system::types::{CollectionSubtype, RhpType};
+    fn to_rust_ty(ty: &RhpType) -> String {
+        match ty {
+            RhpType::Int => "i64".to_string(),
+            RhpType::Float => "f64".to_string(),
+            RhpType::Bool => "bool".to_string(),
+            RhpType::String => "String".to_string(),
+            RhpType::Rune => "char".to_string(),
+            RhpType::Bytes => "Vec<u8>".to_string(),
+            RhpType::Nullable(inner) => format!("Option<{}>", to_rust_ty(inner)),
+            RhpType::Collection(CollectionSubtype::List(inner)) | RhpType::Array(inner) => {
+                format!("Vec<{}>", to_rust_ty(inner))
+            }
+            RhpType::Collection(CollectionSubtype::Dict(inner)) => {
+                format!("std::collections::HashMap<String, {}>", to_rust_ty(inner))
+            }
+            RhpType::Class(name) => name.strip_prefix('\\').unwrap_or(name).to_string(),
+            _ => "serde_json::Value".to_string(),
+        }
+    }
+
+    let mut out = String::from(
+        "#[derive(Debug, Clone, PartialEq, serde::Serialize, serde::Deserialize)]\n",
+    );
+    out.push_str(&format!("pub struct {} {{\n", s.name));
+    for f in &s.fields {
+        out.push_str(&format!("    pub {}: {},\n", f.name, to_rust_ty(&f.ty)));
+    }
+    out.push('}');
+    out
+}
+
+#[cfg(test)]
+mod struct_interop_tests {
+    use super::*;
+    use crate::ir::{CompiledStruct, CompiledStructField};
+    use crate::lexer::span::Span;
+    use crate::type_system::types::{CollectionSubtype, RhpType};
+    use std::collections::HashMap;
+
+    #[test]
+    fn imports_rust_struct_and_exports_rhp_struct_to_rust() {
+        let rust_src = r#"
+        #[derive(Serialize, Deserialize)]
+        pub struct OrderRow {
+            pub id: i64,
+            pub age: u8,
+            pub email: Option<String>,
+            pub tags: Vec<String>,
+        }
+        "#;
+        let structs = extract_rust_structs(rust_src);
+        assert_eq!(structs.len(), 1);
+        let rhp_decl = rust_struct_to_rhp_decl(&structs[0]);
+        assert!(rhp_decl.contains("#prop id: i64"));
+        assert!(rhp_decl.contains("#prop age: u8"));
+        assert!(rhp_decl.contains("#prop tags: list<string>"));
+        assert!(rhp_decl.contains("email: string?,"));
+        assert!(rhp_decl.contains("tags: list,"));
+
+        let compiled = CompiledStruct {
+            id: 0,
+            name: "OrderRow".to_string(),
+            fields: vec![
+                CompiledStructField {
+                    name: "id".to_string(),
+                    ty: RhpType::Int,
+                    is_optional: false,
+                    slot_index: 0,
+                },
+                CompiledStructField {
+                    name: "tags".to_string(),
+                    ty: RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::String))),
+                    is_optional: false,
+                    slot_index: 1,
+                },
+            ],
+            field_indices: HashMap::new(),
+            span: Span::default(),
+        };
+        let rust_out = rhp_struct_to_rust_code(&compiled);
+        assert!(rust_out.contains("serde::Serialize, serde::Deserialize"));
+        assert!(rust_out.contains("pub id: i64,"));
+        assert!(rust_out.contains("pub tags: Vec<String>,"));
+    }
+}

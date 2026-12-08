@@ -148,3 +148,107 @@ pub fn parse_stmt<'s>(source: &'s str) -> Result<Stmt<'s>, ParseError> {
     let mut parser = Parser::from_source(source)?;
     parser.parse_stmt()
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::ast::expr::ExprKind;
+
+    #[test]
+    fn parses_struct_decl_with_trailing_comma_and_prop_contract() {
+        let src = r#"
+        #prop age: u8
+        #prop tags: list<string>
+        struct UserRow {
+            id: int,
+            name: string,
+            email: string?,
+            tags: list,
+            age: int,
+        }
+        "#;
+        let prog = parse(src).expect("struct should parse");
+        assert_eq!(prog.statements.len(), 1);
+        match &prog.statements[0].kind {
+            StmtKind::StructDecl(s) => {
+                assert_eq!(s.name.name, "UserRow");
+                assert_eq!(s.fields.len(), 5);
+                assert_eq!(s.fields[0].name.name, "id");
+                assert_eq!(s.fields[2].name.name, "email");
+                assert!(s.fields[2].type_hint.is_nullable());
+                let contract = s.contract.as_ref().expect("should have #prop contract");
+                assert_eq!(contract.props().len(), 2);
+                assert_eq!(contract.props()[0].0.name, "age");
+                assert_eq!(contract.props()[1].0.name, "tags");
+            }
+            other => panic!("expected StructDecl, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn parses_struct_literal_and_empty_struct_literal() {
+        let src = r#"
+        $u = UserRow { id: 1, name: "A", email: null, tags: [], };
+        $empty = Empty {};
+        "#;
+        let prog = parse(src).expect("struct literals should parse");
+        assert_eq!(prog.statements.len(), 2);
+        match &prog.statements[0].kind {
+            StmtKind::Expr(e) => match &e.kind {
+                ExprKind::Assign { value, .. } => match &value.kind {
+                    ExprKind::StructLiteral { name, fields } => {
+                        assert_eq!(name.name, "UserRow");
+                        assert_eq!(fields.len(), 4);
+                        assert_eq!(fields[0].0.name, "id");
+                    }
+                    other => panic!("expected StructLiteral, got {:?}", other),
+                },
+                other => panic!("expected Assign, got {:?}", other),
+            },
+            other => panic!("expected Expr stmt, got {:?}", other),
+        }
+        match &prog.statements[1].kind {
+            StmtKind::Expr(e) => match &e.kind {
+                ExprKind::Assign { value, .. } => match &value.kind {
+                    ExprKind::StructLiteral { name, fields } => {
+                        assert_eq!(name.name, "Empty");
+                        assert!(fields.is_empty());
+                    }
+                    other => panic!("expected StructLiteral, got {:?}", other),
+                },
+                other => panic!("expected Assign, got {:?}", other),
+            },
+            other => panic!("expected Expr stmt, got {:?}", other),
+        }
+    }
+
+    #[test]
+    fn rejects_struct_behavior_modifiers_and_defaults() {
+        let cases = [
+            "struct Bad { public int $x; }",
+            "struct Bad { function foo() {} }",
+            "shared struct Bad { id: int }",
+            "struct Bad extends Base { id: int }",
+        ];
+        for src in cases {
+            let err = parse(src).expect_err(&format!("should reject: {}", src));
+            assert!(
+                err.to_string().contains("struct cannot have behavior, use class."),
+                "unexpected error for `{}`: {}",
+                src,
+                err
+            );
+        }
+
+        let err_default = parse("struct Bad { id: int = 1 }").expect_err("should reject default");
+        assert!(err_default
+            .to_string()
+            .contains("struct fields cannot have default values in v1."));
+
+        let err_missing_type = parse("struct Bad { id }").expect_err("should reject missing type");
+        assert!(err_missing_type
+            .to_string()
+            .contains("requires a type annotation"));
+    }
+}
+

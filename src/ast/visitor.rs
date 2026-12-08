@@ -193,6 +193,7 @@ pub fn walk_stmt<'s, V: AstVisitor<'s> + ?Sized>(visitor: &mut V, stmt: &Stmt<'s
                 }
             }
         }
+        StmtKind::StructDecl(_) => {}
         StmtKind::Namespace { body, .. } => {
             if let Some(stmts) = body {
                 for s in stmts {
@@ -282,6 +283,11 @@ pub fn walk_expr<'s, V: AstVisitor<'s> + ?Sized>(visitor: &mut V, expr: &Expr<'s
                     visitor.visit_expr(k);
                 }
                 visitor.visit_expr(&el.value);
+            }
+        }
+        ExprKind::StructLiteral { fields, .. } => {
+            for (_, val) in fields {
+                visitor.visit_expr(val);
             }
         }
         ExprKind::ArrayIndex { array, index } => {

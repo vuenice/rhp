@@ -312,6 +312,10 @@ pub enum ContractDirectiveKind<'s> {
         var: Variable<'s>,
         ty: ContractType<'s>,
     },
+    Prop {
+        name: Ident<'s>,
+        ty: ContractType<'s>,
+    },
 }
 
 impl<'s> fmt::Display for ContractDirective<'s> {
@@ -321,6 +325,7 @@ impl<'s> fmt::Display for ContractDirective<'s> {
             ContractDirectiveKind::Returns { ty } => write!(f, "#returns {}", ty),
             ContractDirectiveKind::Throws { target } => write!(f, "#throws {}", target),
             ContractDirectiveKind::Var { var, ty } => write!(f, "#var {}: {}", var.name, ty),
+            ContractDirectiveKind::Prop { name, ty } => write!(f, "#prop {}: {}", name.name, ty),
         }
     }
 }
@@ -370,6 +375,16 @@ impl<'s> Contract<'s> {
             .iter()
             .filter_map(|d| match &d.kind {
                 ContractDirectiveKind::Var { var, ty } => Some((var, ty, d.span)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    pub fn props(&self) -> Vec<(&Ident<'s>, &ContractType<'s>, Span)> {
+        self.directives
+            .iter()
+            .filter_map(|d| match &d.kind {
+                ContractDirectiveKind::Prop { name, ty } => Some((name, ty, d.span)),
                 _ => None,
             })
             .collect()
@@ -431,6 +446,12 @@ impl<'s> ContractDirective<'s> {
             ContractDirectiveKind::Var { var, ty } => serde_json::json!({
                 "kind": "var",
                 "var": var.name,
+                "type": ty.to_string(),
+                "span": span_obj,
+            }),
+            ContractDirectiveKind::Prop { name, ty } => serde_json::json!({
+                "kind": "prop",
+                "name": name.name,
                 "type": ty.to_string(),
                 "span": span_obj,
             }),

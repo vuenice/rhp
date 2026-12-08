@@ -87,6 +87,13 @@ impl VM {
                 Ok(Json::Object(out))
             }
             PhpValue::Object(rc) => self.encode_object(&rc.clone(), depth, stack, span),
+            PhpValue::Struct(st) => {
+                let mut out = Vec::with_capacity(st.slots.len());
+                for (i, val) in st.slots.iter().enumerate() {
+                    out.push((i.to_string(), self.encode_value(val, depth + 1, stack, span)?));
+                }
+                Ok(Json::Object(out))
+            }
             PhpValue::Closure(_) => Err(self.ser_err(span, "Cannot serialize closure")),
             PhpValue::Resource(_) => Err(self.ser_err(span, "Cannot serialize resource")),
             PhpValue::Future(_) => Err(self.ser_err(span, "Cannot serialize future")),

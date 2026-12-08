@@ -143,3 +143,78 @@ fn encode_rejects_bad_options_and_validate_checks_text() {
         ])
     );
 }
+
+#[test]
+fn decode_options_and_last_error_tracking() {
+    let source = r#"
+        $ok = Json::decode('{"a":1}');
+        $codeOk = Json::lastError();
+        $msgOk = Json::lastErrorMsg();
+
+        $bad = Json::decode('{bad}');
+        $codeBad = Json::lastError();
+        $msgBad = Json::lastErrorMsg();
+
+        $shallow = Json::decode('{"a":{"b":1}}', ["depth" => 1]);
+        $codeDepth = Json::lastError();
+        $msgDepth = Json::lastErrorMsg();
+
+        $big = Json::decode('{"id":9223372036854775808}', ["bigintAsString" => true]);
+        $codeReset = Json::lastError();
+
+        return [
+            $ok["a"],
+            $codeOk,
+            $msgOk,
+            $bad,
+            $codeBad,
+            $msgBad,
+            $shallow,
+            $codeDepth,
+            $msgDepth,
+            $big["id"],
+            $codeReset,
+        ];
+    "#;
+    let value = run_source(source).expect("decode options and last error");
+    assert_eq!(
+        value,
+        PhpValue::list(vec![
+            PhpValue::Int(1),
+            PhpValue::Int(0),
+            PhpValue::string("No error"),
+            PhpValue::Null,
+            PhpValue::Int(4),
+            PhpValue::string("Syntax error"),
+            PhpValue::Null,
+            PhpValue::Int(1),
+            PhpValue::string("Maximum stack depth exceeded"),
+            PhpValue::string("9223372036854775808"),
+            PhpValue::Int(0),
+        ])
+    );
+
+    let err = run_source(r#"return Json::decode('{bad}', ["throwOnError" => true]);"#)
+        .expect_err("throwOnError should fail");
+    assert!(err.to_string().contains("Syntax error"), "{}", err);
+
+    let err = run_source(r#"return Json::decode('{"a":1}', ["depth" => 0]);"#)
+        .expect_err("depth 0 should fail");
+    assert!(err.to_string().contains("depth"), "{}", err);
+
+    let legacy = run_source(
+        r#"
+            $d = json_decode('{bad}');
+            return [json_last_error(), json_last_error_msg()];
+        "#,
+    )
+    .expect("legacy json_last_error");
+    assert_eq!(
+        legacy,
+        PhpValue::list(vec![
+            PhpValue::Int(4),
+            PhpValue::string("Syntax error"),
+        ])
+    );
+}
+

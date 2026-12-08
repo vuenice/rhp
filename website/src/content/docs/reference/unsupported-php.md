@@ -1375,4 +1375,33 @@ rhp migrate ./app --format=json
 - **File-Based Code Generation / Config Caching with `var_export`:** Code patterns that write `var_export` output to `.php` files for dynamic `require`/`include` are flagged to be migrated to `Bin::encode()` / `Bin::decode()` or `Json::encode()` / `Json::decode()`.
 - **Dynamic File Inclusions (`require`, `include`, `require_once`, `include_once`):** Flagged as fatal errors (`RHP0120`) to be migrated to static `import` or `use` statements with literal paths or namespaces, with runtime package loading converted to build-time PSR-4 manifests.
 
+---
+
+## `stdClass`, `(object)` Casts, and Dynamic Property Access
+
+**Not supported in RHP:**
+- `new stdClass()` / `stdClass` dynamic bags
+- `(object) [...]` array-to-object casts
+- Dynamic property access (`$obj->$key`), `property_exists()`, and `get_object_vars()` on arbitrary shapes
+
+### Why They Are Rejected
+
+- **Unchecked shapes:** `stdClass` allows arbitrary runtime property creation and silent `null` reads on typos, defeating compile-time slot resolution and JIT packed struct layouts.
+- **No clear ownership:** Mixing `stdClass` with associative arrays blurs fixed-schema records and dynamic maps.
+
+### What Replaces Them in RHP
+
+- **Known shape -> `struct`:** Use `struct` for fixed, typed, immutable data records with compile-time slot indexing, `->with('field' => val)` copy-on-write updates, `::fromDict()`, `::fromJson()`, `->toDict()`, and `->toJson()`.
+- **Unknown/dynamic keys -> `dict`:** Use `dict` (`$d['key']`) when keys are only known at runtime.
+
+### Migration Behavior (`rhp migrate`)
+
+1. `new stdClass; $o->a = 1;` with statically known keys -> rewritten to an inferred `struct` + struct literal (auto-generated struct names are flagged for review).
+2. `(object)['a' => 1, 'b' => 2]` -> rewritten to an inferred `struct` + struct literal.
+3. `json_decode($s)` / `json_decode($s, false)` -> `X::fromJson($s)` if keys are known, otherwise `json_decode($s, true)` returning `dict`.
+4. `DB::select(...)` with known columns -> inferred `struct`, otherwise `dict`.
+5. PHPDoc `array{...}` -> inferred `struct`.
+6. Dynamic `$o->$k`, `property_exists`, `get_object_vars` -> `dict` + migration warning with `file:line`.
+
+
 
