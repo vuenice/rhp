@@ -210,7 +210,7 @@ impl RhpType {
                     "bool" | "Bool" | "true" | "false" => Ok(RhpType::Bool),
                     "void" => Ok(RhpType::Void),
                     "never" => Ok(RhpType::Never),
-                    "mixed" => Ok(RhpType::Mixed),
+                    "mixed" | "any" => Ok(RhpType::Mixed),
                     "null" | "Null" => Ok(RhpType::Null),
                     "object" => Ok(RhpType::Object),
                     "array" => Ok(RhpType::Array(Box::new(RhpType::Mixed))),
@@ -1025,13 +1025,34 @@ pub struct EnumTypeInfo {
     pub span: Span,
 }
 
-/// Complete nominal class, interface, trait, and enum hierarchy for subtype checking.
+/// Field type metadata for a declared `struct`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructFieldTypeInfo {
+    pub name: String,
+    pub ty: RhpType,
+    pub is_optional: bool,
+    pub slot_index: usize,
+    pub span: Span,
+}
+
+/// Complete nominal metadata for a declared `struct`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructTypeInfo {
+    pub id: u32,
+    pub name: String,
+    pub fields: Vec<StructFieldTypeInfo>,
+    pub field_indices: HashMap<String, usize>,
+    pub span: Span,
+}
+
+/// Complete nominal class, interface, trait, enum, and struct hierarchy for subtype checking.
 #[derive(Debug, Clone)]
 pub struct TypeHierarchy {
     pub classes: HashMap<String, ClassTypeInfo>,
     pub interfaces: HashMap<String, InterfaceTypeInfo>,
     pub traits: HashMap<String, ClassTypeInfo>,
     pub enums: HashMap<String, EnumTypeInfo>,
+    pub structs: HashMap<String, StructTypeInfo>,
 }
 
 fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
@@ -1299,6 +1320,7 @@ impl Default for TypeHierarchy {
             interfaces: default_standard_interfaces(),
             traits: HashMap::new(),
             enums: HashMap::new(),
+            structs: HashMap::new(),
         }
     }
 }
@@ -1306,6 +1328,11 @@ impl Default for TypeHierarchy {
 impl TypeHierarchy {
     pub fn new() -> Self {
         Self::default()
+    }
+
+    pub fn get_struct(&self, name: &str) -> Option<&StructTypeInfo> {
+        let clean = name.strip_prefix('\\').unwrap_or(name);
+        self.structs.get(clean).or_else(|| self.structs.get(name))
     }
 
     /// Returns true if `sub` is a nominal subtype of `sup` via `extends`, `implements`, or `use` traits.

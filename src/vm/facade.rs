@@ -1001,7 +1001,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }),
             }
         }
-        "mbStrlen" | "mb_strlen" => {
+        "mbStrlen" => {
             let val = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::mbStrlen".to_string(),
                 passed: args.len(),
@@ -1030,7 +1030,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }),
             }
         }
-        "graphemeLen" | "grapheme_len" => {
+        "graphemeLen" => {
             let val = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::graphemeLen".to_string(),
                 passed: args.len(),
@@ -1049,7 +1049,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }),
             }
         }
-        "mbSubstr" | "mb_substr" => {
+        "mbSubstr" => {
             let val = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::mbSubstr".to_string(),
                 passed: args.len(),
@@ -1072,7 +1072,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }),
             }
         }
-        "convertEncoding" | "convert_encoding" => {
+        "convertEncoding" => {
             let val = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::convertEncoding".to_string(),
                 passed: args.len(),
@@ -1095,7 +1095,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
                 .map_err(|(cls, msg)| RuntimeErrorKind::UncaughtException { class: cls, message: msg })?;
             Ok(PhpValue::bytes(converted))
         }
-        "detectEncoding" | "detect_encoding" => {
+        "detectEncoding" => {
             let val = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::detectEncoding".to_string(),
                 passed: args.len(),
@@ -1192,7 +1192,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
                 Ok(PhpValue::Bool(true))
             }
         }
-        "digit" | "isDigit" | "is_digit" => {
+        "digit" | "isDigit" => {
             let target = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::digit".to_string(),
                 passed: args.len(),
@@ -1211,7 +1211,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
             };
             Ok(PhpValue::Bool(is_match))
         }
-        "alpha" | "isAlpha" | "is_alpha" => {
+        "alpha" | "isAlpha" => {
             let target = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::alpha".to_string(),
                 passed: args.len(),
@@ -1226,7 +1226,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
             };
             Ok(PhpValue::Bool(is_match))
         }
-        "alnum" | "isAlnum" | "is_alnum" | "alphaNum" | "alphanumeric" => {
+        "alnum" | "isAlnum" | "alphaNum" | "alphanumeric" => {
             let target = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::alnum".to_string(),
                 passed: args.len(),
@@ -1245,7 +1245,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
             };
             Ok(PhpValue::Bool(is_match))
         }
-        "isAscii" | "is_ascii" => {
+        "isAscii" => {
             let arg = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Str::isAscii".to_string(),
                 passed: args.len(),
@@ -1263,12 +1263,12 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
             let needle = get_arg_str(args, 1, "Str::contains")?;
             Ok(PhpValue::Bool(haystack.contains(&needle)))
         }
-        "startsWith" | "starts_with" => {
+        "startsWith" => {
             let s = get_arg_str(args, 0, "Str::startsWith")?;
             let prefix = get_arg_str(args, 1, "Str::startsWith")?;
             Ok(PhpValue::Bool(s.starts_with(&prefix)))
         }
-        "endsWith" | "ends_with" => {
+        "endsWith" => {
             let s = get_arg_str(args, 0, "Str::endsWith")?;
             let suffix = get_arg_str(args, 1, "Str::endsWith")?;
             Ok(PhpValue::Bool(s.ends_with(&suffix)))
@@ -1406,7 +1406,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
                 Ok(PhpValue::string(arg2.replace(&arg0, &arg1)))
             }
         }
-        "replaceWithCount" | "replace_with_count" => {
+        "replaceWithCount" => {
             let (out, _count) = str_replace_with_count(args)?;
             Ok(PhpValue::string(out))
         }
@@ -1628,7 +1628,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
         // Count the number of non-overlapping substring occurrences.
         // Example: `Str::countOccurrences("hello world hello", "hello")` -> `2`
-        "countOccurrences" | "count_occurrences" => {
+        "countOccurrences" => {
             let haystack = get_arg_str(args, 0, "Str::countOccurrences")?;
             let needle = get_arg_str(args, 1, "Str::countOccurrences")?;
             if needle.is_empty() {
@@ -1641,7 +1641,7 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
         // Replace text within a portion of a string.
         // Example: `Str::replaceAt("abcdef", "123", 2, 2)` -> `"ab123ef"`
-        "replaceAt" | "replace_at" => {
+        "replaceAt" => {
             let s = get_arg_str(args, 0, "Str::replaceAt")?;
             let replacement = get_arg_str(args, 1, "Str::replaceAt")?;
             let start = args.get(2).and_then(|v| v.to_i64()).ok_or_else(|| RuntimeErrorKind::TooFewArguments {
@@ -2121,7 +2121,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             Ok(PhpValue::list(out))
         }
-        "chunk" | "array_chunk" => {
+        "chunk" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             let size = args.get(1).and_then(|v| v.to_i64()).unwrap_or(1).max(1) as usize;
             match target {
@@ -2163,7 +2163,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "pluck" | "column" | "array_column" => {
+        "pluck" | "column" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             let key = args.get(1).map(|v| v.to_php_string()).unwrap_or_default();
             let key_by = args.get(2).map(|v| v.to_php_string());
@@ -2287,7 +2287,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "flip" | "array_flip" => {
+        "flip" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             match target {
                 PhpValue::Dict(d) => {
@@ -2313,7 +2313,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "combine" | "array_combine" => {
+        "combine" => {
             let keys_arg = args.first().unwrap_or(&PhpValue::Null);
             let vals_arg = args.get(1).unwrap_or(&PhpValue::Null);
             let keys = extract_array_elements(keys_arg);
@@ -2329,7 +2329,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             Ok(PhpValue::dict_from_map(map))
         }
-        "countValues" | "count_values" | "array_count_values" | "countBy" => {
+        "countValues" | "countBy" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             let items: Vec<PhpValue> = match target {
                 PhpValue::Dict(d) => d.borrow().values().cloned().collect(),
@@ -2371,7 +2371,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "randomKey" | "randomKeys" | "randKey" | "array_rand" => {
+        "randomKey" | "randomKeys" | "randKey" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             let num = args.get(1).and_then(|v| v.to_i64()).unwrap_or(1) as usize;
             match target {
@@ -2526,7 +2526,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "diff" | "array_diff" => {
+        "diff" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             let other_args = if args.len() > 1 { &args[1..] } else { &[] };
             let mut exclude = HashSet::new();
@@ -2561,7 +2561,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "diffKey" | "diffKeys" | "array_diff_key" => {
+        "diffKey" | "diffKeys" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             let other_args = if args.len() > 1 { &args[1..] } else { &[] };
             let mut exclude_keys = HashSet::new();
@@ -2593,7 +2593,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "intersect" | "array_intersect" => {
+        "intersect" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             let other_args = if args.len() > 1 { &args[1..] } else { &[] };
             let other_sets: Vec<HashSet<PhpValue>> = other_args
@@ -2629,7 +2629,7 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }
             }
         }
-        "intersectKey" | "intersectKeys" | "array_intersect_key" => {
+        "intersectKey" | "intersectKeys" => {
             let target = args.first().unwrap_or(&PhpValue::Null);
             let other_args = if args.len() > 1 { &args[1..] } else { &[] };
             let other_key_sets: Vec<HashSet<String>> = other_args
@@ -3789,7 +3789,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
                 }),
             }
         }
-        "getContent" | "get_content" => {
+        "getContent" => {
             let path = get_arg_str(args, 0, "File::getContent")?;
             let offset = args.get(3).and_then(|v| v.to_i64()).unwrap_or(0);
             let length = args.get(4).and_then(|v| if v.is_null() { None } else { v.to_i64() });
@@ -3820,7 +3820,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
             };
             Ok(PhpValue::string(String::from_utf8_lossy(final_bytes).into_owned()))
         }
-        "readBytes" | "read_bytes" => {
+        "readBytes" => {
             let path = get_arg_str(args, 0, "File::readBytes")?;
             record_fiber_io_start(IoKind::FileRead { path: path.clone() });
             let raw = match std::fs::read(&path) {
@@ -3985,7 +3985,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
             record_fiber_io_finish();
             res
         }
-        "parseMode" | "parse_mode" => {
+        "parseMode" => {
             let mode_val = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "File::parseMode".to_string(),
                 passed: args.len(),
@@ -3996,7 +3996,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
                 None => Ok(PhpValue::Bool(false)),
             }
         }
-        "mkdir" | "makeDirectory" | "make_directory" => {
+        "mkdir" | "makeDirectory" => {
             let path = get_arg_str(args, 0, "File::mkdir")?;
             let mode = if let Some(mode_val) = args.get(1) {
                 if mode_val.is_null() {
@@ -4163,7 +4163,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
             record_fiber_io_finish();
             Ok(PhpValue::Bool(ok))
         }
-        "mimeType" | "mime_type" => {
+        "mimeType" => {
             let path = get_arg_str(args, 0, "File::mimeType")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
             let res = match detect_mime_type_for_path(std::path::Path::new(&path)) {
@@ -4173,7 +4173,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
             record_fiber_io_finish();
             res
         }
-        "guessExtension" | "guess_extension" => {
+        "guessExtension" => {
             let target = get_arg_str(args, 0, "File::guessExtension")?;
             match guess_extension(&target) {
                 Some(ext) => Ok(PhpValue::string(ext)),
@@ -4280,12 +4280,12 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
             record_fiber_io_finish();
             res
         }
-        "isFile" | "is_file" => {
+        "isFile" => {
             let path = get_arg_str(args, 0, "File::isFile")?;
             let is_f = std::path::Path::new(&path).is_file();
             Ok(PhpValue::Bool(is_f))
         }
-        "isDirectory" | "is_dir" => {
+        "isDirectory" => {
             let path = get_arg_str(args, 0, "File::isDirectory")?;
             let is_d = std::path::Path::new(&path).is_dir();
             Ok(PhpValue::Bool(is_d))
@@ -4304,7 +4304,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
             map.insert("filename".to_string(), PhpValue::string(filename));
             Ok(PhpValue::dict_from_map(map))
         }
-        "modifiedAt" | "modified_at" => {
+        "modifiedAt" => {
             let path = get_arg_str(args, 0, "File::modifiedAt")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
             let meta = match std::fs::metadata(&path) {
@@ -4336,7 +4336,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
                 Ok(PhpValue::Int((duration as i128) as i64))
             }
         }
-        "isReadable" | "is_readable" => {
+        "isReadable" => {
             let path = get_arg_str(args, 0, "File::isReadable")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
             #[cfg(unix)]
@@ -4353,7 +4353,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
             record_fiber_io_finish();
             Ok(PhpValue::Bool(ok))
         }
-        "isWritable" | "is_writable" => {
+        "isWritable" => {
             let path = get_arg_str(args, 0, "File::isWritable")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
             #[cfg(unix)]
@@ -4424,8 +4424,8 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
             crate::vm::csv::rewind_stream(val)
         }
         "clearstatcache" | "clearStatCache" => dispatch_sys("clearstatcache", args),
-        "diskFreeSpace" | "disk_free_space" | "diskfreespace" => dispatch_sys("disk_free_space", args),
-        "diskTotalSpace" | "disk_total_space" => dispatch_sys("disk_total_space", args),
+        "diskFreeSpace" | "diskfreespace" => dispatch_sys("disk_free_space", args),
+        "diskTotalSpace" => dispatch_sys("disk_total_space", args),
         "sysGetTempDir" | "sys_get_temp_dir" | "getTempDir" => {
             Ok(PhpValue::string(get_system_temp_dir()))
         }
@@ -4533,7 +4533,7 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 VmFuture::pending(rx),
             ))))
         }
-        "readBytes" | "read_bytes" => {
+        "readBytes" => {
             let path = get_arg_str(args, 0, "AFile::readBytes")?;
             record_fiber_io_start(IoKind::FileRead { path: path.clone() });
             let (tx, rx) = std::sync::mpsc::channel();
@@ -4678,7 +4678,7 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 VmFuture::pending(rx),
             ))))
         }
-        "mimeType" | "mime_type" => {
+        "mimeType" => {
             let path = get_arg_str(args, 0, "AFile::mimeType")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
             let (tx, rx) = std::sync::mpsc::channel();
@@ -4694,7 +4694,7 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 VmFuture::pending(rx),
             ))))
         }
-        "guessExtension" | "guess_extension" => {
+        "guessExtension" => {
             let target = get_arg_str(args, 0, "AFile::guessExtension")?;
             let (tx, rx) = std::sync::mpsc::channel();
             rt.spawn(async move {
@@ -4803,7 +4803,7 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 VmFuture::pending(rx),
             ))))
         }
-        "mkdir" | "makeDirectory" | "make_directory" => {
+        "mkdir" | "makeDirectory" => {
             let path = get_arg_str(args, 0, "AFile::mkdir")?;
             let mode = if let Some(mode_val) = args.get(1) {
                 if mode_val.is_null() {
@@ -6578,7 +6578,7 @@ fn dispatch_response(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             Ok(PhpValue::Null)
         }
-        "rawCookie" | "raw_cookie" => {
+        "rawCookie" => {
             let name = get_arg_str(args, 0, "Response::rawCookie")?;
             let raw_val = args.get(1).map(|v| v.to_php_string()).unwrap_or_default();
             if !name.is_empty() {
@@ -7547,7 +7547,9 @@ fn dispatch_php_fun(method: &str, args: &[PhpValue]) -> FacadeResult {
             Ok(PhpValue::Int(res))
         }
         "json_encode" => json_encode_value("encode", args),
-        "json_decode" => json_decode_value(args),
+        "json_decode" => json_decode_legacy(args),
+        "json_last_error" => dispatch_json("lastError", args),
+        "json_last_error_msg" => dispatch_json("lastErrorMsg", args),
         "class_exists" => dispatch_reflect("classExists", args),
         "function_exists" => dispatch_reflect("functionExists", args),
         "is_null" => dispatch_validate("null", args),
@@ -8519,24 +8521,69 @@ pub fn arr_undot(dotted: &IndexMap<String, PhpValue>) -> PhpValue {
     root
 }
 
+const JSON_ERROR_NONE: i64 = 0;
+const JSON_ERROR_DEPTH: i64 = 1;
+const JSON_ERROR_SYNTAX: i64 = 4;
+const JSON_ERROR_INF_OR_NAN: i64 = 7;
+const JSON_ERROR_UNSUPPORTED_TYPE: i64 = 8;
+
+thread_local! {
+    static JSON_LAST_ERROR: RefCell<(i64, String)> = RefCell::new((JSON_ERROR_NONE, "No error".to_string()));
+}
+
+fn clear_json_last_error() {
+    JSON_LAST_ERROR.with(|cell| {
+        *cell.borrow_mut() = (JSON_ERROR_NONE, "No error".to_string());
+    });
+}
+
+fn set_json_last_error(code: i64, msg: &str) {
+    JSON_LAST_ERROR.with(|cell| {
+        *cell.borrow_mut() = (code, msg.to_string());
+    });
+}
+
 fn dispatch_json(method: &str, args: &[PhpValue]) -> FacadeResult {
     match method {
         "encode" | "stringify" => json_encode_value(method, args),
         "decode" => json_decode_value(args),
+        "lastError" => {
+            let code = JSON_LAST_ERROR.with(|cell| cell.borrow().0);
+            Ok(PhpValue::Int(code))
+        }
+        "lastErrorMsg" => {
+            let msg = JSON_LAST_ERROR.with(|cell| cell.borrow().1.clone());
+            Ok(PhpValue::string(msg))
+        }
         "validate" => {
             let s = get_arg_str(args, 0, "Json::validate")?;
-            Ok(PhpValue::Bool(json_text_is_valid(&s)))
+            let valid = json_text_is_valid(&s);
+            if valid {
+                clear_json_last_error();
+            } else {
+                set_json_last_error(JSON_ERROR_SYNTAX, "Syntax error");
+            }
+            Ok(PhpValue::Bool(valid))
         }
         "parse" => {
             let s = get_arg_str(args, 0, "Json::parse")?;
             match parse_json_value(&s) {
-                Ok(PhpValue::Dict(d)) => Ok(PhpValue::Dict(d)),
-                Ok(_) => Err(RuntimeErrorKind::Custom {
-                    message: "Json::parse() expects a JSON object".to_string(),
-                }),
-                Err(err) => Err(RuntimeErrorKind::Custom {
-                    message: format!("Json::parse() failed: {err}"),
-                }),
+                Ok(PhpValue::Dict(d)) => {
+                    clear_json_last_error();
+                    Ok(PhpValue::Dict(d))
+                }
+                Ok(_) => {
+                    set_json_last_error(JSON_ERROR_SYNTAX, "Syntax error");
+                    Err(RuntimeErrorKind::Custom {
+                        message: "Json::parse() expects a JSON object".to_string(),
+                    })
+                }
+                Err(err) => {
+                    set_json_last_error(JSON_ERROR_SYNTAX, "Syntax error");
+                    Err(RuntimeErrorKind::Custom {
+                        message: format!("Json::parse() failed: {err}"),
+                    })
+                }
             }
         }
         "serialize" | "deserialize" => Err(RuntimeErrorKind::Custom {
@@ -8584,10 +8631,22 @@ fn json_encode_value(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
     };
     match write_json_text(&val, &options, 0) {
-        Ok(text) => Ok(PhpValue::string(text)),
-        Err(message) => Err(RuntimeErrorKind::Custom {
-            message: message.replace("Json::encode()", &format!("Json::{method}()")),
-        }),
+        Ok(text) => {
+            clear_json_last_error();
+            Ok(PhpValue::string(text))
+        }
+        Err(message) => {
+            if message.contains("maximum nesting depth") {
+                set_json_last_error(JSON_ERROR_DEPTH, "Maximum stack depth exceeded");
+            } else if message.contains("non-finite float") {
+                set_json_last_error(JSON_ERROR_INF_OR_NAN, "Inf and NaN cannot be JSON encoded");
+            } else {
+                set_json_last_error(JSON_ERROR_UNSUPPORTED_TYPE, "Type is not supported");
+            }
+            Err(RuntimeErrorKind::Custom {
+                message: message.replace("Json::encode()", &format!("Json::{method}()")),
+            })
+        }
     }
 }
 
@@ -9039,12 +9098,130 @@ fn expect_json_literal(chars: &[char], i: &mut usize, literal: &str) -> Result<(
     }
 }
 
+struct JsonDecodeOptions {
+    depth: usize,
+    bigint_as_string: bool,
+    throw_on_error: bool,
+}
+
+impl Default for JsonDecodeOptions {
+    fn default() -> Self {
+        Self {
+            depth: 512,
+            bigint_as_string: false,
+            throw_on_error: false,
+        }
+    }
+}
+
+struct JsonDecodeError {
+    code: i64,
+    message: &'static str,
+}
+
+fn parse_json_decode_options(
+    map: &indexmap::IndexMap<String, PhpValue>,
+) -> Result<JsonDecodeOptions, RuntimeErrorKind> {
+    let mut options = JsonDecodeOptions::default();
+    for (key, value) in map {
+        match key.as_str() {
+            "depth" => {
+                let depth = match value {
+                    PhpValue::Int(n) if *n >= 1 => *n as usize,
+                    _ => {
+                        return Err(RuntimeErrorKind::Custom {
+                            message: "Json::decode() option 'depth' must be an int greater than 0"
+                                .to_string(),
+                        });
+                    }
+                };
+                options.depth = depth;
+            }
+            "bigintAsString" => {
+                options.bigint_as_string = match value {
+                    PhpValue::Bool(b) => *b,
+                    _ => {
+                        return Err(RuntimeErrorKind::Custom {
+                            message: format!("Json::decode() option '{key}' must be a bool"),
+                        });
+                    }
+                };
+            }
+            "throwOnError" => {
+                options.throw_on_error = match value {
+                    PhpValue::Bool(b) => *b,
+                    _ => {
+                        return Err(RuntimeErrorKind::Custom {
+                            message: format!("Json::decode() option '{key}' must be a bool"),
+                        });
+                    }
+                };
+            }
+            other => {
+                return Err(RuntimeErrorKind::Custom {
+                    message: format!("Json::decode() unknown option '{other}'"),
+                });
+            }
+        }
+    }
+    Ok(options)
+}
+
+fn run_json_decode(method: &str, s: &str, options: &JsonDecodeOptions) -> FacadeResult {
+    match parse_json_value_with_options(s, options) {
+        Ok(val) => {
+            clear_json_last_error();
+            Ok(val)
+        }
+        Err(err) => {
+            set_json_last_error(err.code, err.message);
+            if options.throw_on_error {
+                Err(RuntimeErrorKind::Custom {
+                    message: format!("{method}() failed: {}", err.message),
+                })
+            } else {
+                Ok(PhpValue::Null)
+            }
+        }
+    }
+}
+
 fn json_decode_value(args: &[PhpValue]) -> FacadeResult {
     let s = get_arg_str(args, 0, "Json::decode")?;
-    match parse_json_value(&s) {
-        Ok(val) => Ok(val),
-        Err(_) => Ok(PhpValue::Null),
+    let options = match args.get(1) {
+        None => JsonDecodeOptions::default(),
+        Some(PhpValue::EmptyArray) => JsonDecodeOptions::default(),
+        Some(PhpValue::Dict(map)) => parse_json_decode_options(&map.borrow())?,
+        Some(_) => {
+            return Err(RuntimeErrorKind::Custom {
+                message: "Json::decode() options must be a dict".to_string(),
+            });
+        }
+    };
+    run_json_decode("Json::decode", &s, &options)
+}
+
+fn json_decode_legacy(args: &[PhpValue]) -> FacadeResult {
+    let s = get_arg_str(args, 0, "json_decode")?;
+    let mut options = JsonDecodeOptions::default();
+    if let Some(PhpValue::Int(n)) = args.get(2) {
+        if *n < 1 {
+            return Err(RuntimeErrorKind::Custom {
+                message: "json_decode() depth must be greater than 0".to_string(),
+            });
+        }
+        options.depth = *n as usize;
     }
+    if let Some(PhpValue::Int(flags)) = args.get(3) {
+        let bits = *flags as u64;
+        if bits & 2 != 0 {
+            options.bigint_as_string = true;
+        }
+        if bits & 4_194_304 != 0 {
+            options.throw_on_error = true;
+        }
+    }
+    run_json_decode("json_decode", &s, &options)
 }
 
 pub fn php_value_to_json(val: &PhpValue) -> String {
@@ -9253,10 +9430,31 @@ pub fn php_value_to_json_canonical(val: &PhpValue) -> String {
 
 /// Parse a JSON string into a corresponding [`PhpValue`].
 pub fn parse_json_value(input: &str) -> Result<PhpValue, String> {
+    parse_json_value_with_options(input, &JsonDecodeOptions::default())
+        .map_err(|err| err.message.to_string())
+}
+
+fn parse_json_value_with_options(
+    input: &str,
+    options: &JsonDecodeOptions,
+) -> Result<PhpValue, JsonDecodeError> {
     let chars: Vec<char> = input.chars().collect();
     let mut i = 0;
     skip_ws(&chars, &mut i);
-    let val = parse_raw_json(&chars, &mut i)?;
+    if i >= chars.len() {
+        return Err(JsonDecodeError {
+            code: JSON_ERROR_SYNTAX,
+            message: "Syntax error",
+        });
+    }
+    let val = parse_raw_json(&chars, &mut i, options, 0)?;
+    skip_ws(&chars, &mut i);
+    if i != chars.len() {
+        return Err(JsonDecodeError {
+            code: JSON_ERROR_SYNTAX,
+            message: "Syntax error",
+        });
+    }
     Ok(val)
 }
 
@@ -9266,10 +9464,22 @@ fn skip_ws(chars: &[char], i: &mut usize) {
     }
 }
 
-fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
+fn syntax_err() -> JsonDecodeError {
+    JsonDecodeError {
+        code: JSON_ERROR_SYNTAX,
+        message: "Syntax error",
+    }
+}
+
+fn parse_raw_json(
+    chars: &[char],
+    i: &mut usize,
+    options: &JsonDecodeOptions,
+    level: usize,
+) -> Result<PhpValue, JsonDecodeError> {
     skip_ws(chars, i);
     if *i >= chars.len() {
-        return Ok(PhpValue::Null);
+        return Err(syntax_err());
     }
     match chars[*i] {
         'n' => {
@@ -9277,7 +9487,7 @@ fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
                 *i += 4;
                 Ok(PhpValue::Null)
             } else {
-                Err("Unexpected token for null".to_string())
+                Err(syntax_err())
             }
         }
         't' => {
@@ -9285,7 +9495,7 @@ fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
                 *i += 4;
                 Ok(PhpValue::Bool(true))
             } else {
-                Err("Unexpected token for true".to_string())
+                Err(syntax_err())
             }
         }
         'f' => {
@@ -9293,14 +9503,20 @@ fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
                 *i += 5;
                 Ok(PhpValue::Bool(false))
             } else {
-                Err("Unexpected token for false".to_string())
+                Err(syntax_err())
             }
         }
         '"' => {
-            let s = parse_json_string(chars, i)?;
+            let s = parse_json_string(chars, i).map_err(|_| syntax_err())?;
             Ok(PhpValue::string(s))
         }
         '[' => {
+            if level + 1 > options.depth {
+                return Err(JsonDecodeError {
+                    code: JSON_ERROR_DEPTH,
+                    message: "Maximum stack depth exceeded",
+                });
+            }
             *i += 1; // skip '['
             let mut items = Vec::new();
             skip_ws(chars, i);
@@ -9308,8 +9524,8 @@ fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
                 *i += 1;
                 return Ok(PhpValue::list(items));
             }
-            while *i < chars.len() {
-                let elem = parse_raw_json(chars, i)?;
+            loop {
+                let elem = parse_raw_json(chars, i, options, level + 1)?;
                 items.push(elem);
                 skip_ws(chars, i);
                 if *i < chars.len() && chars[*i] == ',' {
@@ -9319,12 +9535,18 @@ fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
                     *i += 1;
                     break;
                 } else {
-                    break;
+                    return Err(syntax_err());
                 }
             }
             Ok(PhpValue::list(items))
         }
         '{' => {
+            if level + 1 > options.depth {
+                return Err(JsonDecodeError {
+                    code: JSON_ERROR_DEPTH,
+                    message: "Maximum stack depth exceeded",
+                });
+            }
             *i += 1; // skip '{'
             let mut map = IndexMap::new();
             skip_ws(chars, i);
@@ -9332,18 +9554,19 @@ fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
                 *i += 1;
                 return Ok(PhpValue::dict(map));
             }
-            while *i < chars.len() {
+            loop {
                 skip_ws(chars, i);
                 if *i >= chars.len() || chars[*i] != '"' {
-                    break;
+                    return Err(syntax_err());
                 }
-                let key = parse_json_string(chars, i)?;
+                let key = parse_json_string(chars, i).map_err(|_| syntax_err())?;
                 skip_ws(chars, i);
-                if *i < chars.len() && chars[*i] == ':' {
-                    *i += 1;
+                if *i >= chars.len() || chars[*i] != ':' {
+                    return Err(syntax_err());
                 }
+                *i += 1;
                 skip_ws(chars, i);
-                let val = parse_raw_json(chars, i)?;
+                let val = parse_raw_json(chars, i, options, level + 1)?;
                 map.insert(key, val);
                 skip_ws(chars, i);
                 if *i < chars.len() && chars[*i] == ',' {
@@ -9353,7 +9576,7 @@ fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
                     *i += 1;
                     break;
                 } else {
-                    break;
+                    return Err(syntax_err());
                 }
             }
             Ok(PhpValue::dict(map))
@@ -9363,30 +9586,58 @@ fn parse_raw_json(chars: &[char], i: &mut usize) -> Result<PhpValue, String> {
             if chars[*i] == '-' {
                 *i += 1;
             }
-            let mut is_float = false;
-            while *i < chars.len()
-                && (chars[*i].is_ascii_digit()
-                    || chars[*i] == '.'
-                    || chars[*i] == 'e'
-                    || chars[*i] == 'E'
-                    || chars[*i] == '+'
-                    || chars[*i] == '-')
-            {
-                if chars[*i] == '.' || chars[*i] == 'e' || chars[*i] == 'E' {
-                    is_float = true;
-                }
+            if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+                return Err(syntax_err());
+            }
+            while *i < chars.len() && chars[*i].is_ascii_digit() {
                 *i += 1;
+            }
+            let mut is_float = false;
+            if *i < chars.len() && chars[*i] == '.' {
+                is_float = true;
+                *i += 1;
+                if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+                    return Err(syntax_err());
+                }
+                while *i < chars.len() && chars[*i].is_ascii_digit() {
+                    *i += 1;
+                }
+            }
+            if *i < chars.len() && (chars[*i] == 'e' || chars[*i] == 'E') {
+                is_float = true;
+                *i += 1;
+                if *i < chars.len() && (chars[*i] == '+' || chars[*i] == '-') {
+                    *i += 1;
+                }
+                if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+                    return Err(syntax_err());
+                }
+                while *i < chars.len() && chars[*i].is_ascii_digit() {
+                    *i += 1;
+                }
             }
             let num_str: String = chars[start..*i].iter().collect();
             if is_float {
-                let f: f64 = num_str.parse().unwrap_or(0.0);
+                let f: f64 = num_str
+                    .parse()
+                    .ok()
+                    .filter(|n: &f64| n.is_finite())
+                    .ok_or_else(syntax_err)?;
                 Ok(PhpValue::float(f))
-            } else {
-                let n: i64 = num_str.parse().unwrap_or(0);
+            } else if let Ok(n) = num_str.parse::<i64>() {
                 Ok(PhpValue::Int(n))
+            } else if options.bigint_as_string {
+                Ok(PhpValue::string(num_str))
+            } else {
+                let f: f64 = num_str
+                    .parse()
+                    .ok()
+                    .filter(|n: &f64| n.is_finite())
+                    .ok_or_else(syntax_err)?;
+                Ok(PhpValue::float(f))
             }
         }
-        _ => Err("Invalid JSON character".to_string()),
+        _ => Err(syntax_err()),
     }
 }
 
@@ -9443,7 +9694,7 @@ fn dispatch_ip(method: &str, args: &[PhpValue]) -> FacadeResult {
     match method {
         // Convert IPv4 dotted-decimal string to integer. Throws on invalid.
         // Example: `Ip::toLong("127.0.0.1")` -> `2130706433`
-        "toLong" | "to_long" => {
+        "toLong" => {
             let s = get_arg_str(args, 0, "Ip::toLong")?;
             match s.trim().parse::<Ipv4Addr>() {
                 Ok(ip) => {
@@ -9802,6 +10053,7 @@ pub fn dispatch_debug(method: &str, args: &[PhpValue]) -> FacadeResult {
                         cls
                     }
                 }
+                PhpValue::Struct(_) => "struct".to_string(),
                 PhpValue::Closure(_) => "Closure".to_string(),
                 PhpValue::Future(_) => "Future".to_string(),
                 PhpValue::Resource(_) => "resource".to_string(),
