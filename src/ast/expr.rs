@@ -159,6 +159,12 @@ pub enum ExprKind<'s> {
     /// Array literal definition (`[1, 2, 3]` or `['key' => 'value']`).
     Array(Vec<ArrayElement<'s>>),
 
+    /// Struct literal construction (`UserRow { id: 1, name: "A" }`).
+    StructLiteral {
+        name: Ident<'s>,
+        fields: Vec<(Ident<'s>, Expr<'s>)>,
+    },
+
     /// Array subscript access (`$items[0]` or append `$items[]`).
     ArrayIndex {
         array: Box<Expr<'s>>,

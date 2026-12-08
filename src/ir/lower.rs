@@ -468,6 +468,61 @@ impl<'a> IrLowerer<'a> {
                         self.compile_enum_decl(enm)?;
                     }
                 }
+                StmtKind::StructDecl(st) => {
+                    let name = if let Some(ref ns) = self.current_namespace {
+                        format!("{}\\{}", ns, st.name.name)
+                    } else {
+                        st.name.name.to_string()
+                    };
+                    if !self.module.struct_index.contains_key(&name) {
+                        let id = self.module.structs.len() as u32;
+                        let mut fields = Vec::with_capacity(st.fields.len());
+                        let mut field_indices = HashMap::with_capacity(st.fields.len());
+                        for (slot_index, f) in st.fields.iter().enumerate() {
+                            let mut ty = self
+                                .resolve_type_hint(&f.type_hint, None)
+                                .unwrap_or(RhpType::Mixed);
+                            if let Some(ref contract) = st.contract {
+                                for (prop_ident, prop_ty, _) in contract.props() {
+                                    if prop_ident.name == f.name.name {
+                                        let c_info = crate::type_system::contracts::ContractTypeInfo::from_ast(
+                                            prop_ty,
+                                            &|n| self.resolve_class_name(n, None),
+                                        );
+                                        if let Some(refined) = Self::contract_type_to_rhp_type(&c_info) {
+                                            ty = refined;
+                                        }
+                                    }
+                                }
+                            }
+                            let is_optional = matches!(
+                                ty,
+                                RhpType::Nullable(_) | RhpType::Mixed | RhpType::Null
+                            );
+                            let fname = f.name.name.to_string();
+                            field_indices.insert(fname.clone(), slot_index);
+                            fields.push(crate::ir::CompiledStructField {
+                                name: fname,
+                                ty,
+                                is_optional,
+                                slot_index,
+                            });
+                        }
+                        self.module.structs.push(crate::ir::CompiledStruct {
+                            id,
+                            name: name.clone(),
+                            fields,
+                            field_indices,
+                            span: st.span,
+                        });
+                        self.module.struct_index.insert(name.clone(), id);
+                        if name != st.name.name {
+                            self.module
+                                .struct_index
+                                .insert(st.name.name.to_string(), id);
+                        }
+                    }
+                }
                 StmtKind::Const(items) => {
                     for c in items {
                         let qualified_name = if let Some(ref ns) = self.current_namespace {
@@ -497,7 +552,7 @@ impl<'a> IrLowerer<'a> {
 
     fn lower_stmt(&mut self, b: &mut ChunkBuilder, stmt: &Stmt<'_>) -> Result<(), IrError> {
         match &stmt.kind {
-            StmtKind::Empty => Ok(()),
+            StmtKind::Empty | StmtKind::StructDecl(_) => Ok(()),
 
             StmtKind::Expr(expr) => {
                 self.lower_expr(b, expr, None)?;
@@ -552,6 +607,30 @@ impl<'a> IrLowerer<'a> {
                             },
                             stmt.span,
                         );
+                    } else if let (Some(RhpType::Class(struct_name)), ExprKind::Array(elements)) =
+                        (&locked_ty, &init_expr.kind)
+                    {
+                        if let Some(&struct_id) = self.module.struct_index.get(struct_name) {
+                            let mut provided = Vec::with_capacity(elements.len());
+                            for el in elements {
+                                if let Some(ref k) = el.key {
+                                    if let ExprKind::Literal(Literal::String { value: key_str, .. }) =
+                                        &k.kind
+                                    {
+                                        provided.push((key_str.as_str(), &el.value));
+                                    }
+                                }
+                            }
+                            self.lower_struct_slots_and_emit(
+                                b,
+                                reg,
+                                struct_id,
+                                &provided,
+                                stmt.span,
+                            )?;
+                        } else {
+                            self.lower_expr(b, init_expr, Some(reg))?;
+                        }
                     } else {
                         self.lower_expr(b, init_expr, Some(reg))?;
                     }
@@ -1445,6 +1524,32 @@ impl<'a> IrLowerer<'a> {
 
         match &expr.kind {
             ExprKind::Grouping(inner) => self.lower_expr(b, inner, target_reg),
+            ExprKind::StructLiteral { name, fields } => {
+                let dst = match target_reg {
+                    Some(r) => r,
+                    None => b.alloc_temp(inferred_ty, expr.span)?,
+                };
+                let resolved_name = self.resolve_class_name(name.name, b.enclosing_class.as_deref());
+                let struct_id = self
+                    .module
+                    .struct_index
+                    .get(&resolved_name)
+                    .or_else(|| self.module.struct_index.get(name.name))
+                    .copied()
+                    .ok_or_else(|| {
+                        IrError::new(
+                            crate::ir::error::IrErrorKind::UnsupportedFeature(format!(
+                                "Unknown struct '{}'",
+                                name.name
+                            )),
+                            name.span,
+                        )
+                    })?;
+                let provided: Vec<(&str, &Expr<'_>)> =
+                    fields.iter().map(|(f, v)| (f.name, v)).collect();
+                self.lower_struct_slots_and_emit(b, dst, struct_id, &provided, expr.span)?;
+                Ok(dst)
+            }
 
             ExprKind::Literal(lit) => {
                 let dst = match target_reg {
@@ -2078,6 +2183,42 @@ impl<'a> IrLowerer<'a> {
                         b.emit(OpCode::Cast { dst, kind: CastType::String, src }, expr.span);
                         return Ok(dst);
                     }
+
+                    // Struct static converters: UserRow::fromDict($d, strict?) / UserRow::fromJson($s, strict?)
+                    let resolved_target = self.resolve_class_name(target_name, b.enclosing_class.as_deref());
+                    if let Some(&struct_id) = self
+                        .module
+                        .struct_index
+                        .get(&resolved_target)
+                        .or_else(|| self.module.struct_index.get(target_name))
+                    {
+                        let arg_count = self.evaluate_and_push_args(b, args)?;
+                        match method_name {
+                            "fromDict" => {
+                                b.emit(
+                                    OpCode::StructFromDict {
+                                        dst,
+                                        struct_id,
+                                        arg_count,
+                                    },
+                                    expr.span,
+                                );
+                                return Ok(dst);
+                            }
+                            "fromJson" => {
+                                b.emit(
+                                    OpCode::StructFromJson {
+                                        dst,
+                                        struct_id,
+                                        arg_count,
+                                    },
+                                    expr.span,
+                                );
+                                return Ok(dst);
+                            }
+                            _ => {}
+                        }
+                    }
                     if (target_name == "Int" || target_name == "\\Int") && method_name == "from" && args.len() == 1 {
                         let src = self.lower_expr(b, &args[0].value, None)?;
                         b.emit(OpCode::Cast { dst, kind: CastType::Int, src }, expr.span);
@@ -2221,6 +2362,33 @@ impl<'a> IrLowerer<'a> {
                     None => b.alloc_temp(inferred_ty, expr.span)?,
                 };
                 let obj_reg = self.lower_expr(b, object, None)?;
+
+                if let Some(struct_id) = self.resolve_expr_struct_id(b, object) {
+                    match method.name {
+                        "with" => {
+                            let arg_count = self.evaluate_and_push_args(b, args)?;
+                            b.emit(
+                                OpCode::StructWith {
+                                    dst,
+                                    object: obj_reg,
+                                    struct_id,
+                                    arg_count,
+                                },
+                                expr.span,
+                            );
+                            return Ok(dst);
+                        }
+                        "toDict" => {
+                            b.emit(OpCode::StructToDict { dst, object: obj_reg }, expr.span);
+                            return Ok(dst);
+                        }
+                        "toJson" => {
+                            b.emit(OpCode::StructToJson { dst, object: obj_reg }, expr.span);
+                            return Ok(dst);
+                        }
+                        _ => {}
+                    }
+                }
 
                 // Devirtualization analysis:
                 // If receiver has known static class ($this or inferred concrete class),
@@ -2369,6 +2537,23 @@ impl<'a> IrLowerer<'a> {
                     None => b.alloc_temp(inferred_ty, expr.span)?,
                 };
                 let obj_reg = self.lower_expr(b, object, None)?;
+                if let Some(struct_id) = self.resolve_expr_struct_id(b, object) {
+                    if let Some(&slot) = self.module.structs[struct_id as usize]
+                        .field_indices
+                        .get(property.name)
+                    {
+                        b.emit(
+                            OpCode::GetStructSlot {
+                                dst,
+                                object: obj_reg,
+                                slot: slot as u16,
+                                is_nullsafe: *is_nullsafe,
+                            },
+                            expr.span,
+                        );
+                        return Ok(dst);
+                    }
+                }
                 let prop_const = b.intern_string(property.name);
 
                 if *is_nullsafe {
@@ -2489,6 +2674,24 @@ impl<'a> IrLowerer<'a> {
             }
 
             ExprKind::Array(elements) => {
+                if let RhpType::Class(ref cls_name) = inferred_ty {
+                    if let Some(&struct_id) = self.module.struct_index.get(cls_name) {
+                        let dst = match target_reg {
+                            Some(r) => r,
+                            None => b.alloc_temp(inferred_ty, expr.span)?,
+                        };
+                        let mut provided = Vec::with_capacity(elements.len());
+                        for el in elements {
+                            if let Some(ref k) = el.key {
+                                if let ExprKind::Literal(Literal::String { value: key_str, .. }) = &k.kind {
+                                    provided.push((key_str.as_str(), &el.value));
+                                }
+                            }
+                        }
+                        self.lower_struct_slots_and_emit(b, dst, struct_id, &provided, expr.span)?;
+                        return Ok(dst);
+                    }
+                }
                 let dst = match target_reg {
                     Some(r) => r,
                     None => b.alloc_temp(inferred_ty, expr.span)?,
@@ -4847,6 +5050,120 @@ impl<'a> IrLowerer<'a> {
         }
     }
 
+    fn contract_type_to_rhp_type(
+        c: &crate::type_system::contracts::ContractTypeInfo,
+    ) -> Option<RhpType> {
+        use crate::type_system::contracts::ContractAtomInfo;
+        let convert_atom = |atom: &ContractAtomInfo| -> Option<RhpType> {
+            match atom {
+                ContractAtomInfo::Int => Some(RhpType::Int),
+                ContractAtomInfo::SizedScalar(s) => {
+                    if s.is_int() {
+                        Some(RhpType::Int)
+                    } else {
+                        Some(RhpType::Float)
+                    }
+                }
+                ContractAtomInfo::Float => Some(RhpType::Float),
+                ContractAtomInfo::String(_) => Some(RhpType::String),
+                ContractAtomInfo::Bytes => Some(RhpType::Bytes),
+                ContractAtomInfo::Rune => Some(RhpType::Rune),
+                ContractAtomInfo::Bool => Some(RhpType::Bool),
+                ContractAtomInfo::Null => Some(RhpType::Null),
+                ContractAtomInfo::Class(name) => Some(RhpType::Class(name.clone())),
+                ContractAtomInfo::List(inner) => {
+                    let elem = Self::contract_type_to_rhp_type(inner).unwrap_or(RhpType::Mixed);
+                    Some(RhpType::Collection(CollectionSubtype::List(Box::new(elem))))
+                }
+                ContractAtomInfo::Map(_, v) => {
+                    let val = Self::contract_type_to_rhp_type(v).unwrap_or(RhpType::Mixed);
+                    Some(RhpType::Collection(CollectionSubtype::Dict(Box::new(val))))
+                }
+                ContractAtomInfo::Array => Some(RhpType::Array(Box::new(RhpType::Mixed))),
+                ContractAtomInfo::Void => Some(RhpType::Void),
+            }
+        };
+        if c.members.len() == 1 {
+            convert_atom(&c.members[0])
+        } else {
+            let mut items = Vec::with_capacity(c.members.len());
+            for m in &c.members {
+                if let Some(t) = convert_atom(m) {
+                    items.push(t);
+                }
+            }
+            if items.is_empty() {
+                None
+            } else {
+                Some(RhpType::Union(items))
+            }
+        }
+    }
+
+    fn resolve_expr_struct_id(&self, b: &ChunkBuilder, expr: &Expr<'_>) -> Option<u32> {
+        let ty = self
+            .type_info
+            .and_then(|ti| ti.expr_type(&expr.span))
+            .or_else(|| {
+                if let ExprKind::Variable(v) = &expr.kind {
+                    b.inferred_var_types.get(v.name)
+                } else {
+                    None
+                }
+            })?;
+        match ty.non_null_type() {
+            RhpType::Class(name) => self.module.struct_index.get(&name).copied(),
+            _ => None,
+        }
+    }
+
+    fn lower_struct_slots_and_emit(
+        &mut self,
+        b: &mut ChunkBuilder,
+        dst: Reg,
+        struct_id: u32,
+        provided: &[(&str, &Expr<'_>)],
+        span: Span,
+    ) -> Result<(), IrError> {
+        let fields: Vec<String> = self.module.structs[struct_id as usize]
+            .fields
+            .iter()
+            .map(|f| f.name.clone())
+            .collect();
+        let mut regs = Vec::with_capacity(fields.len());
+        for fname in &fields {
+            if let Some((_, val_expr)) = provided.iter().find(|(k, _)| *k == fname.as_str()) {
+                let r = self.lower_expr(b, val_expr, None)?;
+                regs.push(r);
+            } else {
+                let r = b.alloc_temp(RhpType::Null, span)?;
+                b.emit(OpCode::LoadNull { dst: r }, span);
+                regs.push(r);
+            }
+        }
+        for r in &regs {
+            b.emit(
+                OpCode::PushArg {
+                    src: *r,
+                    name: None,
+                    is_unpack: false,
+                    is_reference: false,
+                    is_skipped: false,
+                },
+                span,
+            );
+        }
+        b.emit(
+            OpCode::NewStruct {
+                dst,
+                struct_id,
+                arg_count: regs.len() as u16,
+            },
+            span,
+        );
+        Ok(())
+    }
+
     pub fn resolve_type_hint(
         &self,
         hint: &TypeHint<'_>,
@@ -5209,6 +5526,11 @@ fn collect_expr_variables(expr: &Expr<'_>, out: &mut Vec<String>) {
         | ExprKind::Await(inner)
         | ExprKind::Grouping(inner) => {
             collect_expr_variables(inner, out);
+        }
+        ExprKind::StructLiteral { fields, .. } => {
+            for (_, v) in fields {
+                collect_expr_variables(v, out);
+            }
         }
         ExprKind::Binary { left, right, .. }
         | ExprKind::Assign {

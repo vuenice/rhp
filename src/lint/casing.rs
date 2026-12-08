@@ -417,6 +417,11 @@ impl<'a> CasingCollector<'a> {
                     let target = to_pascal_case(orig);
                     self.declared_classes.insert(orig.to_string(), target);
                 }
+                StmtKind::StructDecl(st) => {
+                    let orig = st.name.name;
+                    let target = to_pascal_case(orig);
+                    self.declared_classes.insert(orig.to_string(), target);
+                }
                 StmtKind::EnumDecl(en) => {
                     let orig = en.name.name;
                     let target = to_pascal_case(orig);
@@ -516,6 +521,7 @@ impl<'a> CasingCollector<'a> {
 
     fn visit_stmt(&mut self, stmt: &Stmt<'_>) {
         match &stmt.kind {
+            StmtKind::StructDecl(_) => {}
             StmtKind::Expr(e) => self.visit_expr(e),
             StmtKind::VarDecl { var, type_hint, init, .. } => {
                 self.visit_var(var);
@@ -982,6 +988,11 @@ impl<'a> CasingCollector<'a> {
             }
             ExprKind::Variable(var) => self.visit_var(var),
             ExprKind::Ident(_) => {}
+            ExprKind::StructLiteral { fields, .. } => {
+                for (_, v) in fields {
+                    self.visit_expr(v);
+                }
+            }
             ExprKind::Unary { expr, .. } | ExprKind::Clone(expr) | ExprKind::Cast { expr, .. } => {
                 self.visit_expr(expr);
             }
