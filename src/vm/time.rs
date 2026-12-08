@@ -1685,7 +1685,7 @@ pub fn dispatch_time(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             Ok(PhpValue::Int(0))
         }
-        "sleepMs" | "sleep_ms" => {
+        "sleepMs" => {
             let ms = args
                 .first()
                 .and_then(|v| v.to_i64())

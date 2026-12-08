@@ -1071,11 +1071,12 @@ pub fn resolve_facade_static_call(
             | "eq" | "equalTo" | "ne" | "notEqualTo" | "gt" | "greaterThan"
             | "gte" | "greaterThanOrEqualTo" | "lt" | "lessThan" | "lte"
             | "lessThanOrEqualTo" | "between" | "hasTestNow" => Ok(RhpType::Bool),
-            "setTestNow" | "sleepMs" | "sleep_ms" => Ok(RhpType::Void),
+            "setTestNow" | "sleepMs" => Ok(RhpType::Void),
             _ => Ok(RhpType::Class("Time".to_string())),
         },
         "Json" => match method {
-            "encode" | "stringify" | "serialize" => Ok(RhpType::String),
+            "encode" | "stringify" | "serialize" | "lastErrorMsg" => Ok(RhpType::String),
+            "lastError" => Ok(RhpType::Int),
             "parse" => Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(
                 RhpType::Mixed,
             )))),

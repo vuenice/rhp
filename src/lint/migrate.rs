@@ -371,6 +371,13 @@ pub fn migrate_source_with_options_and_context(
     let (after_exts, _) = migrate_php_extension_strings(&current, None);
     current = after_exts;
 
+    // Step 0.00094: Migrate stdClass / (object) casts / json_decode object mode / DB::select / array{...}
+    let (after_stdclass, stdclass_report) = migrate_stdclass_and_object_shapes(&current, file_name);
+    for w in &stdclass_report.warnings {
+        warnings.push(w.clone());
+    }
+    current = after_stdclass;
+
     // Step 0.00095: Rewrite json_encode / json_decode / json_validate to Json::
     let (after_json, json_warnings) = migrate_json_calls(&current);
     warnings.extend(json_warnings);
@@ -2399,8 +2406,9 @@ fn rewrite_php_double_content(content: &str) -> String {
     while i < bytes.len() {
         if bytes[i] == b'\\' && i + 1 < bytes.len() {
             out.push('\\');
-            out.push(bytes[i + 1] as char);
-            i += 2;
+            let ch = content[i + 1..].chars().next().unwrap();
+            out.push(ch);
+            i += 1 + ch.len_utf8();
             tight_brace = false;
             continue;
         }
@@ -2474,51 +2482,53 @@ fn rewrite_php_shell_and_quotes(source: &str) -> String {
     let mut i = 0;
     while i < n {
         if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'/' {
+            let start = i;
+            i += 2;
             while i < n && bytes[i] != b'\n' {
-                out.push(bytes[i] as char);
                 i += 1;
             }
+            out.push_str(&source[start..i]);
             continue;
         }
         if bytes[i] == b'#' {
+            let start = i;
+            i += 1;
             while i < n && bytes[i] != b'\n' {
-                out.push(bytes[i] as char);
                 i += 1;
             }
+            out.push_str(&source[start..i]);
             continue;
         }
         if bytes[i] == b'/' && i + 1 < n && bytes[i + 1] == b'*' {
-            out.push('/');
-            out.push('*');
+            let start = i;
             i += 2;
             while i + 1 < n && !(bytes[i] == b'*' && bytes[i + 1] == b'/') {
-                out.push(bytes[i] as char);
                 i += 1;
             }
             if i + 1 < n {
-                out.push('*');
-                out.push('/');
                 i += 2;
+            } else {
+                i = n;
             }
+            out.push_str(&source[start..i]);
             continue;
         }
         if bytes[i] == b'\'' {
-            out.push('\'');
+            let start = i;
             i += 1;
             while i < n {
                 if bytes[i] == b'\\' && i + 1 < n {
-                    out.push('\\');
-                    out.push(bytes[i + 1] as char);
-                    i += 2;
+                    let ch = source[i + 1..].chars().next().unwrap();
+                    i += 1 + ch.len_utf8();
                     continue;
                 }
-                out.push(bytes[i] as char);
                 if bytes[i] == b'\'' {
                     i += 1;
                     break;
                 }
                 i += 1;
             }
+            out.push_str(&source[start..i]);
             continue;
         }
         if bytes[i] == b'"' {
@@ -2526,7 +2536,8 @@ fn rewrite_php_shell_and_quotes(source: &str) -> String {
             let mut j = start;
             while j < n {
                 if bytes[j] == b'\\' && j + 1 < n {
-                    j += 2;
+                    let ch = source[j + 1..].chars().next().unwrap();
+                    j += 1 + ch.len_utf8();
                     continue;
                 }
                 if bytes[j] == b'"' {
@@ -11831,6 +11842,9 @@ const JSON_INVALID_UTF8_SUBSTITUTE: u64 = 2_097_152;
 const JSON_THROW_ON_ERROR: u64 = 4_194_304;
 const JSON_HTML_FLAGS: u64 = JSON_HEX_TAG | JSON_HEX_AMP | JSON_HEX_APOS | JSON_HEX_QUOT;
 
+const JSON_OBJECT_AS_ARRAY: u64 = 1;
+const JSON_BIGINT_AS_STRING: u64 = 2;
+
 fn migrate_json_calls(source: &str) -> (String, Vec<String>) {
     let mask = build_code_mask(source);
     let bytes = source.as_bytes();
@@ -11869,11 +11883,6 @@ fn migrate_json_calls(source: &str) -> (String, Vec<String>) {
         if start > 0 && bytes[start - 1] == b'\\' {
             start -= 1;
         }
-        if name == "json_last_error" || name == "json_last_error_msg" {
-            warnings.push(format!("{name}() has no Json facade equivalent"));
-            i += len;
-            continue;
-        }
         let mut p = i + len;
         while p < n && (bytes[p] == b' ' || bytes[p] == b'\t') {
             p += 1;
@@ -11908,6 +11917,8 @@ fn migrate_json_calls(source: &str) -> (String, Vec<String>) {
             "json_encode" => rewrite_json_encode(&args, &mut warnings),
             "json_decode" => rewrite_json_decode(&args, &mut warnings),
             "json_validate" => rewrite_json_validate(&args, &mut warnings),
+            "json_last_error" => Some("Json::lastError()".to_string()),
+            "json_last_error_msg" => Some("Json::lastErrorMsg()".to_string()),
             _ => None,
         };
         if let Some(replacement) = replacement {
@@ -11965,7 +11976,14 @@ fn rewrite_json_decode(args: &[&str], warnings: &mut Vec<String>) -> Option<Stri
         let assoc = strip_named_arg(second);
         let associative = matches!(
             assoc,
-            "true" | "TRUE" | "True" | "1" | "JSON_OBJECT_AS_ARRAY" | "\\JSON_OBJECT_AS_ARRAY"
+            "true"
+                | "TRUE"
+                | "True"
+                | "1"
+                | "null"
+                | "NULL"
+                | "JSON_OBJECT_AS_ARRAY"
+                | "\\JSON_OBJECT_AS_ARRAY"
         );
         let explicit_false = matches!(assoc, "false" | "FALSE" | "False" | "0");
         if explicit_false {
@@ -11979,10 +11997,53 @@ fn rewrite_json_decode(args: &[&str], warnings: &mut Vec<String>) -> Option<Stri
             ));
         }
     }
-    if args.len() > 2 {
-        warnings.push("json_decode depth and flags were dropped".to_string());
+    let mut pairs = Vec::new();
+    if let Some(third) = args.get(2) {
+        let depth_expr = strip_named_arg(third);
+        match depth_expr.parse::<i64>() {
+            Ok(n) => {
+                if n != 512 {
+                    pairs.push(format!("\"depth\" => {n}"));
+                }
+            }
+            Err(_) => warnings.push(format!(
+                "json_decode depth was not an integer literal and was dropped: {depth_expr}"
+            )),
+        }
     }
-    Some(format!("Json::decode({json})"))
+    if let Some(fourth) = args.get(3) {
+        let flags_expr = strip_named_arg(fourth);
+        if let Some(bits) = parse_json_flag_expr(flags_expr) {
+            let silent = JSON_OBJECT_AS_ARRAY;
+            let warned = JSON_INVALID_UTF8_IGNORE | JSON_INVALID_UTF8_SUBSTITUTE;
+            let known = silent | warned | JSON_BIGINT_AS_STRING | JSON_THROW_ON_ERROR;
+            if bits & warned != 0 {
+                warnings.push(format!(
+                    "json_decode flags have no options-dict key and were dropped: {flags_expr}"
+                ));
+            }
+            if bits & !known != 0 {
+                warnings.push(format!(
+                    "json_decode flags contained unknown bits and were dropped: {flags_expr}"
+                ));
+            }
+            if bits & JSON_BIGINT_AS_STRING != 0 {
+                pairs.push("\"bigintAsString\" => true".to_string());
+            }
+            if bits & JSON_THROW_ON_ERROR != 0 {
+                pairs.push("\"throwOnError\" => true".to_string());
+            }
+        } else {
+            warnings.push(format!(
+                "json_decode flags were not a constant expression and were dropped: {flags_expr}"
+            ));
+        }
+    }
+    if pairs.is_empty() {
+        Some(format!("Json::decode({json})"))
+    } else {
+        Some(format!("Json::decode({json}, [{}])", pairs.join(", ")))
+    }
 }
 
 fn rewrite_json_validate(args: &[&str], warnings: &mut Vec<String>) -> Option<String> {
@@ -12041,6 +12102,8 @@ fn json_flag_token(token: &str) -> Option<u64> {
         "JSON_INVALID_UTF8_IGNORE" => JSON_INVALID_UTF8_IGNORE,
         "JSON_INVALID_UTF8_SUBSTITUTE" => JSON_INVALID_UTF8_SUBSTITUTE,
         "JSON_THROW_ON_ERROR" => JSON_THROW_ON_ERROR,
+        "JSON_OBJECT_AS_ARRAY" => JSON_OBJECT_AS_ARRAY,
+        "JSON_BIGINT_AS_STRING" => JSON_BIGINT_AS_STRING,
         _ => return None,
     })
 }
@@ -12624,6 +12687,466 @@ preg_match('/(\d+)/', $subj, $matches);
         let res = migrate_source(src, "test.php");
         assert!(res.migrated_content.contains("<footer>© 2026</footer>"));
     }
+
+    #[test]
+    fn test_stdclass_6_step_migration_snapshots() {
+        // Case 1: new stdClass + statically known field assignments
+        let c1 = "<?php\n$order = new stdClass();\n$order->id = 10;\n$order->name = \"Book\";\n";
+        let (out1, rep1) = migrate_stdclass_and_object_shapes(c1, "order.php");
+        assert!(out1.contains("struct OrderPayload {\n    id: int,\n    name: string,\n}"), "got: {}", out1);
+        assert!(out1.contains("$order = OrderPayload { id: 10, name: \"Book\" };"), "got: {}", out1);
+        assert!(rep1.entries.iter().any(|e| e.needs_name_review && e.status == StdClassMigrationStatus::AutoConverted));
+
+        // Case 2: (object)['a' => 1, 'b' => 'x']
+        let c2 = "<?php\n$payload = (object)['a' => 1, 'b' => 'x'];\n";
+        let (out2, rep2) = migrate_stdclass_and_object_shapes(c2, "cast.php");
+        assert!(out2.contains("struct PayloadShape {\n    a: int,\n    b: string,\n}"), "got: {}", out2);
+        assert!(out2.contains("$payload = PayloadShape { a: 1, b: 'x' };"), "got: {}", out2);
+        assert!(rep2.entries.iter().any(|e| e.needs_name_review));
+
+        // Case 3a: json_decode($s) with later property accesses -> X::fromJson($s)
+        let c3a = "<?php\n$user = json_decode($raw);\necho $user->id;\necho $user->email;\n";
+        let (out3a, _) = migrate_stdclass_and_object_shapes(c3a, "json_known.php");
+        assert!(out3a.contains("struct UserPayload {\n    id: any,\n    email: any,\n}"), "got: {}", out3a);
+        assert!(out3a.contains("$user = UserPayload::fromJson($raw);"), "got: {}", out3a);
+
+        // Case 3b: json_decode($s, false) with no known keys -> json_decode($s, true)
+        let c3b = "<?php\n$data = json_decode($raw, false);\n";
+        let (out3b, rep3b) = migrate_stdclass_and_object_shapes(c3b, "json_dyn.php");
+        assert!(out3b.contains("json_decode($raw, true)"), "got: {}", out3b);
+        assert!(rep3b.entries.iter().any(|e| e.status == StdClassMigrationStatus::ConvertedWithWarning));
+
+        // Case 4: DB::select with known columns -> struct; unknown -> dict
+        let c4 = "<?php\n$rows = DB::select(\"SELECT id, title FROM posts\");\n";
+        let (out4, _) = migrate_stdclass_and_object_shapes(c4, "db.php");
+        assert!(out4.contains("struct RowsRow {\n    id: any,\n    title: any,\n}"), "got: {}", out4);
+
+        // Case 5: PHPDoc array{id: int, name: string} -> struct
+        let c5 = "<?php\n/** @var array{id: int, name: string} */\n$item = ['id' => 1, 'name' => 'A'];\n";
+        let (out5, _) = migrate_stdclass_and_object_shapes(c5, "shape.php");
+        assert!(out5.contains("struct ItemShape {\n    id: int,\n    name: string,\n}"), "got: {}", out5);
+        assert!(out5.contains("$item = ItemShape { id: 1, name: 'A' };"), "got: {}", out5);
+
+        // Case 6: Dynamic property access / property_exists / get_object_vars -> warning with file:line
+        let c6 = "<?php\n$val = $obj->$dynKey;\nif (property_exists($obj, 'x')) {}\n$vars = get_object_vars($obj);\n";
+        let (_, rep6) = migrate_stdclass_and_object_shapes(c6, "dyn.php");
+        assert!(rep6.warnings.iter().any(|w| w.contains("dyn.php:2")));
+        assert!(rep6.entries.iter().any(|e| e.status == StdClassMigrationStatus::Manual));
+    }
+}
+
+/// Classification of each `stdClass` / object-shape migration action.
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum StdClassMigrationStatus {
+    AutoConverted,
+    ConvertedWithWarning,
+    Manual,
+}
+
+/// Single entry in [`StdClassMigrationReport`].
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct StdClassMigrationEntry {
+    pub file: String,
+    pub line: usize,
+    pub status: StdClassMigrationStatus,
+    pub generated_struct_name: Option<String>,
+    pub needs_name_review: bool,
+    pub reason: String,
+}
+
+/// Full report emitted by [`migrate_stdclass_and_object_shapes`].
+#[derive(Debug, Clone, Default)]
+pub struct StdClassMigrationReport {
+    pub entries: Vec<StdClassMigrationEntry>,
+    pub warnings: Vec<String>,
+}
+
+fn infer_rhp_field_type_from_expr(expr: &str) -> &'static str {
+    let t = expr.trim();
+    if (t.starts_with('"') && t.ends_with('"')) || (t.starts_with('\'') && t.ends_with('\'')) {
+        "string"
+    } else if t == "true" || t == "false" {
+        "bool"
+    } else if t == "null" {
+        "any"
+    } else if t.starts_with('[') && t.ends_with(']') {
+        "list"
+    } else if t.parse::<i64>().is_ok() {
+        "int"
+    } else if t.parse::<f64>().is_ok() {
+        "float"
+    } else {
+        "any"
+    }
+}
+
+fn to_pascal_ident(raw: &str) -> String {
+    let mut out = String::new();
+    let mut cap_next = true;
+    for ch in raw.chars() {
+        if ch.is_alphanumeric() {
+            if cap_next {
+                out.extend(ch.to_uppercase());
+                cap_next = false;
+            } else {
+                out.push(ch);
+            }
+        } else {
+            cap_next = true;
+        }
+    }
+    if out.is_empty() {
+        "AutoStruct".to_string()
+    } else {
+        out
+    }
+}
+
+fn unique_struct_name(base: &str, used: &mut std::collections::HashSet<String>) -> (String, bool) {
+    if !used.contains(base) {
+        used.insert(base.to_string());
+        return (base.to_string(), false);
+    }
+    let mut idx = 2usize;
+    loop {
+        let candidate = format!("{}{}", base, idx);
+        if !used.contains(&candidate) {
+            used.insert(candidate.clone());
+            return (candidate, true);
+        }
+        idx += 1;
+    }
+}
+
+fn parse_kv_pairs(inner: &str) -> Option<Vec<(String, String)>> {
+    let mut pairs = Vec::new();
+    for part in inner.split(',') {
+        let p = part.trim();
+        if p.is_empty() {
+            continue;
+        }
+        let (k, v) = p.split_once("=>")?;
+        let key = k.trim().trim_matches(|c| c == '\'' || c == '"').trim();
+        if key.is_empty() || !key.chars().all(|c| c.is_alphanumeric() || c == '_') {
+            return None;
+        }
+        pairs.push((key.to_string(), v.trim().to_string()));
+    }
+    if pairs.is_empty() {
+        None
+    } else {
+        Some(pairs)
+    }
+}
+
+/// Detect and rewrite `stdClass`, `(object)[...]`, object-mode `json_decode`, `DB::select`,
+/// PHPDoc `array{...}`, and dynamic property accesses in the 6-step order.
+pub fn migrate_stdclass_and_object_shapes(
+    source: &str,
+    file_name: &str,
+) -> (String, StdClassMigrationReport) {
+    let mut report = StdClassMigrationReport::default();
+    let mut lines: Vec<String> = source.lines().map(|l| l.to_string()).collect();
+    let mut generated_structs: Vec<String> = Vec::new();
+    let mut used_names: std::collections::HashSet<String> = std::collections::HashSet::new();
+    let mut skip_lines: std::collections::HashSet<usize> = std::collections::HashSet::new();
+
+    let re_new_stdclass =
+        Regex::new(r#"^(\s*)\$([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*new\s+\\?stdClass\s*(?:\(\s*\))?\s*;\s*$"#)
+            .unwrap();
+    let re_object_cast =
+        Regex::new(r#"^(\s*)\$([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*\(\s*object\s*\)\s*\[([^\]]+)\]\s*;\s*$"#)
+            .unwrap();
+    let re_json_decode_obj = Regex::new(
+        r#"^(\s*)\$([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*\\?json_decode\s*\(\s*([^,)]+?)(?:\s*,\s*false)?\s*\)\s*;\s*$"#,
+    )
+    .unwrap();
+    let re_db_select = Regex::new(
+        r#"^(\s*)\$([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*DB::select\s*\(\s*["'](?i:SELECT)\s+([^"']+?)\s+(?i:FROM)\s+"#,
+    )
+    .unwrap();
+    let re_phpdoc_shape = Regex::new(r#"@var\s+array\{([^}]+)\}"#).unwrap();
+    let re_array_assign =
+        Regex::new(r#"^(\s*)\$([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*\[([^\]]+)\]\s*;\s*$"#).unwrap();
+    let re_dyn_prop = Regex::new(r#"\$[a-zA-Z_][a-zA-Z0-9_]*\s*->\s*\$[a-zA-Z_][a-zA-Z0-9_]*"#).unwrap();
+    let re_dyn_fn = Regex::new(r#"\b(?:property_exists|get_object_vars)\s*\("#).unwrap();
+
+    // Pass 1: new stdClass; $o->a = 1;
+    for i in 0..lines.len() {
+        if skip_lines.contains(&i) {
+            continue;
+        }
+        if let Some(caps) = re_new_stdclass.captures(&lines[i]) {
+            let indent = caps[1].to_string();
+            let var_name = caps[2].to_string();
+            let prop_assign_re = Regex::new(&format!(
+                r#"^\s*\${}\s*->\s*([a-zA-Z_][a-zA-Z0-9_]*)\s*=\s*(.+?)\s*;\s*$"#,
+                regex::escape(&var_name)
+            ))
+            .unwrap();
+            let mut fields: Vec<(String, String, String)> = Vec::new();
+            let mut j = i + 1;
+            while j < lines.len() {
+                if let Some(pcaps) = prop_assign_re.captures(&lines[j]) {
+                    let fname = pcaps[1].to_string();
+                    let val = pcaps[2].to_string();
+                    let fty = infer_rhp_field_type_from_expr(&val).to_string();
+                    fields.push((fname, fty, val));
+                    skip_lines.insert(j);
+                    j += 1;
+                } else if lines[j].trim().is_empty() {
+                    j += 1;
+                } else {
+                    break;
+                }
+            }
+            if !fields.is_empty() {
+                let base = format!("{}Payload", to_pascal_ident(&var_name));
+                let (sname, _) = unique_struct_name(&base, &mut used_names);
+                let mut decl = format!("struct {} {{\n", sname);
+                let mut lit_parts = Vec::new();
+                for (fname, fty, val) in &fields {
+                    decl.push_str(&format!("    {}: {},\n", fname, fty));
+                    lit_parts.push(format!("{}: {}", fname, val));
+                }
+                decl.push('}');
+                generated_structs.push(decl);
+                lines[i] = format!("{}${} = {} {{ {} }};", indent, var_name, sname, lit_parts.join(", "));
+                report.entries.push(StdClassMigrationEntry {
+                    file: file_name.to_string(),
+                    line: i + 1,
+                    status: StdClassMigrationStatus::AutoConverted,
+                    generated_struct_name: Some(sname.clone()),
+                    needs_name_review: true,
+                    reason: format!("Converted `new stdClass` for `${}` to struct `{}` (review auto-generated name)", var_name, sname),
+                });
+            }
+        }
+    }
+
+    // Pass 2: (object)['a' => 1, 'b' => 2]
+    for i in 0..lines.len() {
+        if skip_lines.contains(&i) {
+            continue;
+        }
+        if let Some(caps) = re_object_cast.captures(&lines[i]) {
+            let indent = caps[1].to_string();
+            let var_name = caps[2].to_string();
+            if let Some(pairs) = parse_kv_pairs(&caps[3]) {
+                let base = format!("{}Shape", to_pascal_ident(&var_name));
+                let (sname, _) = unique_struct_name(&base, &mut used_names);
+                let mut decl = format!("struct {} {{\n", sname);
+                let mut lit_parts = Vec::new();
+                for (k, v) in &pairs {
+                    let fty = infer_rhp_field_type_from_expr(v);
+                    decl.push_str(&format!("    {}: {},\n", k, fty));
+                    lit_parts.push(format!("{}: {}", k, v));
+                }
+                decl.push('}');
+                generated_structs.push(decl);
+                lines[i] = format!("{}${} = {} {{ {} }};", indent, var_name, sname, lit_parts.join(", "));
+                report.entries.push(StdClassMigrationEntry {
+                    file: file_name.to_string(),
+                    line: i + 1,
+                    status: StdClassMigrationStatus::AutoConverted,
+                    generated_struct_name: Some(sname.clone()),
+                    needs_name_review: true,
+                    reason: format!("Converted `(object)[...]` cast to struct `{}` (review auto-generated name)", sname),
+                });
+            }
+        }
+    }
+
+    // Pass 3: json_decode($s) / json_decode($s, false)
+    for i in 0..lines.len() {
+        if skip_lines.contains(&i) {
+            continue;
+        }
+        if let Some(caps) = re_json_decode_obj.captures(&lines[i]) {
+            let indent = caps[1].to_string();
+            let var_name = caps[2].to_string();
+            let arg = caps[3].trim().to_string();
+            let prop_use_re = Regex::new(&format!(
+                r#"\${}\s*->\s*([a-zA-Z_][a-zA-Z0-9_]*)\b"#,
+                regex::escape(&var_name)
+            ))
+            .unwrap();
+            let mut keys: Vec<String> = Vec::new();
+            for line in lines.iter().skip(i + 1) {
+                for pcaps in prop_use_re.captures_iter(line) {
+                    let k = pcaps[1].to_string();
+                    if !keys.contains(&k) {
+                        keys.push(k);
+                    }
+                }
+            }
+            if !keys.is_empty() {
+                let base = format!("{}Payload", to_pascal_ident(&var_name));
+                let (sname, _) = unique_struct_name(&base, &mut used_names);
+                let mut decl = format!("struct {} {{\n", sname);
+                for k in &keys {
+                    decl.push_str(&format!("    {}: any,\n", k));
+                }
+                decl.push('}');
+                generated_structs.push(decl);
+                lines[i] = format!("{}${} = {}::fromJson({});", indent, var_name, sname, arg);
+                report.entries.push(StdClassMigrationEntry {
+                    file: file_name.to_string(),
+                    line: i + 1,
+                    status: StdClassMigrationStatus::AutoConverted,
+                    generated_struct_name: Some(sname.clone()),
+                    needs_name_review: true,
+                    reason: format!("Converted object-mode `json_decode` to `{}::fromJson(...)`", sname),
+                });
+            } else {
+                lines[i] = format!("{}${} = json_decode({}, true);", indent, var_name, arg);
+                let msg = format!("{}:{}: `json_decode` object mode without known keys migrated to `dict` (`true`).", file_name, i + 1);
+                report.warnings.push(msg.clone());
+                report.entries.push(StdClassMigrationEntry {
+                    file: file_name.to_string(),
+                    line: i + 1,
+                    status: StdClassMigrationStatus::ConvertedWithWarning,
+                    generated_struct_name: None,
+                    needs_name_review: false,
+                    reason: msg,
+                });
+            }
+        }
+    }
+
+    // Pass 4: DB::select with known SELECT column list
+    for i in 0..lines.len() {
+        if skip_lines.contains(&i) {
+            continue;
+        }
+        if let Some(caps) = re_db_select.captures(&lines[i]) {
+            let var_name = caps[2].to_string();
+            let cols_raw = caps[3].trim();
+            if cols_raw != "*" {
+                let cols: Vec<String> = cols_raw
+                    .split(',')
+                    .filter_map(|c| {
+                        let col = c.trim().split_whitespace().last().unwrap_or("").trim();
+                        let col = col.rsplit('.').next().unwrap_or(col);
+                        if !col.is_empty() && col.chars().all(|ch| ch.is_alphanumeric() || ch == '_') {
+                            Some(col.to_string())
+                        } else {
+                            None
+                        }
+                    })
+                    .collect();
+                if !cols.is_empty() {
+                    let base = format!("{}Row", to_pascal_ident(&var_name));
+                    let (sname, _) = unique_struct_name(&base, &mut used_names);
+                    let mut decl = format!("struct {} {{\n", sname);
+                    for col in &cols {
+                        decl.push_str(&format!("    {}: any,\n", col));
+                    }
+                    decl.push('}');
+                    generated_structs.push(decl);
+                    report.entries.push(StdClassMigrationEntry {
+                        file: file_name.to_string(),
+                        line: i + 1,
+                        status: StdClassMigrationStatus::AutoConverted,
+                        generated_struct_name: Some(sname.clone()),
+                        needs_name_review: true,
+                        reason: format!("Inferred struct `{}` from `DB::select` columns", sname),
+                    });
+                }
+            }
+        }
+    }
+
+    // Pass 5: PHPDoc array{k: type, ...} followed by fixed-key array literal
+    for i in 0..lines.len() {
+        if skip_lines.contains(&i) || i + 1 >= lines.len() {
+            continue;
+        }
+        if let Some(doc_caps) = re_phpdoc_shape.captures(&lines[i]) {
+            if let Some(arr_caps) = re_array_assign.captures(&lines[i + 1]) {
+                let indent = arr_caps[1].to_string();
+                let var_name = arr_caps[2].to_string();
+                if let Some(pairs) = parse_kv_pairs(&arr_caps[3]) {
+                    let mut shape_types: std::collections::HashMap<String, String> =
+                        std::collections::HashMap::new();
+                    for item in doc_caps[1].split(',') {
+                        if let Some((k, t)) = item.split_once(':') {
+                            shape_types.insert(k.trim().to_string(), t.trim().to_string());
+                        }
+                    }
+                    let base = format!("{}Shape", to_pascal_ident(&var_name));
+                    let (sname, _) = unique_struct_name(&base, &mut used_names);
+                    let mut decl = format!("struct {} {{\n", sname);
+                    let mut lit_parts = Vec::new();
+                    for (k, v) in &pairs {
+                        let fty = shape_types
+                            .get(k)
+                            .map(|s| s.as_str())
+                            .unwrap_or_else(|| infer_rhp_field_type_from_expr(v));
+                        decl.push_str(&format!("    {}: {},\n", k, fty));
+                        lit_parts.push(format!("{}: {}", k, v));
+                    }
+                    decl.push('}');
+                    generated_structs.push(decl);
+                    lines[i + 1] =
+                        format!("{}${} = {} {{ {} }};", indent, var_name, sname, lit_parts.join(", "));
+                    report.entries.push(StdClassMigrationEntry {
+                        file: file_name.to_string(),
+                        line: i + 2,
+                        status: StdClassMigrationStatus::AutoConverted,
+                        generated_struct_name: Some(sname.clone()),
+                        needs_name_review: true,
+                        reason: format!("Converted PHPDoc `array{{...}}` to struct `{}`", sname),
+                    });
+                }
+            }
+        }
+    }
+
+    // Pass 6: Dynamic property access / property_exists / get_object_vars -> warning with file:line
+    for (idx, line) in lines.iter().enumerate() {
+        if skip_lines.contains(&idx) {
+            continue;
+        }
+        if re_dyn_prop.is_match(line) || re_dyn_fn.is_match(line) {
+            let msg = format!(
+                "{}:{}: Dynamic object property access/inspection (`$o->$k`, `property_exists`, `get_object_vars`) requires `dict` or manual review.",
+                file_name,
+                idx + 1
+            );
+            report.warnings.push(msg.clone());
+            report.entries.push(StdClassMigrationEntry {
+                file: file_name.to_string(),
+                line: idx + 1,
+                status: StdClassMigrationStatus::Manual,
+                generated_struct_name: None,
+                needs_name_review: false,
+                reason: msg,
+            });
+        }
+    }
+
+    let mut out_lines: Vec<String> = Vec::with_capacity(lines.len() + generated_structs.len());
+    for (idx, line) in lines.into_iter().enumerate() {
+        if !skip_lines.contains(&idx) {
+            out_lines.push(line);
+        }
+    }
+    if !generated_structs.is_empty() {
+        let structs_block = generated_structs.join("\n\n");
+        let insert_at = out_lines
+            .iter()
+            .position(|l| l.trim_start().starts_with("<?php"))
+            .map(|p| p + 1)
+            .unwrap_or(0);
+        out_lines.insert(insert_at, structs_block);
+    }
+
+    let mut result = out_lines.join("\n");
+    if source.ends_with('\n') && !result.ends_with('\n') {
+        result.push('\n');
+    }
+    (result, report)
 }
 
 

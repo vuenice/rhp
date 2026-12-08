@@ -615,3 +615,126 @@ pub fn run_source_in_fiber_with_context(
     let (result, stats) = vm.run_in_fiber_with_context(fiber_name, context)?;
     Ok((result, stats))
 }
+
+#[cfg(test)]
+mod struct_vm_tests {
+    use super::*;
+
+    #[test]
+    fn struct_literal_cow_equality_and_typed_array() {
+        let src = r#"
+        struct Point { x: int, y: int, label: string? }
+        $p1 = Point { x: 10, y: 20 };
+        $p2: Point = ['x' => 10, 'y' => 20, 'label' => null];
+        $p3 = $p1->with('x' => 99);
+        return [
+            'eq12' => ($p1 == $p2),
+            'eq13' => ($p1 == $p3),
+            'p1x' => $p1->x,
+            'p3x' => $p3->x,
+            'p3y' => $p3->y,
+            'p1label' => $p1->label,
+        ];
+        "#;
+        let (_, res) = run_source_with_vm(src).expect("should execute");
+        let PhpValue::Dict(d) = res else {
+            panic!("expected Dict, got {:?}", res);
+        };
+        let b = d.borrow();
+        assert_eq!(b.get("eq12"), Some(&PhpValue::Bool(true)));
+        assert_eq!(b.get("eq13"), Some(&PhpValue::Bool(false)));
+        assert_eq!(b.get("p1x"), Some(&PhpValue::Int(10)));
+        assert_eq!(b.get("p3x"), Some(&PhpValue::Int(99)));
+        assert_eq!(b.get("p3y"), Some(&PhpValue::Int(20)));
+        assert_eq!(b.get("p1label"), Some(&PhpValue::Null));
+    }
+
+    #[test]
+    fn struct_nested_json_and_dict_roundtrip() {
+        let src = r#"
+        struct Address { city: string, zip: string }
+        struct User { id: int, name: string, addr: Address }
+        $u = User {
+            id: 1,
+            name: "Alice",
+            addr: Address { city: "Tokyo", zip: "100-0001" },
+        };
+        $json = $u->toJson();
+        $u2 = User::fromJson($json);
+        $d = $u2->toDict();
+        $u3 = User::fromDict($d);
+        return [
+            'same_json' => ($u == $u2),
+            'same_dict' => ($u == $u3),
+            'city' => $u3->addr->city,
+        ];
+        "#;
+        let (_, res) = run_source_with_vm(src).expect("should execute");
+        let PhpValue::Dict(d) = res else {
+            panic!("expected Dict, got {:?}", res);
+        };
+        let b = d.borrow();
+        assert_eq!(b.get("same_json"), Some(&PhpValue::Bool(true)));
+        assert_eq!(b.get("same_dict"), Some(&PhpValue::Bool(true)));
+        assert_eq!(b.get("city"), Some(&PhpValue::string("Tokyo")));
+    }
+
+    #[test]
+    fn struct_from_json_error_paths_and_strict_mode() {
+        let src = r#"
+        #prop tags: list<string>
+        struct Row { id: int, tags: list, opt: string? }
+        $path1 = "";
+        try {
+            $r = Row::fromJson('{"id": 1, "tags": ["a", "b", 123]}');
+        } catch (StructError $e) {
+            $path1 = $e->path;
+        }
+        $strict_err = "";
+        try {
+            $r2 = Row::fromDict(['id' => 1, 'tags' => ['a'], 'extra' => true], true);
+        } catch (StructError $e) {
+            $strict_err = $e->path;
+        }
+        $null_err = "";
+        try {
+            $r3 = Row::fromDict(['id' => null, 'tags' => []]);
+        } catch (StructError $e) {
+            $null_err = $e->path;
+        }
+        return [
+            'path1' => $path1,
+            'strict_err' => $strict_err,
+            'null_err' => $null_err,
+        ];
+        "#;
+        let (_, res) = run_source_with_vm(src).expect("should execute");
+        let PhpValue::Dict(d) = res else {
+            panic!("expected Dict, got {:?}", res);
+        };
+        let b = d.borrow();
+        assert_eq!(b.get("path1"), Some(&PhpValue::string("tags[2]")));
+        assert_eq!(b.get("strict_err"), Some(&PhpValue::string("extra")));
+        assert_eq!(b.get("null_err"), Some(&PhpValue::string("id")));
+    }
+
+    #[test]
+    fn struct_boundary_contract_enforcement() {
+        let src = r#"
+        struct Item { id: int }
+        #param $items: list<Item>
+        #returns int
+        function sumIds($items: list): int {
+            $total = 0;
+            foreach ($items as $it) {
+                $total += $it->id;
+            }
+            return $total;
+        }
+        return sumIds([Item { id: 3 }, Item { id: 4 }]);
+        "#;
+        let (_, res) = run_source_with_vm(src).expect("should execute");
+        assert_eq!(res, PhpValue::Int(7));
+    }
+}
+

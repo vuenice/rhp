@@ -125,6 +125,9 @@ pub enum StmtKind<'s> {
     /// Enum definition.
     EnumDecl(EnumDecl<'s>),
 
+    /// Struct definition.
+    StructDecl(StructDecl<'s>),
+
     /// Namespace declaration (`namespace App\Services;`).
     Namespace {
         name: Option<Ident<'s>>,
@@ -196,6 +199,25 @@ pub struct ClassDecl<'s> {
     pub extends: Option<Ident<'s>>,
     pub implements: Vec<Ident<'s>>,
     pub members: Vec<ClassMember<'s>>,
+}
+
+/// Struct declaration (`struct UserRow { id: int, name: string }`).
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructDecl<'s> {
+    pub span: Span,
+    pub attributes: Vec<Attribute<'s>>,
+    pub contract: Option<Contract<'s>>,
+    pub name: Ident<'s>,
+    pub fields: Vec<StructField<'s>>,
+}
+
+/// Field declaration inside a `struct`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct StructField<'s> {
+    pub span: Span,
+    pub attributes: Vec<Attribute<'s>>,
+    pub name: Ident<'s>,
+    pub type_hint: TypeHint<'s>,
 }
 
 /// Class member wrapper.

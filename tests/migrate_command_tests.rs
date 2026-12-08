@@ -2885,8 +2885,11 @@ fn test_migrate_json_encode_flags_to_options_dict() {
         "$dyn = json_encode($v, $flags);\n",
         "$named = json_encode(value: $v, flags: JSON_PRETTY_PRINT);\n",
         "$data = json_decode($s, true);\n",
+        "$deep = json_decode($s, true, 32, JSON_THROW_ON_ERROR | JSON_BIGINT_AS_STRING);\n",
+        "$defaultDepth = json_decode($s, true, 512, JSON_OBJECT_AS_ARRAY);\n",
         "$ok = json_validate($raw);\n",
         "$err = json_last_error();\n",
+        "$msg = json_last_error_msg();\n",
     );
     let res = migrate_source(input, "json.php");
     assert!(res.migrated_content.contains(
@@ -2900,11 +2903,17 @@ fn test_migrate_json_encode_flags_to_options_dict() {
     );
     assert!(res.migrated_content.contains("Json::encode($v, [\"html\" => true])"));
     assert!(res.migrated_content.contains("$dyn = Json::encode($v);"));
-    assert!(res.migrated_content.contains("Json::decode($s)"));
+    assert!(res.migrated_content.contains("$data = Json::decode($s);"));
+    assert!(res.migrated_content.contains(
+        "$deep = Json::decode($s, [\"depth\" => 32, \"bigintAsString\" => true, \"throwOnError\" => true]);"
+    ));
+    assert!(res.migrated_content.contains("$defaultDepth = Json::decode($s);"));
     assert!(res.migrated_content.contains("Json::validate($raw)"));
-    assert!(res.migrated_content.contains("json_last_error()"));
+    assert!(res.migrated_content.contains("$err = Json::lastError();"));
+    assert!(res.migrated_content.contains("$msg = Json::lastErrorMsg();"));
     assert!(res.warnings.iter().any(|w| w.contains("$flags")));
-    assert!(res.warnings.iter().any(|w| w.contains("json_last_error")));
+    assert!(!res.warnings.iter().any(|w| w.contains("json_last_error")));
+    assert!(!res.warnings.iter().any(|w| w.contains("depth and flags were dropped")));
 }
 
 #[test]
@@ -4136,6 +4145,29 @@ fn test_migrate_php_and_phtml_strings_in_code() {
     assert!(res.migrated_content.contains("'vendor/autoload.php'"), "Got:\n{}", res.migrated_content);
 }
 
+#[test]
+fn test_migrate_preserves_hebrew_and_utf8_strings_and_comments() {
+    let input = concat!(
+        "<?php\n",
+        "// הערה בעברית\n",
+        "# עוד הערה בעברית\n",
+        "/* הערה מרובת שורות בעברית */\n",
+        "return [\n",
+        "    'settings' => 'הגדרות',\n",
+        "    'settings_save' => 'שמור הגדרות',\n",
+        "    'app_features_security' => 'מאפיינים ואבטחה',\n",
+        "    'escaped_single' => '\\הגדרות',\n",
+        "    'double_quoted' => \"שלום {$name} ו\\עולם\",\n",
+        "];\n"
+    );
 
-
-
+    let res = migrate_source(input, "lang/he/settings.php");
+    assert!(res.migrated_content.contains("// הערה בעברית"), "Got:\n{}", res.migrated_content);
+    assert!(res.migrated_content.contains("# עוד הערה בעברית"), "Got:\n{}", res.migrated_content);
+    assert!(res.migrated_content.contains("/* הערה מרובת שורות בעברית */"), "Got:\n{}", res.migrated_content);
+    assert!(res.migrated_content.contains("'settings' => 'הגדרות'"), "Got:\n{}", res.migrated_content);
+    assert!(res.migrated_content.contains("'settings_save' => 'שמור הגדרות'"), "Got:\n{}", res.migrated_content);
+    assert!(res.migrated_content.contains("'app_features_security' => 'מאפיינים ואבטחה'"), "Got:\n{}", res.migrated_content);
+    assert!(res.migrated_content.contains("'escaped_single' => '\\הגדרות'"), "Got:\n{}", res.migrated_content);
+    assert!(res.migrated_content.contains("\"שלום {$name} ו\\עולם\""), "Got:\n{}", res.migrated_content);
+}

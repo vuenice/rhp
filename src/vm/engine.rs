@@ -3684,6 +3684,20 @@ impl VM {
                                 }
                             }
                         }
+                        PhpValue::Struct(st) => {
+                            let def = self.module.structs.get(st.type_id as usize);
+                            if let Some(&slot) = def.and_then(|d| d.field_indices.get(&prop_name)) {
+                                st.slots.get(slot).cloned().unwrap_or(PhpValue::Null)
+                            } else {
+                                return Err(self.make_error(
+                                    RuntimeErrorKind::UndefinedProperty {
+                                        class: def.map(|d| d.name.clone()).unwrap_or_else(|| "struct".to_string()),
+                                        property: prop_name,
+                                    },
+                                    span,
+                                ));
+                            }
+                        }
                         PhpValue::Null => PhpValue::Null,
                         PhpValue::Dict(_) => {
                             return Err(self.make_error(
@@ -4166,6 +4180,186 @@ impl VM {
                             RuntimeErrorKind::UnhandledMatchError { subject: subj_str },
                             span,
                         ));
+                    }
+                }
+
+                OpCode::NewStruct {
+                    dst,
+                    struct_id,
+                    arg_count,
+                } => {
+                    let staged = self.drain_staged_args(arg_count as usize);
+                    let slots: Box<[PhpValue]> =
+                        staged.into_iter().map(|a| a.value).collect::<Vec<_>>().into_boxed_slice();
+                    let inst = crate::vm::value::StructInst {
+                        type_id: struct_id,
+                        slots,
+                    };
+                    self.registers[base_reg + dst.index()] =
+                        PhpValue::Struct(std::rc::Rc::new(inst));
+                }
+
+                OpCode::GetStructSlot {
+                    dst,
+                    object,
+                    slot,
+                    is_nullsafe,
+                } => {
+                    let obj_val = self.registers[base_reg + object.index()].clone();
+                    match obj_val {
+                        PhpValue::Null if is_nullsafe => {
+                            self.registers[base_reg + dst.index()] = PhpValue::Null;
+                        }
+                        PhpValue::Struct(st) => {
+                            let val = st
+                                .slots
+                                .get(slot as usize)
+                                .cloned()
+                                .unwrap_or(PhpValue::Null);
+                            self.registers[base_reg + dst.index()] = val;
+                        }
+                        other => {
+                            return Err(self.make_error(
+                                RuntimeErrorKind::Custom {
+                                    message: format!(
+                                        "Expected struct for slot access, got '{}'",
+                                        other.type_name()
+                                    ),
+                                },
+                                span,
+                            ));
+                        }
+                    }
+                }
+
+                OpCode::StructWith {
+                    dst,
+                    object,
+                    struct_id,
+                    arg_count,
+                } => {
+                    let staged = self.drain_staged_args(arg_count as usize);
+                    let obj_val = self.registers[base_reg + object.index()].clone();
+                    let PhpValue::Struct(mut rc_inst) = obj_val else {
+                        return Err(self.make_error(
+                            RuntimeErrorKind::Custom {
+                                message: format!(
+                                    "Expected struct for ->with(), got '{}'",
+                                    obj_val.type_name()
+                                ),
+                            },
+                            span,
+                        ));
+                    };
+                    let struct_def = &self.module.structs[struct_id as usize];
+                    let inst_mut = std::rc::Rc::make_mut(&mut rc_inst);
+                    for arg in staged {
+                        if let Some(ref fname) = arg.name {
+                            if let Some(&slot) = struct_def.field_indices.get(fname) {
+                                inst_mut.slots[slot] = arg.value;
+                            }
+                        }
+                    }
+                    self.registers[base_reg + dst.index()] = PhpValue::Struct(rc_inst);
+                }
+
+                OpCode::StructToDict { dst, object } => {
+                    let obj_val = self.registers[base_reg + object.index()].clone();
+                    let PhpValue::Struct(st) = obj_val else {
+                        return Err(self.make_error(
+                            RuntimeErrorKind::Custom {
+                                message: format!(
+                                    "Expected struct for ->toDict(), got '{}'",
+                                    obj_val.type_name()
+                                ),
+                            },
+                            span,
+                        ));
+                    };
+                    let dict_val = self.struct_to_dict(&st);
+                    self.registers[base_reg + dst.index()] = dict_val;
+                }
+
+                OpCode::StructToJson { dst, object } => {
+                    let obj_val = self.registers[base_reg + object.index()].clone();
+                    let PhpValue::Struct(st) = obj_val else {
+                        return Err(self.make_error(
+                            RuntimeErrorKind::Custom {
+                                message: format!(
+                                    "Expected struct for ->toJson(), got '{}'",
+                                    obj_val.type_name()
+                                ),
+                            },
+                            span,
+                        ));
+                    };
+                    let json_str = self.struct_to_json(&st).map_err(|msg| {
+                        self.make_error(RuntimeErrorKind::Custom { message: msg }, span)
+                    })?;
+                    self.registers[base_reg + dst.index()] = PhpValue::string(json_str);
+                }
+
+                OpCode::StructFromDict {
+                    dst,
+                    struct_id,
+                    arg_count,
+                } => {
+                    let staged = self.drain_staged_args(arg_count as usize);
+                    let dict_val = staged
+                        .first()
+                        .map(|a| a.value.clone())
+                        .unwrap_or(PhpValue::Null);
+                    let strict = staged
+                        .iter()
+                        .find(|a| a.name.as_deref() == Some("strict"))
+                        .or_else(|| staged.get(1))
+                        .map(|a| a.value.is_truthy())
+                        .unwrap_or(false);
+                    match self.struct_from_dict(struct_id, &dict_val, strict, "") {
+                        Ok(val) => {
+                            self.registers[base_reg + dst.index()] = val;
+                        }
+                        Err(e) => {
+                            let err_obj = e.into_vm_object();
+                            if !self.try_dispatch_to_catch(PhpValue::object(err_obj), stop_depth) {
+                                return Err(self.make_error(
+                                    RuntimeErrorKind::Custom { message: e.message },
+                                    span,
+                                ));
+                            }
+                        }
+                    }
+                }
+
+                OpCode::StructFromJson {
+                    dst,
+                    struct_id,
+                    arg_count,
+                } => {
+                    let staged = self.drain_staged_args(arg_count as usize);
+                    let json_str = staged
+                        .first()
+                        .map(|a| a.value.to_php_string())
+                        .unwrap_or_default();
+                    let strict = staged
+                        .iter()
+                        .find(|a| a.name.as_deref() == Some("strict"))
+                        .or_else(|| staged.get(1))
+                        .map(|a| a.value.is_truthy())
+                        .unwrap_or(false);
+                    match self.struct_from_json(struct_id, &json_str, strict) {
+                        Ok(val) => {
+                            self.registers[base_reg + dst.index()] = val;
+                        }
+                        Err(e) => {
+                            let err_obj = e.into_vm_object();
+                            if !self.try_dispatch_to_catch(PhpValue::object(err_obj), stop_depth) {
+                                return Err(self.make_error(
+                                    RuntimeErrorKind::Custom { message: e.message },
+                                    span,
+                                ));
+                            }
+                        }
                     }
                 }
             }
@@ -12209,6 +12403,14 @@ impl VM {
                 PhpValue::SharedObject(obj) => {
                     self.is_class_instance_of(&obj.class_name, target_cls)
                 }
+                PhpValue::Struct(st) => {
+                    let clean = target_cls.strip_prefix('\\').unwrap_or(target_cls);
+                    self.module
+                        .struct_index
+                        .get(clean)
+                        .or_else(|| self.module.struct_index.get(target_cls))
+                        .map_or(false, |&id| id == st.type_id)
+                }
                 _ => false,
             },
         }
@@ -13187,6 +13389,436 @@ impl VM {
         // ── Phase 4: Advance IP and return result ─────────────────────────────
         self.frames[frame_idx].ip += extra_ops_consumed;
         Ok(Some((PhpValue::list(out), final_dst)))
+    }
+
+    fn struct_to_dict(&self, st: &crate::vm::value::StructInst) -> PhpValue {
+        let mut map = indexmap::IndexMap::new();
+        if let Some(def) = self.module.structs.get(st.type_id as usize) {
+            for field in &def.fields {
+                let raw = st
+                    .slots
+                    .get(field.slot_index)
+                    .cloned()
+                    .unwrap_or(PhpValue::Null);
+                let val = self.struct_value_to_dict_compatible(raw);
+                map.insert(field.name.clone(), val);
+            }
+        }
+        PhpValue::Dict(std::rc::Rc::new(std::cell::RefCell::new(map)))
+    }
+
+    fn struct_value_to_dict_compatible(&self, val: PhpValue) -> PhpValue {
+        match val {
+            PhpValue::Struct(nested) => self.struct_to_dict(&nested),
+            PhpValue::List(items) => {
+                let converted: Vec<PhpValue> = items
+                    .borrow()
+                    .iter()
+                    .cloned()
+                    .map(|v| self.struct_value_to_dict_compatible(v))
+                    .collect();
+                PhpValue::list(converted)
+            }
+            PhpValue::Array(items) => {
+                let converted: Vec<PhpValue> = items
+                    .borrow()
+                    .iter()
+                    .cloned()
+                    .map(|v| self.struct_value_to_dict_compatible(v))
+                    .collect();
+                PhpValue::Array(std::rc::Rc::new(std::cell::RefCell::new(converted)))
+            }
+            PhpValue::Dict(map) => {
+                let mut out = indexmap::IndexMap::new();
+                for (k, v) in map.borrow().iter() {
+                    out.insert(k.clone(), self.struct_value_to_dict_compatible(v.clone()));
+                }
+                PhpValue::Dict(std::rc::Rc::new(std::cell::RefCell::new(out)))
+            }
+            other => other,
+        }
+    }
+
+    fn struct_to_json(&self, st: &crate::vm::value::StructInst) -> Result<String, String> {
+        let dict = self.struct_to_dict(st);
+        let json = Self::php_value_to_serde_json(&dict)?;
+        serde_json::to_string(&json).map_err(|e| e.to_string())
+    }
+
+    fn php_value_to_serde_json(val: &PhpValue) -> Result<serde_json::Value, String> {
+        match val {
+            PhpValue::Null => Ok(serde_json::Value::Null),
+            PhpValue::Bool(b) => Ok(serde_json::Value::Bool(*b)),
+            PhpValue::Int(n) => Ok(serde_json::Value::Number((*n).into())),
+            PhpValue::Float(f) => serde_json::Number::from_f64(*f)
+                .map(serde_json::Value::Number)
+                .ok_or_else(|| "Cannot serialize non-finite float to JSON".to_string()),
+            PhpValue::String(s) => Ok(serde_json::Value::String(s.to_string())),
+            PhpValue::Rune(c) => Ok(serde_json::Value::String(c.to_string())),
+            PhpValue::EmptyArray => Ok(serde_json::Value::Array(Vec::new())),
+            PhpValue::Array(items) | PhpValue::List(items) => {
+                let mut out = Vec::new();
+                for item in items.borrow().iter() {
+                    out.push(Self::php_value_to_serde_json(item)?);
+                }
+                Ok(serde_json::Value::Array(out))
+            }
+            PhpValue::Dict(map) => {
+                let mut out = serde_json::Map::new();
+                for (k, v) in map.borrow().iter() {
+                    out.insert(k.clone(), Self::php_value_to_serde_json(v)?);
+                }
+                Ok(serde_json::Value::Object(out))
+            }
+            other => Err(format!("Cannot serialize '{}' to JSON", other.type_name())),
+        }
+    }
+
+    fn serde_json_to_php_value(val: &serde_json::Value) -> PhpValue {
+        match val {
+            serde_json::Value::Null => PhpValue::Null,
+            serde_json::Value::Bool(b) => PhpValue::Bool(*b),
+            serde_json::Value::Number(n) => {
+                if let Some(i) = n.as_i64() {
+                    PhpValue::Int(i)
+                } else if let Some(f) = n.as_f64() {
+                    PhpValue::float(f)
+                } else {
+                    PhpValue::Null
+                }
+            }
+            serde_json::Value::String(s) => PhpValue::string(s.as_str()),
+            serde_json::Value::Array(items) => {
+                let out: Vec<PhpValue> = items.iter().map(Self::serde_json_to_php_value).collect();
+                PhpValue::list(out)
+            }
+            serde_json::Value::Object(map) => {
+                let mut out = indexmap::IndexMap::new();
+                for (k, v) in map {
+                    out.insert(k.clone(), Self::serde_json_to_php_value(v));
+                }
+                PhpValue::Dict(std::rc::Rc::new(std::cell::RefCell::new(out)))
+            }
+        }
+    }
+
+    fn struct_from_json(
+        &self,
+        struct_id: u32,
+        json_str: &str,
+        strict: bool,
+    ) -> Result<PhpValue, StructValidationError> {
+        let parsed: serde_json::Value = serde_json::from_str(json_str).map_err(|e| {
+            let def_name = self
+                .module
+                .structs
+                .get(struct_id as usize)
+                .map(|s| s.name.as_str())
+                .unwrap_or("struct");
+            StructValidationError::new(
+                "$",
+                def_name,
+                "invalid JSON",
+                format!("Invalid JSON for {}: {}", def_name, e),
+            )
+        })?;
+        let php_val = Self::serde_json_to_php_value(&parsed);
+        self.struct_from_dict(struct_id, &php_val, strict, "")
+    }
+
+    fn struct_from_dict(
+        &self,
+        struct_id: u32,
+        dict_val: &PhpValue,
+        strict: bool,
+        prefix_path: &str,
+    ) -> Result<PhpValue, StructValidationError> {
+        let def = self
+            .module
+            .structs
+            .get(struct_id as usize)
+            .ok_or_else(|| {
+                StructValidationError::new(
+                    prefix_path,
+                    "struct",
+                    "unknown",
+                    format!("Unknown struct id {}", struct_id),
+                )
+            })?;
+
+        let map_owned: indexmap::IndexMap<String, PhpValue> = match dict_val {
+            PhpValue::Dict(d) => d.borrow().clone(),
+            PhpValue::EmptyArray => indexmap::IndexMap::new(),
+            PhpValue::Array(arr) if arr.borrow().is_empty() => indexmap::IndexMap::new(),
+            other => {
+                let p = if prefix_path.is_empty() { "$" } else { prefix_path };
+                return Err(StructValidationError::new(
+                    p,
+                    &def.name,
+                    other.type_name(),
+                    format!(
+                        "StructError at '{}': expected dict for struct '{}', got {}",
+                        p,
+                        def.name,
+                        other.type_name()
+                    ),
+                ));
+            }
+        };
+
+        if strict {
+            for k in map_owned.keys() {
+                if !def.field_indices.contains_key(k) {
+                    let p = if prefix_path.is_empty() {
+                        k.clone()
+                    } else {
+                        format!("{}.{}", prefix_path, k)
+                    };
+                    return Err(StructValidationError::new(
+                        &p,
+                        "known field",
+                        "unknown key",
+                        format!(
+                            "StructError at '{}': unknown key '{}' for struct '{}'",
+                            p, k, def.name
+                        ),
+                    ));
+                }
+            }
+        }
+
+        let mut slots = Vec::with_capacity(def.fields.len());
+        for field in &def.fields {
+            let child_path = if prefix_path.is_empty() {
+                field.name.clone()
+            } else {
+                format!("{}.{}", prefix_path, field.name)
+            };
+            match map_owned.get(&field.name) {
+                None => {
+                    if field.is_optional {
+                        slots.push(PhpValue::Null);
+                    } else {
+                        return Err(StructValidationError::new(
+                            &child_path,
+                            &field.ty.to_string(),
+                            "missing",
+                            format!(
+                                "StructError at '{}': missing required field (expected {})",
+                                child_path, field.ty
+                            ),
+                        ));
+                    }
+                }
+                Some(PhpValue::Null) => {
+                    if field.is_optional {
+                        slots.push(PhpValue::Null);
+                    } else {
+                        return Err(StructValidationError::new(
+                            &child_path,
+                            &field.ty.to_string(),
+                            "null",
+                            format!(
+                                "StructError at '{}': expected {}, got null",
+                                child_path, field.ty
+                            ),
+                        ));
+                    }
+                }
+                Some(raw_val) => {
+                    let converted = self.validate_and_convert_struct_value(
+                        &field.ty,
+                        raw_val,
+                        strict,
+                        &child_path,
+                    )?;
+                    slots.push(converted);
+                }
+            }
+        }
+
+        Ok(PhpValue::Struct(std::rc::Rc::new(
+            crate::vm::value::StructInst {
+                type_id: struct_id,
+                slots: slots.into_boxed_slice(),
+            },
+        )))
+    }
+
+    fn validate_and_convert_struct_value(
+        &self,
+        expected: &crate::type_system::types::RhpType,
+        val: &PhpValue,
+        strict: bool,
+        path: &str,
+    ) -> Result<PhpValue, StructValidationError> {
+        use crate::type_system::types::{CollectionSubtype, RhpType};
+        match expected {
+            RhpType::Mixed | RhpType::Dynamic => Ok(val.clone()),
+            RhpType::Null => match val {
+                PhpValue::Null => Ok(PhpValue::Null),
+                other => Err(StructValidationError::new(
+                    path,
+                    "null",
+                    other.type_name(),
+                    format!("StructError at '{}': expected null, got {}", path, other.type_name()),
+                )),
+            },
+            RhpType::Nullable(inner) => {
+                if matches!(val, PhpValue::Null) {
+                    Ok(PhpValue::Null)
+                } else {
+                    self.validate_and_convert_struct_value(inner, val, strict, path)
+                }
+            }
+            RhpType::Int => match val {
+                PhpValue::Int(_) => Ok(val.clone()),
+                other => Err(StructValidationError::new(
+                    path,
+                    "int",
+                    other.type_name(),
+                    format!("StructError at '{}': expected int, got {}", path, other.type_name()),
+                )),
+            },
+            RhpType::Float => match val {
+                PhpValue::Float(_) => Ok(val.clone()),
+                PhpValue::Int(i) => Ok(PhpValue::float(*i as f64)),
+                other => Err(StructValidationError::new(
+                    path,
+                    "float",
+                    other.type_name(),
+                    format!("StructError at '{}': expected float, got {}", path, other.type_name()),
+                )),
+            },
+            RhpType::Bool => match val {
+                PhpValue::Bool(_) => Ok(val.clone()),
+                other => Err(StructValidationError::new(
+                    path,
+                    "bool",
+                    other.type_name(),
+                    format!("StructError at '{}': expected bool, got {}", path, other.type_name()),
+                )),
+            },
+            RhpType::String => match val {
+                PhpValue::String(_) => Ok(val.clone()),
+                other => Err(StructValidationError::new(
+                    path,
+                    "string",
+                    other.type_name(),
+                    format!("StructError at '{}': expected string, got {}", path, other.type_name()),
+                )),
+            },
+            RhpType::Class(name) => {
+                let clean = name.strip_prefix('\\').unwrap_or(name);
+                if let Some(&nested_id) = self
+                    .module
+                    .struct_index
+                    .get(clean)
+                    .or_else(|| self.module.struct_index.get(name))
+                {
+                    if let PhpValue::Struct(st) = val {
+                        if st.type_id == nested_id {
+                            return Ok(val.clone());
+                        }
+                    }
+                    self.struct_from_dict(nested_id, val, strict, path)
+                } else {
+                    Ok(val.clone())
+                }
+            }
+            RhpType::Collection(CollectionSubtype::List(inner)) | RhpType::Array(inner) => {
+                let items: Vec<PhpValue> = match val {
+                    PhpValue::EmptyArray => Vec::new(),
+                    PhpValue::List(l) | PhpValue::Array(l) => l.borrow().clone(),
+                    other => {
+                        return Err(StructValidationError::new(
+                            path,
+                            &expected.to_string(),
+                            other.type_name(),
+                            format!(
+                                "StructError at '{}': expected {}, got {}",
+                                path,
+                                expected,
+                                other.type_name()
+                            ),
+                        ));
+                    }
+                };
+                let mut out = Vec::with_capacity(items.len());
+                for (idx, item) in items.iter().enumerate() {
+                    let elem_path = format!("{}[{}]", path, idx);
+                    out.push(
+                        self.validate_and_convert_struct_value(inner, item, strict, &elem_path)?,
+                    );
+                }
+                Ok(PhpValue::list(out))
+            }
+            RhpType::Collection(CollectionSubtype::Dict(inner)) => {
+                let entries: Vec<(String, PhpValue)> = match val {
+                    PhpValue::EmptyArray => Vec::new(),
+                    PhpValue::Dict(d) => d
+                        .borrow()
+                        .iter()
+                        .map(|(k, v)| (k.clone(), v.clone()))
+                        .collect(),
+                    PhpValue::Array(a) if a.borrow().is_empty() => Vec::new(),
+                    other => {
+                        return Err(StructValidationError::new(
+                            path,
+                            &expected.to_string(),
+                            other.type_name(),
+                            format!(
+                                "StructError at '{}': expected {}, got {}",
+                                path,
+                                expected,
+                                other.type_name()
+                            ),
+                        ));
+                    }
+                };
+                let mut out = indexmap::IndexMap::with_capacity(entries.len());
+                for (k, v) in entries {
+                    let elem_path = format!("{}.{}", path, k);
+                    let converted =
+                        self.validate_and_convert_struct_value(inner, &v, strict, &elem_path)?;
+                    out.insert(k, converted);
+                }
+                Ok(PhpValue::Dict(std::rc::Rc::new(std::cell::RefCell::new(out))))
+            }
+            _ => Ok(val.clone()),
+        }
+    }
+}
+
+struct StructValidationError {
+    path: String,
+    expected: String,
+    actual: String,
+    message: String,
+}
+
+impl StructValidationError {
+    fn new(
+        path: impl Into<String>,
+        expected: impl Into<String>,
+        actual: impl Into<String>,
+        message: impl Into<String>,
+    ) -> Self {
+        Self {
+            path: path.into(),
+            expected: expected.into(),
+            actual: actual.into(),
+            message: message.into(),
+        }
+    }
+
+    fn into_vm_object(&self) -> VmObject {
+        let mut obj = VmObject::new("StructError");
+        obj.set_property("message", PhpValue::string(self.message.as_str()));
+        obj.set_property("path", PhpValue::string(self.path.as_str()));
+        obj.set_property("expected", PhpValue::string(self.expected.as_str()));
+        obj.set_property("actual", PhpValue::string(self.actual.as_str()));
+        obj
     }
 }
 
