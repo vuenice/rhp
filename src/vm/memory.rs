@@ -348,6 +348,10 @@ pub fn estimate_value_size(val: &PhpValue) -> usize {
                 .sum();
             std::mem::size_of::<PhpValue>() + 64 + props_size
         }
+        PhpValue::Struct(st) => {
+            let slots_size: usize = st.slots.iter().map(estimate_value_size).sum();
+            std::mem::size_of::<PhpValue>() + 24 + slots_size
+        }
         PhpValue::Closure(_) | PhpValue::Future(_) | PhpValue::Resource(_) => {
             std::mem::size_of::<PhpValue>() + 64
         }

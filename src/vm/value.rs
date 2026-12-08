@@ -502,6 +502,13 @@ impl Eq for VmSharedObject {}
 /// - Stored integer widths (`i8`, `i32`, `u64`, `i128`) are inline values, never `Rc`.
 /// - Strings utilize Small-String-Optimization (`RhpString`) for zero heap allocations on <= 23 bytes.
 /// - Standard arrays and subtyped collections are heap-allocated with reference-counting.
+/// Runtime instance of an immutable RHP `struct` (value semantics via `Rc` + copy-on-write).
+#[derive(Clone, PartialEq)]
+pub struct StructInst {
+    pub type_id: u32,
+    pub slots: Box<[PhpValue]>,
+}
+
 /// - Objects, Closures, and Futures pass by reference handles (`Rc<RefCell<...>>`).
 /// - Shared Objects and Concurrency Primitives use `Arc` and `parking_lot::RwLock` (`Send + Sync`).
 #[derive(Clone, Default)]
@@ -527,6 +534,7 @@ pub enum PhpValue {
     Set(Rc<RefCell<HashSet<PhpValue>>>),
     HashMap(Rc<RefCell<HashMap<PhpValue, PhpValue>>>),
     Object(Rc<RefCell<VmObject>>),
+    Struct(Rc<StructInst>),
     Closure(Rc<VmClosure>),
     Future(Rc<RefCell<VmFuture>>),
     Resource(Arc<dyn std::any::Any + Send + Sync>),
@@ -1203,6 +1211,7 @@ impl PhpValue {
             Self::Set(_) => "Arr::set",
             Self::HashMap(_) => "Arr::hashMap",
             Self::Object(_) | Self::SharedObject(_) => "object",
+            Self::Struct(_) => "struct",
             Self::Closure(_) => "Closure",
             Self::Future(_) => "Future",
             Self::Resource(_) => "resource",
@@ -1260,7 +1269,7 @@ impl PhpValue {
             Self::Dict(dict) => !dict.borrow().is_empty(),
             Self::Set(set) => !set.borrow().is_empty(),
             Self::HashMap(map) => !map.borrow().is_empty(),
-            Self::Object(_) | Self::SharedObject(_) | Self::SharedAtomic(_) | Self::Closure(_) | Self::Future(_) | Self::Resource(_) => true,
+            Self::Object(_) | Self::Struct(_) | Self::SharedObject(_) | Self::SharedAtomic(_) | Self::Closure(_) | Self::Future(_) | Self::Resource(_) => true,
             Self::SharedArray(arr) => !arr.read().is_empty(),
             Self::SharedValue(sv) => sv.is_truthy(),
         }
@@ -1417,6 +1426,7 @@ impl PhpValue {
                 }
                 format!("class@{}", b.class_name)
             }
+            Self::Struct(st) => format!("struct@{}", st.type_id),
             Self::SharedObject(obj) => format!("class@{}", obj.class_name),
             Self::SharedAtomic(a) => a.load(AtomicOrdering::SeqCst).to_string(),
             Self::SharedArray(_) => "Array".to_string(),
@@ -1531,6 +1541,15 @@ impl PhpValue {
                 let mut out = format!("{} Object\n{}(\n", borrowed.class_name, pad);
                 for (k, val) in &borrowed.properties {
                     out.push_str(&format!("{}[{}] => {}\n", inner_pad, k, val.format_print_r(indent + 1)));
+                }
+                out.push_str(&pad);
+                out.push(')');
+                out
+            }
+            Self::Struct(st) => {
+                let mut out = format!("Struct#{} \n{}(\n", st.type_id, pad);
+                for (i, val) in st.slots.iter().enumerate() {
+                    out.push_str(&format!("{}[{}] => {}\n", inner_pad, i, val.format_print_r(indent + 1)));
                 }
                 out.push_str(&pad);
                 out.push(')');
@@ -1680,6 +1699,18 @@ impl PhpValue {
                 a == b
             }
             (Self::Object(x), Self::Object(y)) => Rc::ptr_eq(x, y),
+            (Self::Struct(x), Self::Struct(y)) => {
+                if Rc::ptr_eq(x, y) {
+                    return true;
+                }
+                if x.type_id != y.type_id || x.slots.len() != y.slots.len() {
+                    return false;
+                }
+                x.slots
+                    .iter()
+                    .zip(y.slots.iter())
+                    .all(|(a, b)| a.strict_eq_depth(b, depth + 1))
+            }
             (Self::SharedObject(x), Self::SharedObject(y)) => Arc::ptr_eq(x, y),
             (Self::SharedAtomic(x), Self::SharedAtomic(y)) => {
                 Arc::ptr_eq(x, y) || x.load(AtomicOrdering::SeqCst) == y.load(AtomicOrdering::SeqCst)
@@ -1842,6 +1873,14 @@ impl PhpValue {
                         } else {
                             false
                         }
+                    }
+                }
+                Self::Struct(st) => {
+                    if let Some(h) = hierarchy {
+                        h.get_struct(class_name)
+                            .map_or(false, |s| s.id == st.type_id)
+                    } else {
+                        false
                     }
                 }
                 Self::SharedObject(obj) => {
@@ -2339,6 +2378,14 @@ impl Hash for PhpValue {
                 7u8.hash(state);
                 Rc::as_ptr(obj).hash(state);
             }
+            Self::Struct(st) => {
+                18u8.hash(state);
+                st.type_id.hash(state);
+                st.slots.len().hash(state);
+                for slot in st.slots.iter() {
+                    slot.hash(state);
+                }
+            }
             Self::Closure(c) => {
                 8u8.hash(state);
                 Rc::as_ptr(c).hash(state);
@@ -2434,6 +2481,7 @@ impl fmt::Debug for PhpValue {
             Self::Set(set) => write!(f, "Arr::set({:?})", set.borrow()),
             Self::HashMap(map) => write!(f, "Arr::hashMap({:?})", map.borrow()),
             Self::Object(obj) => write!(f, "Object({:?})", obj.borrow()),
+            Self::Struct(st) => write!(f, "Struct(id={}, slots={:?})", st.type_id, st.slots),
             Self::Closure(c) => write!(f, "Closure({}, upvals={})", c.name, c.upvalues.len()),
             Self::Future(fut) => write!(f, "Future(completed={})", fut.borrow().is_completed),
             Self::Resource(_) => write!(f, "Resource(<dyn>)"),

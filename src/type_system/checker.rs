@@ -285,6 +285,20 @@ impl TypeChecker {
                             .insert(cls.name.name.to_string(), info);
                     }
                 }
+                StmtKind::StructDecl(st) => {
+                    let info = self.build_struct_info(st)?;
+                    let struct_name = info.name.clone();
+                    self.result
+                        .hierarchy
+                        .structs
+                        .insert(struct_name.clone(), info.clone());
+                    if struct_name != st.name.name {
+                        self.result
+                            .hierarchy
+                            .structs
+                            .insert(st.name.name.to_string(), info);
+                    }
+                }
                 _ => {}
             }
         }
@@ -994,6 +1008,164 @@ impl TypeChecker {
             properties,
             span: enm.span,
         })
+    }
+
+    fn build_struct_info(&self, st: &crate::ast::stmt::StructDecl<'_>) -> Result<crate::type_system::types::StructTypeInfo, TypeError> {
+        use crate::type_system::contracts::{is_contract_type_refinement, ContractTypeInfo};
+        use crate::type_system::types::{StructFieldTypeInfo, StructTypeInfo};
+
+        let struct_name = if let Some(ref ns) = self.current_namespace {
+            format!("{}\\{}", ns, st.name.name)
+        } else {
+            st.name.name.to_string()
+        };
+
+        let mut fields = Vec::with_capacity(st.fields.len());
+        let mut field_indices = HashMap::with_capacity(st.fields.len());
+
+        for (slot_index, f) in st.fields.iter().enumerate() {
+            let fname = f.name.name.to_string();
+            if field_indices.contains_key(&fname) {
+                return Err(TypeError::new(
+                    TypeErrorKind::Custom {
+                        message: format!(
+                            "Duplicate field '{}' in struct '{}'.",
+                            fname, struct_name
+                        ),
+                    },
+                    f.span,
+                ));
+            }
+            let ty = self.resolve_type_hint(&f.type_hint, None)?;
+            let is_optional = matches!(ty, RhpType::Nullable(_) | RhpType::Mixed | RhpType::Null);
+            field_indices.insert(fname.clone(), slot_index);
+            fields.push(StructFieldTypeInfo {
+                name: fname,
+                ty,
+                is_optional,
+                slot_index,
+                span: f.span,
+            });
+        }
+
+        if let Some(ref contract) = st.contract {
+            for (prop_ident, prop_ty, prop_span) in contract.props() {
+                let Some(&idx) = field_indices.get(prop_ident.name) else {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Struct #prop".to_string(),
+                            message: format!(
+                                "`#prop {}` does not match any field on struct '{}'.",
+                                prop_ident.name, struct_name
+                            ),
+                        },
+                        prop_span,
+                    ));
+                };
+                let c_info = ContractTypeInfo::from_ast(prop_ty, &|n| self.resolve_class_name(n, None));
+                if !is_contract_type_refinement(&c_info, &fields[idx].ty, &self.result.hierarchy) {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Struct #prop".to_string(),
+                            message: format!(
+                                "`#prop {}: {}` is not a valid refinement of field type `{}` on struct '{}'.",
+                                prop_ident.name, c_info, fields[idx].ty, struct_name
+                            ),
+                        },
+                        prop_span,
+                    ));
+                }
+            }
+        }
+
+        let next_id = self
+            .result
+            .hierarchy
+            .structs
+            .values()
+            .map(|s| s.id + 1)
+            .max()
+            .unwrap_or(0);
+
+        Ok(StructTypeInfo {
+            id: next_id,
+            name: struct_name,
+            fields,
+            field_indices,
+            span: st.span,
+        })
+    }
+
+    fn check_struct_fields_init(
+        &mut self,
+        struct_info: &crate::type_system::types::StructTypeInfo,
+        provided: Vec<(&str, Span, &Expr<'_>)>,
+        env: &mut TypeEnvironment,
+        ctx: Option<&CallableContext>,
+        span: Span,
+    ) -> Result<RhpType, TypeError> {
+        let mut seen = vec![false; struct_info.fields.len()];
+        for (field_name, field_span, val_expr) in provided {
+            let Some(&slot) = struct_info.field_indices.get(field_name) else {
+                return Err(TypeError::new(
+                    TypeErrorKind::Custom {
+                        message: format!(
+                            "Unknown field '{}' in initialization of struct '{}'.",
+                            field_name, struct_info.name
+                        ),
+                    },
+                    field_span,
+                ));
+            };
+            if seen[slot] {
+                return Err(TypeError::new(
+                    TypeErrorKind::Custom {
+                        message: format!(
+                            "Duplicate field '{}' in initialization of struct '{}'.",
+                            field_name, struct_info.name
+                        ),
+                    },
+                    field_span,
+                ));
+            }
+            seen[slot] = true;
+            let expected_field_ty = struct_info.fields[slot].ty.clone();
+            let actual_ty =
+                self.infer_expr_with_expected(val_expr, env, ctx, None, Some(&expected_field_ty))?;
+            if !actual_ty.is_assignable_to(&expected_field_ty, Some(&self.result.hierarchy)) {
+                return Err(TypeError::new(
+                    TypeErrorKind::Custom {
+                        message: format!(
+                            "Type mismatch for field '{}' of struct '{}': expected {}, got {}.",
+                            field_name, struct_info.name, expected_field_ty, actual_ty
+                        ),
+                    },
+                    val_expr.span,
+                ));
+            }
+        }
+
+        let missing: Vec<&str> = struct_info
+            .fields
+            .iter()
+            .enumerate()
+            .filter(|(i, f)| !seen[*i] && !f.is_optional)
+            .map(|(_, f)| f.name.as_str())
+            .collect();
+        if !missing.is_empty() {
+            return Err(TypeError::new(
+                TypeErrorKind::Custom {
+                    message: format!(
+                        "Missing required field(s) [{}] in initialization of struct '{}'.",
+                        missing.join(", "),
+                        struct_info.name
+                    ),
+                },
+                span,
+            ));
+        }
+
+        Ok(RhpType::Class(struct_info.name.clone()))
     }
 
     fn build_class_info(&self, cls: &ClassDecl<'_>) -> Result<ClassTypeInfo, TypeError> {
@@ -2373,7 +2545,11 @@ impl TypeChecker {
         ctx: Option<&CallableContext>,
     ) -> Result<bool, TypeError> {
         match &stmt.kind {
-            StmtKind::Empty | StmtKind::PackageImport { .. } | StmtKind::InterfaceDecl(_) | StmtKind::Const(_) => Ok(false),
+            StmtKind::Empty
+            | StmtKind::PackageImport { .. }
+            | StmtKind::InterfaceDecl(_)
+            | StmtKind::StructDecl(_)
+            | StmtKind::Const(_) => Ok(false),
 
             StmtKind::Namespace { name, body } => {
                 let prev_ns = self.current_namespace.clone();
@@ -3330,6 +3506,29 @@ impl TypeChecker {
         expected_type: Option<&RhpType>,
     ) -> Result<RhpType, TypeError> {
         let inferred = match &expr.kind {
+            ExprKind::StructLiteral { name, fields } => {
+                let resolved_name =
+                    self.resolve_class_name(name.name, ctx.and_then(|c| c.enclosing_class.as_deref()));
+                let struct_info = self
+                    .result
+                    .hierarchy
+                    .get_struct(&resolved_name)
+                    .or_else(|| self.result.hierarchy.get_struct(name.name))
+                    .cloned()
+                    .ok_or_else(|| {
+                        TypeError::new(
+                            TypeErrorKind::Custom {
+                                message: format!("Unknown struct '{}'.", name.name),
+                            },
+                            name.span,
+                        )
+                    })?;
+                let provided: Vec<(&str, Span, &Expr<'_>)> = fields
+                    .iter()
+                    .map(|(fname, val)| (fname.name, fname.span, val))
+                    .collect();
+                self.check_struct_fields_init(&struct_info, provided, env, ctx, expr.span)?
+            }
             ExprKind::Literal(lit) => match lit {
                 Literal::Int { .. } => RhpType::Int,
                 Literal::Float { .. } => RhpType::Float,
@@ -3552,6 +3751,48 @@ impl TypeChecker {
             }
 
             ExprKind::Array(elements) => {
+                if let Some(RhpType::Class(expected_name)) = expected_type {
+                    if let Some(struct_info) = self.result.hierarchy.get_struct(expected_name).cloned() {
+                        let mut provided = Vec::with_capacity(elements.len());
+                        for el in elements {
+                            if el.is_unpack {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "Cannot unpack '...' into struct '{}' literal.",
+                                            struct_info.name
+                                        ),
+                                    },
+                                    el.span,
+                                ));
+                            }
+                            let Some(ref k) = el.key else {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "Struct '{}' array literal requires string keys for every field.",
+                                            struct_info.name
+                                        ),
+                                    },
+                                    el.span,
+                                ));
+                            };
+                            let ExprKind::Literal(Literal::String { value: key_str, .. }) = &k.kind else {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "Struct '{}' array literal requires static string literal keys.",
+                                            struct_info.name
+                                        ),
+                                    },
+                                    k.span,
+                                ));
+                            };
+                            provided.push((key_str.as_str(), k.span, &el.value));
+                        }
+                        return self.check_struct_fields_init(&struct_info, provided, env, ctx, expr.span);
+                    }
+                }
                 let mut is_keyed = false;
                 let mut elem_types = Vec::with_capacity(elements.len());
                 for el in elements {
@@ -3606,6 +3847,17 @@ impl TypeChecker {
                 };
 
                 match &arr_ty {
+                    RhpType::Class(cls_name) if self.result.hierarchy.get_struct(cls_name).is_some() => {
+                        return Err(TypeError::new(
+                            TypeErrorKind::Custom {
+                                message: format!(
+                                    "Cannot index struct '{}' with '[]'; use '->field' instead.",
+                                    cls_name
+                                ),
+                            },
+                            expr.span,
+                        ));
+                    }
                     RhpType::Collection(sub) => sub.element_type().clone(),
                     RhpType::Array(inner) | RhpType::Iterable(inner) => (**inner).clone(),
                     RhpType::Tuple(items) => {
@@ -3948,11 +4200,26 @@ impl TypeChecker {
                     ));
                 }
                 let prop_ty = if let RhpType::Class(ref cls_name) = base_obj_ty {
-                    self.result
-                        .hierarchy
-                        .lookup_property(cls_name, property.name)
-                        .map(|p| p.rhp_type.clone())
-                        .unwrap_or(RhpType::Dynamic)
+                    if let Some(struct_info) = self.result.hierarchy.get_struct(cls_name) {
+                        let Some(&slot) = struct_info.field_indices.get(property.name) else {
+                            return Err(TypeError::new(
+                                TypeErrorKind::Custom {
+                                    message: format!(
+                                        "Unknown field '{}' on struct '{}'.",
+                                        property.name, struct_info.name
+                                    ),
+                                },
+                                property.span,
+                            ));
+                        };
+                        struct_info.fields[slot].ty.clone()
+                    } else {
+                        self.result
+                            .hierarchy
+                            .lookup_property(cls_name, property.name)
+                            .map(|p| p.rhp_type.clone())
+                            .unwrap_or(RhpType::Dynamic)
+                    }
                 } else {
                     RhpType::Dynamic
                 };
@@ -4145,6 +4412,106 @@ impl TypeChecker {
                         expr.span,
                         Some(&self.result.hierarchy),
                     )?
+                } else if let Some(struct_info) = self
+                    .result
+                    .hierarchy
+                    .get_struct(&resolved_target)
+                    .or_else(|| self.result.hierarchy.get_struct(target_name))
+                    .cloned()
+                {
+                    let arg_types = self.infer_arguments(args, env, ctx, None)?;
+                    match method.name {
+                        "fromDict" => {
+                            if args.is_empty() || args.len() > 2 {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "{}::fromDict() expects 1 or 2 arguments ($dict, strict?: bool).",
+                                            struct_info.name
+                                        ),
+                                    },
+                                    expr.span,
+                                ));
+                            }
+                            let first_ty = &arg_types[0];
+                            if !matches!(
+                                first_ty,
+                                RhpType::Collection(CollectionSubtype::Dict(_))
+                                    | RhpType::Array(_)
+                                    | RhpType::Dynamic
+                                    | RhpType::Mixed
+                            ) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "{}::fromDict() argument 1 expects dict, got {}.",
+                                            struct_info.name, first_ty
+                                        ),
+                                    },
+                                    args[0].value.span,
+                                ));
+                            }
+                            if args.len() == 2 && !arg_types[1].is_assignable_to(&RhpType::Bool, Some(&self.result.hierarchy)) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "{}::fromDict() strict argument expects bool, got {}.",
+                                            struct_info.name, arg_types[1]
+                                        ),
+                                    },
+                                    args[1].value.span,
+                                ));
+                            }
+                            RhpType::Class(struct_info.name)
+                        }
+                        "fromJson" => {
+                            if args.is_empty() || args.len() > 2 {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "{}::fromJson() expects 1 or 2 arguments ($json, strict?: bool).",
+                                            struct_info.name
+                                        ),
+                                    },
+                                    expr.span,
+                                ));
+                            }
+                            if !arg_types[0].is_assignable_to(&RhpType::String, Some(&self.result.hierarchy)) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "{}::fromJson() argument 1 expects string, got {}.",
+                                            struct_info.name, arg_types[0]
+                                        ),
+                                    },
+                                    args[0].value.span,
+                                ));
+                            }
+                            if args.len() == 2 && !arg_types[1].is_assignable_to(&RhpType::Bool, Some(&self.result.hierarchy)) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "{}::fromJson() strict argument expects bool, got {}.",
+                                            struct_info.name, arg_types[1]
+                                        ),
+                                    },
+                                    args[1].value.span,
+                                ));
+                            }
+                            RhpType::Class(struct_info.name)
+                        }
+                        other => {
+                            return Err(TypeError::new(
+                                TypeErrorKind::Custom {
+                                    message: format!(
+                                        "struct '{}' cannot have behavior, use class (unknown static method '{}').",
+                                        struct_info.name, other
+                                    ),
+                                },
+                                method.span,
+                            ));
+                        }
+                    }
                 } else if let Some(sig) = self
                     .result
                     .hierarchy
@@ -4173,6 +4540,96 @@ impl TypeChecker {
             } => {
                 let obj_ty = self.infer_expr(object, env, ctx, None)?;
                 let base_obj_ty = obj_ty.non_null_type();
+                if let RhpType::Class(ref cls_name) = base_obj_ty {
+                    if let Some(struct_info) = self.result.hierarchy.get_struct(cls_name).cloned() {
+                        let out_ty = match method.name {
+                            "with" => {
+                                for arg in args {
+                                    let Some(ref arg_name) = arg.name else {
+                                        return Err(TypeError::new(
+                                            TypeErrorKind::Custom {
+                                                message: format!(
+                                                    "{}->with(...) requires named arguments (e.g. ->with('field' => value)).",
+                                                    struct_info.name
+                                                ),
+                                            },
+                                            arg.span,
+                                        ));
+                                    };
+                                    let Some(&slot) = struct_info.field_indices.get(arg_name.name) else {
+                                        return Err(TypeError::new(
+                                            TypeErrorKind::Custom {
+                                                message: format!(
+                                                    "Unknown field '{}' in {}->with(...).",
+                                                    arg_name.name, struct_info.name
+                                                ),
+                                            },
+                                            arg_name.span,
+                                        ));
+                                    };
+                                    let expected_field_ty = struct_info.fields[slot].ty.clone();
+                                    let actual_ty = self.infer_expr_with_expected(
+                                        &arg.value,
+                                        env,
+                                        ctx,
+                                        None,
+                                        Some(&expected_field_ty),
+                                    )?;
+                                    if !actual_ty.is_assignable_to(&expected_field_ty, Some(&self.result.hierarchy)) {
+                                        return Err(TypeError::new(
+                                            TypeErrorKind::Custom {
+                                                message: format!(
+                                                    "Type mismatch for field '{}' in {}->with(...): expected {}, got {}.",
+                                                    arg_name.name, struct_info.name, expected_field_ty, actual_ty
+                                                ),
+                                            },
+                                            arg.value.span,
+                                        ));
+                                    }
+                                }
+                                RhpType::Class(struct_info.name)
+                            }
+                            "toDict" => {
+                                if !args.is_empty() {
+                                    return Err(TypeError::new(
+                                        TypeErrorKind::Custom {
+                                            message: format!("{}->toDict() takes 0 arguments.", struct_info.name),
+                                        },
+                                        expr.span,
+                                    ));
+                                }
+                                RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Mixed)))
+                            }
+                            "toJson" => {
+                                if !args.is_empty() {
+                                    return Err(TypeError::new(
+                                        TypeErrorKind::Custom {
+                                            message: format!("{}->toJson() takes 0 arguments.", struct_info.name),
+                                        },
+                                        expr.span,
+                                    ));
+                                }
+                                RhpType::String
+                            }
+                            other => {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::Custom {
+                                        message: format!(
+                                            "struct '{}' cannot have behavior, use class (unknown method '{}').",
+                                            struct_info.name, other
+                                        ),
+                                    },
+                                    method.span,
+                                ));
+                            }
+                        };
+                        return Ok(if *is_nullsafe || obj_ty.accepts_null() {
+                            out_ty.into_nullable()
+                        } else {
+                            out_ty
+                        });
+                    }
+                }
                 if matches!(method.name, "remove" | "forget" | "delete") {
                     if matches!(base_obj_ty, RhpType::Tuple(_)) {
                         return Err(TypeError::new(
@@ -4881,6 +5338,17 @@ impl TypeChecker {
                     ));
                 }
                 if let RhpType::Class(ref cls_name) = obj_ty {
+                    if let Some(struct_info) = self.result.hierarchy.get_struct(cls_name) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::Custom {
+                                message: format!(
+                                    "Cannot mutate field '{}' on immutable struct '{}'; use '->with({}: ...)' instead.",
+                                    property.name, struct_info.name, property.name
+                                ),
+                            },
+                            span,
+                        ));
+                    }
                     if let Some(target_ci) = self.result.hierarchy.classes.get(cls_name) {
                         if target_ci.is_shared {
                             if let Some(rhs) = rhs_expr {
@@ -5863,4 +6331,120 @@ fn check_string_spec_compatibility(
 
     Ok(())
 }
+
+#[cfg(test)]
+mod struct_tests {
+    use super::*;
+    use crate::parser::parse;
+
+    fn check_src(src: &str) -> Result<TypeCheckResult, TypeError> {
+        let prog = parse(src).expect("source should parse");
+        TypeChecker::new().check_program(&prog)
+    }
+
+    #[test]
+    fn valid_struct_usage_with_prop_contract_and_methods() {
+        let src = r#"
+        #prop age: u8
+        #prop tags: list<string>
+        struct UserRow {
+            id: int,
+            name: string,
+            email: string?,
+            note: any,
+            age: int,
+            tags: list,
+        }
+
+        #param $rows: list<UserRow>
+        #returns int
+        function countRows($rows: list): int {
+            return count($rows);
+        }
+
+        $u = UserRow {
+            id: 1,
+            name: "Alice",
+            age: 30,
+            tags: ["admin"],
+        };
+        $u2: UserRow = [
+            'id' => 2,
+            'name' => 'Bob',
+            'email' => null,
+            'age' => 25,
+            'tags' => [],
+        ];
+        $name = $u->name;
+        $u3 = $u->with('age' => 31);
+        $same = ($u == $u3);
+        $d = $u->toDict();
+        $j = $u->toJson();
+        $from_d = UserRow::fromDict($d);
+        $from_j = UserRow::fromJson($j);
+        $n = countRows([$u, $u2]);
+        "#;
+        check_src(src).expect("valid struct usage should type check");
+    }
+
+    #[test]
+    fn rejects_missing_and_extra_fields_and_type_mismatch() {
+        let base = "struct Point { x: int, y: int }\n";
+
+        let err_missing = check_src(&format!("{base}$p = Point {{ x: 1 }};"))
+            .expect_err("should reject missing field");
+        assert!(err_missing.to_string().contains("Missing required field(s) [y]"));
+
+        let err_extra = check_src(&format!("{base}$p = Point {{ x: 1, y: 2, z: 3 }};"))
+            .expect_err("should reject extra field");
+        assert!(err_extra.to_string().contains("Unknown field 'z'"));
+
+        let err_mismatch = check_src(&format!("{base}$p = Point {{ x: \"bad\", y: 2 }};"))
+            .expect_err("should reject field type mismatch");
+        assert!(err_mismatch.to_string().contains("Type mismatch for field 'x'"));
+
+        let err_arr_missing = check_src(&format!("{base}$p: Point = ['x' => 1];"))
+            .expect_err("should reject missing field in typed array literal");
+        assert!(err_arr_missing.to_string().contains("Missing required field(s) [y]"));
+    }
+
+    #[test]
+    fn rejects_unknown_field_indexing_mutation_dict_coercion_and_methods() {
+        let base = "struct User { id: int, name: string }\n$u = User { id: 1, name: 'A' };\n";
+
+        let err_field = check_src(&format!("{base}$x = $u->foo;"))
+            .expect_err("should reject unknown field access");
+        assert!(err_field.to_string().contains("Unknown field 'foo'"));
+
+        let err_index = check_src(&format!("{base}$x = $u['name'];"))
+            .expect_err("should reject [] indexing on struct");
+        assert!(err_index.to_string().contains("Cannot index struct 'User' with '[]'"));
+
+        let err_mut = check_src(&format!("{base}$u->id = 2;"))
+            .expect_err("should reject direct mutation");
+        assert!(err_mut.to_string().contains("Cannot mutate field 'id' on immutable struct 'User'"));
+
+        let err_method = check_src(&format!("{base}$u->save();"))
+            .expect_err("should reject arbitrary method call");
+        assert!(err_method.to_string().contains("struct 'User' cannot have behavior, use class"));
+
+        let err_dict = check_src(&format!(
+            "{base}function takeDict($d: dict): void {{}}\ntakeDict($u);"
+        ))
+        .expect_err("should reject passing struct where dict expected");
+        assert!(err_dict.to_string().contains("User"));
+    }
+
+    #[test]
+    fn rejects_invalid_prop_contract() {
+        let err_unknown = check_src("#prop nope: u8\nstruct S { id: int }")
+            .expect_err("should reject #prop for unknown field");
+        assert!(err_unknown.to_string().contains("does not match any field"));
+
+        let err_bad_ref = check_src("#prop id: string\nstruct S { id: int }")
+            .expect_err("should reject incompatible #prop refinement");
+        assert!(err_bad_ref.to_string().contains("is not a valid refinement"));
+    }
+}
+
 

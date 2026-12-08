@@ -230,6 +230,28 @@ pub struct CompiledEnum {
     pub span: Span,
 }
 
+/// Unique compile-time struct identifier.
+pub type StructId = u32;
+
+/// Compiled field descriptor for a `struct`.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledStructField {
+    pub name: String,
+    pub ty: RhpType,
+    pub is_optional: bool,
+    pub slot_index: usize,
+}
+
+/// Compiled `struct` descriptor for VM runtime and serialization.
+#[derive(Debug, Clone, PartialEq)]
+pub struct CompiledStruct {
+    pub id: StructId,
+    pub name: String,
+    pub fields: Vec<CompiledStructField>,
+    pub field_indices: HashMap<String, usize>,
+    pub span: Span,
+}
+
 /// Complete compiled bytecode module produced by lowering a [`TypedProgram`] or [`Program`].
 #[derive(Debug, Clone, Default, PartialEq)]
 pub struct IrModule {
@@ -247,6 +269,10 @@ pub struct IrModule {
     pub interfaces: HashMap<String, CompiledInterface>,
     /// Compiled enums by name.
     pub enums: HashMap<String, CompiledEnum>,
+    /// Compiled structs by ID.
+    pub structs: Vec<CompiledStruct>,
+    /// Lookup index mapping struct names to [`StructId`].
+    pub struct_index: HashMap<String, StructId>,
     /// Compiled top-level or module-level constants.
     pub constants: HashMap<String, CompiledClassConst>,
     /// Global runtime class table with flattened vtables and prop layouts.

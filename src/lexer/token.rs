@@ -267,6 +267,9 @@ pub enum Token<'s> {
     #[token("enum")]
     Enum,
 
+    #[token("struct")]
+    Struct,
+
     #[token("extends")]
     Extends,
 
@@ -659,6 +662,9 @@ pub enum Token<'s> {
     #[token("#var")]
     ContractVar,
 
+    #[token("#prop")]
+    ContractProp,
+
     #[regex(r"#[a-zA-Z0-9_]*", err_unknown_contract_directive)]
     UnknownContractDirective,
 
@@ -795,6 +801,7 @@ impl<'s> Token<'s> {
             Token::Interface => "interface",
             Token::Trait => "trait",
             Token::Enum => "enum",
+            Token::Struct => "struct",
             Token::Extends => "extends",
             Token::Implements => "implements",
             Token::Public => "public",
@@ -899,6 +906,7 @@ impl<'s> Token<'s> {
             Token::ContractReturns => "#returns",
             Token::ContractThrows => "#throws",
             Token::ContractVar => "#var",
+            Token::ContractProp => "#prop",
             Token::UnknownContractDirective => "#...",
             Token::Plus => "+",
             Token::Minus => "-",
@@ -971,6 +979,7 @@ impl<'s> Token<'s> {
                 | Token::Interface
                 | Token::Trait
                 | Token::Enum
+                | Token::Struct
                 | Token::Extends
                 | Token::Implements
                 | Token::Public
