@@ -168,8 +168,8 @@ pub fn is_special_var(bare: &str) -> bool {
     )
 }
 
-/// Returns true if function name is a PHP magic method (e.g. `__construct`).
-pub fn is_magic_method(name: &str) -> bool {
+/// Returns true if function name is an RHP object hook (e.g. `__construct`).
+pub fn is_object_hook(name: &str) -> bool {
     name.starts_with("__")
 }
 
@@ -383,7 +383,7 @@ impl<'a> CasingCollector<'a> {
                             }
                             ClassMemberKind::Method(method) => {
                                 let orig_m = method.function.name.name;
-                                if !is_magic_method(orig_m) {
+                                if !is_object_hook(orig_m) {
                                     let target_m = if is_test_function(orig_m) {
                                         to_snake_case(orig_m)
                                     } else {
@@ -402,7 +402,7 @@ impl<'a> CasingCollector<'a> {
                     self.declared_classes.insert(orig.to_string(), target);
                     for method in &iface.methods {
                         let orig_m = method.function.name.name;
-                        if !is_magic_method(orig_m) {
+                        if !is_object_hook(orig_m) {
                             let target_m = if is_test_function(orig_m) {
                                 to_snake_case(orig_m)
                             } else {
@@ -423,7 +423,7 @@ impl<'a> CasingCollector<'a> {
                     self.declared_classes.insert(orig.to_string(), target);
                     for method in &en.methods {
                         let orig_m = method.function.name.name;
-                        if !is_magic_method(orig_m) {
+                        if !is_object_hook(orig_m) {
                             let target_m = if is_test_function(orig_m) {
                                 to_snake_case(orig_m)
                             } else {
@@ -435,7 +435,7 @@ impl<'a> CasingCollector<'a> {
                 }
                 StmtKind::FunctionDecl(func) => {
                     let orig_f = func.name.name;
-                    if !is_magic_method(orig_f) {
+                    if !is_object_hook(orig_f) {
                         let target_f = if is_test_function(orig_f) {
                             to_snake_case(orig_f)
                         } else {
@@ -665,7 +665,7 @@ impl<'a> CasingCollector<'a> {
 
     fn handle_function_decl(&mut self, func: &FunctionDecl<'_>) {
         let name = func.name.name;
-        if !is_magic_method(name) {
+        if !is_object_hook(name) {
             let target = if is_test_function(name) {
                 to_snake_case(name)
             } else {
@@ -754,7 +754,7 @@ impl<'a> CasingCollector<'a> {
                 }
                 ClassMemberKind::Method(method) => {
                     let m_name = method.function.name.name;
-                    if !is_magic_method(m_name) {
+                    if !is_object_hook(m_name) {
                         let target_m = if is_test_function(m_name) {
                             to_snake_case(m_name)
                         } else {
@@ -837,7 +837,7 @@ impl<'a> CasingCollector<'a> {
 
         for method in &iface.methods {
             let m_name = method.function.name.name;
-            if !is_magic_method(m_name) {
+            if !is_object_hook(m_name) {
                 let target_m = if is_test_function(m_name) {
                     to_snake_case(m_name)
                 } else {
@@ -886,7 +886,7 @@ impl<'a> CasingCollector<'a> {
         for member in &tr.members {
             if let ClassMemberKind::Method(method) = &member.kind {
                 let m_name = method.function.name.name;
-                if !is_magic_method(m_name) {
+                if !is_object_hook(m_name) {
                     let target_m = if is_test_function(m_name) {
                         to_snake_case(m_name)
                     } else {
@@ -945,7 +945,7 @@ impl<'a> CasingCollector<'a> {
 
         for method in &en.methods {
             let m_name = method.function.name.name;
-            if !is_magic_method(m_name) {
+            if !is_object_hook(m_name) {
                 let target_m = if is_test_function(m_name) {
                     to_snake_case(m_name)
                 } else {

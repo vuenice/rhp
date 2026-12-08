@@ -19,7 +19,7 @@ By default, running `rhp run lint` executes in fix-and-report mode:
 3. **Auto-Assignment of Collection Calls:** Automatically assigns pure, unassigned collection transformations (such as `$x->map();` and `$z->map();`) back to the target variable (`$x = $x->map();`, `$z = $z->map();`). The compiler emits an error if an immutable collection transformation's return value is left unused, and the linter automatically adds the self-assignment.
 4. **Parameter Order Normalization (Required Before Optional):** Automatically reorganizes parameter signatures across functions, methods, closures, and arrow functions so required parameters precede optional ones.
 5. **Automated Type Inference:** Writes `array`, `list`, `dict`, `set`, and `hashMap` on variables, class properties, parameters that have defaults, and function return types. The linter is mandatory, so the compiler uses the written type and does not choose a collection kind from the shape of an array literal.
-6. **Casing Normalization:** Enforces uniform identifier naming conventions across variables, classes, and functions with built-in exceptions for PHP superglobals, magic methods, and test functions.
+6. **Casing Normalization:** Enforces uniform identifier naming conventions across variables, classes, and functions with built-in exceptions for PHP superglobals, object hooks, and test functions.
 7. **Static Type Checking & Diagnostics:** Runs full static analysis and emits structured diagnostics in Carthage Mago-compatible JSON format. A C-style `for (init; cond; step)` is reported as warning **RHP0403** (`deprecated-c-style-for`): `C-style for (init; cond; step) loop will be deprecated in the future. Please use range or a for-in loop.`
 8. **Indented for-in bracing:** `for $name in $users` followed by a more-indented next line is valid. The linter adds the parentheses and braces, producing `for ($name in $users) { ... }`. The body has to be on that next indented line. A same-line body is not accepted. C-style headers are not rewritten.
 9. **Division Stored in Int Warning:** Emits a warning (`division-stored-in-int`): `"The division operation might result into float value instead of int."` whenever `/` or `/=` assigns into an `int`-typed variable. In RHP, division always produces a 64-bit float (`f64`). Use `int($a / $b)` to explicitly truncate the quotient to an integer without triggering the warning.
@@ -348,7 +348,7 @@ RHP enforces uniform, idiomatic naming conventions throughout the codebase. Refe
 | :--- | :--- | :--- | :--- |
 | **Variables** | `snake_case` | `$userAccount` $\rightarrow$ `$user_account` | `$this`, superglobals (`$_GET`, `$_POST`, `$_SERVER`, etc.) |
 | **Classes / Interfaces / Enums** | `PascalCase` | `class order_item` $\rightarrow$ `class OrderItem` | Built-in facades (`Arr`, `Str`, `Trace`, etc.) and native types |
-| **Functions & Methods** | `camelCase` | `function process_order()` $\rightarrow$ `function processOrder()` | Magic methods (`__construct`, `__destruct`, etc.) |
+| **Functions & Methods** | `camelCase` | `function process_order()` $\rightarrow$ `function processOrder()` | Object hooks (`__construct`, `__destruct`, `__forwardTo`, etc.) |
 | **Test Functions** | `snake_case` | `function testUserLogin()` $\rightarrow$ `function test_user_login()` | Any function/method whose name begins with `test` |
 
 ### Consistent Identifier References

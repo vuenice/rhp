@@ -62,7 +62,7 @@ pub enum RuntimeErrorKind {
     #[error("Error: Call to undefined method '{class}::{method}()'")]
     UndefinedMethod { class: String, method: String },
 
-    #[error("Error: Call to undefined method '{method}' on '{class}', reached via '{origin_class}::__forward()'")]
+    #[error("Error: Call to undefined method '{method}' on '{class}', reached via '{origin_class}::__forwardTo()'")]
     UndefinedForwardedMethod {
         class: String,
         method: String,
@@ -95,6 +95,9 @@ pub enum RuntimeErrorKind {
 
     #[error("OutOfBoundsError: Undefined index or key '{key}'")]
     UndefinedIndex { key: String },
+
+    #[error("NullUnwrapError: {message}")]
+    NullUnwrapError { message: String },
 
     #[error(
         "ArgumentCountError: Too few arguments to function '{callable}()', {passed} passed and at least {expected} expected"
