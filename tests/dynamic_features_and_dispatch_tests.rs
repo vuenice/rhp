@@ -1,7 +1,7 @@
 use rhp::{compile_source, run_source_with_vm, PhpValue};
 
 #[test]
-fn test_instance_magic_call_forwarding() {
+fn test_instance_object_hook_call_forwarding() {
     let source = r#"
         class EloquentModel {
             public $table: string = 'users';
@@ -118,7 +118,7 @@ fn test_class_hierarchy_analysis_and_devirtualization_detection() {
     // `customHook` IS overridden by SubEntityA, so CHA recognizes multiple overrides.
     assert!(class_table.is_method_overridden("BaseEntity", "customHook"));
 
-    // Verify dense slot tables and cached magic slots
+    // Verify dense slot tables and cached object hook slots
     let base_info = class_table.get_by_name("BaseEntity").expect("BaseEntity must exist");
     assert!(base_info.method_slots.len() >= 2);
     assert!(base_info.method_indices.contains_key("save"));

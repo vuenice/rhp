@@ -332,14 +332,20 @@ fn test_hashmap_foreach_iteration_with_complex_keys() {
         $keysSum = 0;
 
         foreach ($map as $k => $v) {
-            $totalVal += $v;
+            if (is_int($v)) {
+                $totalVal += $v;
+            }
             $keyCount++;
-            $keysSum += $k->val;
+            if ($k instanceof KeyItem) {
+                $keysSum += $k->val;
+            }
         }
 
         $valOnlyTotal = 0;
         foreach ($map as $v) {
-            $valOnlyTotal += $v;
+            if (is_int($v)) {
+                $valOnlyTotal += $v;
+            }
         }
 
         return [$totalVal, $keyCount, $keysSum, $valOnlyTotal];

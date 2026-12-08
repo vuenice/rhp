@@ -2154,7 +2154,7 @@ impl<'a> IrLowerer<'a> {
                     {
                         let recv_reg = b.alloc_temp(RhpType::Object, expr.span)?;
                         let class_const = b.intern_string(&resolved_class);
-                        let forward_const = b.intern_string("__forward");
+                        let forward_const = b.intern_string("__forwardTo");
                         b.emit(
                             OpCode::StaticCall {
                                 dst: recv_reg,
@@ -4919,7 +4919,7 @@ impl<'a> IrLowerer<'a> {
             while let Some(c) = curr {
                 if c.index() < self.module.classes.len() {
                     let cls = &self.module.classes[c.index()];
-                    if cls.methods.contains_key("__forward") {
+                    if cls.methods.contains_key("__forwardTo") {
                         return true;
                     }
                     curr = cls.extends.as_ref().and_then(|ext| self.module.class_index.get(ext.as_str()).copied());
@@ -4932,7 +4932,7 @@ impl<'a> IrLowerer<'a> {
             let mut curr_name = Some(clean.to_string());
             while let Some(cname) = curr_name {
                 if let Some(cinfo) = ti.hierarchy.classes.get(&cname) {
-                    if cinfo.methods.contains_key("__forward") {
+                    if cinfo.methods.contains_key("__forwardTo") {
                         return true;
                     }
                     curr_name = cinfo.extends.clone();

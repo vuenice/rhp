@@ -205,7 +205,7 @@ pub struct VmObject {
     pub weak_target: Option<std::rc::Weak<RefCell<VmObject>>>,
     /// Optional backing Throwable structure for PHP exception hierarchy instances.
     pub throwable: Option<Box<Throwable>>,
-    /// Class from which this receiver was forwarded via __forward(), for typo diagnostics.
+    /// Class from which this receiver was forwarded via __forwardTo(), for typo diagnostics.
     pub forwarded_from: Option<String>,
     /// Indicates whether __destruct() has already been executed for this object.
     pub is_destructed: bool,
@@ -357,8 +357,8 @@ impl SharedValue {
             Self::Int(n) => *n != 0,
             Self::Float(f) => *f != 0.0 && !f.is_nan(),
             Self::Rune(c) => *c != '\0',
-            Self::String(s) => !s.is_empty() && s.as_ref() != "0",
-            Self::Bytes(b) => !b.is_empty() && &**b != b"0",
+            Self::String(s) => !s.is_empty(),
+            Self::Bytes(b) => !b.is_empty(),
             Self::AtomicInt(a) => a.load(AtomicOrdering::SeqCst) != 0,
             Self::AtomicBool(b) => b.load(AtomicOrdering::SeqCst),
             Self::SharedObject(_) => true,
@@ -1252,8 +1252,8 @@ impl PhpValue {
             Self::Int(n) => *n != 0,
             Self::Float(fl) => *fl != 0.0 && !fl.is_nan(),
             Self::Rune(c) => *c != '\0',
-            Self::String(s) => !s.is_empty() && &**s != "0",
-            Self::Bytes(b) => !b.is_empty() && &**b != b"0",
+            Self::String(s) => !s.is_empty(),
+            Self::Bytes(b) => !b.is_empty(),
             Self::EmptyArray => false,
             Self::Array(arr) => !arr.borrow().is_empty(),
             Self::List(list) => !list.borrow().is_empty(),

@@ -2004,7 +2004,7 @@ impl VM {
                         self.registers.truncate(popped.base_reg);
                     }
 
-                    if popped.function_name.ends_with("::__forward") {
+                    if popped.function_name.ends_with("::__forwardTo") {
                         if let Some(ref origin) = popped.called_class {
                             if let PhpValue::Object(ref rc) = ret_val {
                                 rc.borrow_mut().forwarded_from = Some(origin.clone());
@@ -2482,10 +2482,7 @@ impl VM {
                             if let Some(v) = dict.borrow().get(&key_str) {
                                 v.clone()
                             } else {
-                                return Err(self.make_error(
-                                    RuntimeErrorKind::UndefinedIndex { key: key_str },
-                                    span,
-                                ));
+                                PhpValue::Null
                             }
                         }
                         PhpValue::HashMap(map) => map
@@ -3244,10 +3241,10 @@ impl VM {
                             continue;
                         }
 
-                        // 3. __forward:
+                        // 3. __forwardTo:
                         let fwd_mid = self.module.get_class_info_by_name(&class_name)
                             .and_then(|ci| ci.static_forward)
-                            .or_else(|| self.resolve_method_id(&class_name, "__forward"));
+                            .or_else(|| self.resolve_method_id(&class_name, "__forwardTo"));
 
                         if let Some(fwd_id) = fwd_mid {
                             let recv = self.invoke_compiled_function_sync_with_called_class(
@@ -3319,25 +3316,7 @@ impl VM {
                             ));
                         }
 
-                        // 4. __callStatic:
-                        if let Some(call_static_mid) = self.resolve_method_id(&class_name, "__callStatic") {
-                            let call_static_args = vec![
-                                StagedArg::simple(PhpValue::string(method_name.clone())),
-                                StagedArg::simple(PhpValue::list(flat_args)),
-                            ];
-                            self.push_compiled_call_frame(
-                                call_static_mid,
-                                None,
-                                &call_static_args,
-                                &[],
-                                Some(base_reg + dst.index()),
-                                Some(class_name.clone()),
-                                span,
-                            )?;
-                            continue;
-                        }
-
-                        // 5. Native facade dispatch fallback
+                        // 4. Native facade dispatch fallback
                         if is_native_or_plugin_facade(&class_name) {
                             match self.exec_facade_call(&class_name, &method_name, &flat_args, span) {
                                 Ok(res) => {
@@ -4496,7 +4475,7 @@ impl VM {
         // Forwarder check:
         let fwd_mid = self.module.get_class_info_by_name(clean)
             .and_then(|ci| ci.static_forward)
-            .or_else(|| self.resolve_method_id(clean, "__forward"));
+            .or_else(|| self.resolve_method_id(clean, "__forwardTo"));
 
         if let Some(fwd_id) = fwd_mid {
             let recv = self.invoke_compiled_function_sync_with_called_class(fwd_id, vec![], Some(clean.to_string()), span)?;
@@ -4519,17 +4498,6 @@ impl VM {
                     ));
                 }
             }
-        }
-
-        // __callStatic check:
-        if let Some(call_static_mid) = self.resolve_method_id(clean, "__callStatic") {
-            let call_static_args = vec![
-                StagedArg::simple(PhpValue::string(method.to_string())),
-                StagedArg::simple(PhpValue::list(args)),
-            ];
-            let depth_before = self.frames.len();
-            self.push_compiled_call_frame(call_static_mid, None, &call_static_args, &[], None, Some(clean.to_string()), span)?;
-            return self.dispatch_loop(depth_before);
         }
 
         Err(self.make_error(
@@ -11759,7 +11727,7 @@ impl VM {
                     )?;
                     return Ok(true);
                 } else {
-                    // Dynamic Magic Fallback: Check for instance __call
+                    // Dynamic Object Hook Fallback: Check for instance __call
                     let call_mid = self
                         .module
                         .get_class_info_by_name(&cls_name)
@@ -11849,7 +11817,7 @@ impl VM {
                     )?;
                     return Ok(true);
                 } else {
-                    // Dynamic Magic Fallback: Check for instance __call
+                    // Dynamic Object Hook Fallback: Check for instance __call
                     let call_mid = self
                         .module
                         .get_class_info_by_name(&cls_name)
@@ -11956,12 +11924,12 @@ impl VM {
                         return Ok(true);
                     }
 
-                    // Check __forward:
+                    // Check __forwardTo:
                     let fwd_mid = self
                         .module
                         .get_class_info_by_name(cls_name)
                         .and_then(|ci| ci.static_forward)
-                        .or_else(|| self.resolve_method_id(cls_name, "__forward"));
+                        .or_else(|| self.resolve_method_id(cls_name, "__forwardTo"));
 
                     if let Some(fwd_id) = fwd_mid {
                         let recv = self.invoke_compiled_function_sync_with_called_class(
@@ -12011,23 +11979,6 @@ impl VM {
                         }
                     }
 
-                    // Check __callStatic:
-                    if let Some(call_static_mid) = self.resolve_method_id(cls_name, "__callStatic") {
-                        let call_static_args = vec![
-                            StagedArg::simple(PhpValue::string(method_name.clone())),
-                            StagedArg::simple(PhpValue::list(flat_args)),
-                        ];
-                        self.push_compiled_call_frame(
-                            call_static_mid,
-                            None,
-                            &call_static_args,
-                            &[],
-                            Some(base_reg + dst.index()),
-                            Some(cls_name.to_string()),
-                            span,
-                        )?;
-                        return Ok(true);
-                    }
                 }
                 let res = match self.exec_fluent_value_method(
                     &receiver,

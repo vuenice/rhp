@@ -257,7 +257,7 @@ impl RhpType {
                 if matches!(resolved, RhpType::Void | RhpType::Never | RhpType::Mixed) {
                     return Err(TypeError::new(
                         TypeErrorKind::InvalidTypeAnnotation {
-                            type_name: format!("{}?", resolved),
+                            type_name: format!("?{}", resolved),
                             reason: format!("'{}' cannot be marked nullable", resolved),
                         },
                         hint.span,
@@ -420,6 +420,83 @@ impl RhpType {
         }
     }
 
+    /// Returns true if this type explicitly includes `null` (`null`, `?T`, or a union containing `null`/`?T`),
+    /// excluding `Mixed` and `Dynamic`.
+    pub fn is_explicitly_nullable(&self) -> bool {
+        match self {
+            RhpType::Null | RhpType::Nullable(_) => true,
+            RhpType::Union(types) => types.iter().any(|t| t.is_explicitly_nullable()),
+            _ => false,
+        }
+    }
+
+    /// Narrow this type under a positive `$x instanceof ClassName` check.
+    pub fn narrow_to_class(&self, class_name: &str, hierarchy: Option<&TypeHierarchy>) -> RhpType {
+        let target = RhpType::Class(class_name.to_string());
+        match self {
+            RhpType::Nullable(inner) => inner.narrow_to_class(class_name, hierarchy),
+            RhpType::Union(types) => {
+                let matching: Vec<RhpType> = types
+                    .iter()
+                    .filter(|t| !matches!(t, RhpType::Null))
+                    .filter(|t| {
+                        t.is_assignable_to(&target, hierarchy)
+                            || target.is_assignable_to(t, hierarchy)
+                    })
+                    .cloned()
+                    .collect();
+                match matching.len() {
+                    0 => target,
+                    1 => matching.into_iter().next().unwrap(),
+                    _ => RhpType::Union(matching),
+                }
+            }
+            RhpType::Class(existing) => {
+                if let Some(h) = hierarchy {
+                    if h.is_subtype_of(existing, class_name) {
+                        return self.clone();
+                    }
+                }
+                target
+            }
+            _ => target,
+        }
+    }
+
+    /// Narrow this type under a negated `!($x instanceof ClassName)` check.
+    pub fn exclude_class(&self, class_name: &str, hierarchy: Option<&TypeHierarchy>) -> RhpType {
+        let target = RhpType::Class(class_name.to_string());
+        match self {
+            RhpType::Nullable(inner) => {
+                let is_sub = inner.is_assignable_to(&target, hierarchy);
+                if is_sub {
+                    RhpType::Null
+                } else {
+                    self.clone()
+                }
+            }
+            RhpType::Union(types) => {
+                let remaining: Vec<RhpType> = types
+                    .iter()
+                    .filter(|t| !t.is_assignable_to(&target, hierarchy))
+                    .cloned()
+                    .collect();
+                match remaining.len() {
+                    0 => RhpType::Never,
+                    1 => remaining.into_iter().next().unwrap(),
+                    _ => {
+                        if let Some(norm) = normalize_single_null_union(&remaining) {
+                            norm
+                        } else {
+                            RhpType::Union(remaining)
+                        }
+                    }
+                }
+            }
+            _ => self.clone(),
+        }
+    }
+
     /// Combine two inferred types into a unified type (e.g., across `if`/`else` branches, ternary, or `match` arms).
     pub fn unify(a: &RhpType, b: &RhpType) -> RhpType {
         if a == b {
@@ -500,9 +577,10 @@ impl RhpType {
             return !matches!(self, RhpType::Void);
         }
 
-        // Under gradual typing, a dynamically inferred unconstrained value (`Dynamic` or `Mixed`)
+        // Under gradual typing, a dynamically inferred unconstrained value (`Dynamic`)
         // can cross into a typed boundary (enforced at the boundary at runtime).
-        if matches!(self, RhpType::Dynamic | RhpType::Mixed) {
+        // `Mixed` (`mixed` / `any`) must be narrowed before crossing into concrete types.
+        if matches!(self, RhpType::Dynamic) {
             return !matches!(target, RhpType::Void | RhpType::Never);
         }
 
@@ -879,7 +957,7 @@ impl fmt::Display for RhpType {
             },
             RhpType::Future(inner) => write!(f, "Future<{}>", inner),
             RhpType::Class(name) => write!(f, "{}", name),
-            RhpType::Nullable(inner) => write!(f, "{}?", inner),
+            RhpType::Nullable(inner) => write!(f, "?{}", inner),
             RhpType::Union(types) => {
                 let s: Vec<String> = types
                     .iter()

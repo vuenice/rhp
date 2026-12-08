@@ -696,8 +696,8 @@ fn test_dict_type_boundary_contracts() {
         err_compile
     );
 
-    // 3. Dynamic runtime boundary contract rejection
-    let source_runtime_invalid = r#"
+    // 3. Unnarrowed `mixed` cannot cross into `Dict` boundary at compile time
+    let source_mixed_invalid = r#"
         function requireDictDynamic($items: Dict): int {
             return $items->count();
         }
@@ -709,12 +709,12 @@ fn test_dict_type_boundary_contracts() {
         testBridge('not a dict');
     "#;
 
-    let err_runtime = run_source(source_runtime_invalid)
-        .expect_err("Dynamic invalid type must violate runtime boundary contract");
+    let err_mixed = run_source(source_mixed_invalid)
+        .expect_err("Unnarrowed mixed must be rejected at compile time");
     assert!(
-        err_runtime.to_string().contains("Boundary contract violation"),
-        "Expected Boundary contract violation, got: {:?}",
-        err_runtime
+        format!("{:?}", err_mixed).contains("ArgumentTypeMismatch"),
+        "Expected ArgumentTypeMismatch, got: {:?}",
+        err_mixed
     );
 }
 

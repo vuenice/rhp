@@ -837,7 +837,7 @@ fn test_plus_concatenation_strict_typing_and_dot_removal() {
 #[test]
 fn test_null_union_matches_postfix_nullable() {
     let source = r#"
-        function find($id: int?, $other: int|null): User|null {
+        function find($id: ?int, $other: int|null): User|null {
             return null;
         }
         function both($value: int|string|null): void {}
@@ -852,7 +852,7 @@ fn test_null_union_matches_postfix_nullable() {
     assert_eq!(posted, union);
     assert_eq!(posted, RhpType::Nullable(Box::new(RhpType::Int)));
     assert!(ret.is_object_type());
-    assert_eq!(ret.to_string(), "User?");
+    assert_eq!(ret.to_string(), "?User");
 
     let StmtKind::FunctionDecl(both) = &program.statements[1].kind else {
         panic!("expected both");

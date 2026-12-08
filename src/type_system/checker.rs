@@ -600,7 +600,7 @@ impl TypeChecker {
         is_final: bool,
         is_override: bool,
     ) -> Result<FunctionSignature, TypeError> {
-        let is_lifecycle_magic =
+        let is_lifecycle_hook =
             current_class.is_some() && matches!(func.name.name, "__construct" | "__destruct");
 
         let mut param_sigs = Vec::with_capacity(func.params.len());
@@ -660,7 +660,7 @@ impl TypeChecker {
         }
 
         // 3. Strict return type signature requirement across function/method boundaries
-        let return_type = if is_lifecycle_magic {
+        let return_type = if is_lifecycle_hook {
             if let Some(ref ret_hint) = func.return_type {
                 let resolved = self.resolve_type_hint(ret_hint, current_class)?;
                 if !matches!(resolved, RhpType::Void) {
@@ -2434,6 +2434,15 @@ impl TypeChecker {
 
             StmtKind::Expr(expr) => {
                 let ty = self.infer_expr(expr, env, ctx, None)?;
+                if let ExprKind::StaticCall { target, method, args } = &expr.kind {
+                    if let ExprKind::Ident(cls_ident) = &target.kind {
+                        let cls_clean = cls_ident.name.strip_prefix('\\').unwrap_or(cls_ident.name);
+                        if cls_clean == "Debug" && method.name == "expect" && !args.is_empty() {
+                            let facts = extract_narrowing_facts(&args[0].value, true);
+                            self.apply_narrowing_facts(env, ctx, &facts);
+                        }
+                    }
+                }
                 if matches!(ty, RhpType::Future(_)) {
                     self.result.warnings.push(TypeWarning {
                         code: "unawaited-future",
@@ -2586,6 +2595,8 @@ impl TypeChecker {
             } => {
                 self.infer_expr(condition, env, ctx, None)?;
                 let ascii_narrow = extract_str_is_ascii_var(condition);
+                let then_facts = extract_narrowing_facts(condition, true);
+                let else_facts = extract_narrowing_facts(condition, false);
 
                 let mut then_env = env.clone();
                 if let Some((ref var_name, true)) = ascii_narrow {
@@ -2594,47 +2605,76 @@ impl TypeChecker {
                     spec.has_explicit_encoding = true;
                     then_env.set_string_spec(var_name, spec);
                 }
+                self.apply_narrowing_facts(&mut then_env, ctx, &then_facts);
                 let then_returns = self.check_stmt(then_branch, &mut then_env, ctx)?;
-                let mut merged_env = then_env;
+
+                let mut fallthrough_env = env.clone();
+                if let Some((ref var_name, false)) = ascii_narrow {
+                    let mut spec = fallthrough_env.get_string_spec(var_name).unwrap_or_default();
+                    spec.encoding = crate::ast::contract::StringEncoding::Ascii;
+                    spec.has_explicit_encoding = true;
+                    fallthrough_env.set_string_spec(var_name, spec);
+                }
+                self.apply_narrowing_facts(&mut fallthrough_env, ctx, &else_facts);
+
+                let mut merged_env = if then_returns {
+                    None
+                } else {
+                    Some(then_env)
+                };
 
                 let mut all_elseif_return = true;
                 for elif in elseif_branches {
-                    self.infer_expr(&elif.condition, env, ctx, None)?;
-                    let mut elif_env = env.clone();
+                    self.infer_expr(&elif.condition, &mut fallthrough_env, ctx, None)?;
+                    let mut elif_env = fallthrough_env.clone();
                     if let Some((ref var_name, true)) = extract_str_is_ascii_var(&elif.condition) {
                         let mut spec = elif_env.get_string_spec(var_name).unwrap_or_default();
                         spec.encoding = crate::ast::contract::StringEncoding::Ascii;
                         spec.has_explicit_encoding = true;
                         elif_env.set_string_spec(var_name, spec);
                     }
+                    let elif_then_facts = extract_narrowing_facts(&elif.condition, true);
+                    let elif_else_facts = extract_narrowing_facts(&elif.condition, false);
+                    self.apply_narrowing_facts(&mut elif_env, ctx, &elif_then_facts);
+
                     let elif_ret = self.check_stmt(&elif.body, &mut elif_env, ctx)?;
                     if !elif_ret {
                         all_elseif_return = false;
+                        match merged_env {
+                            Some(ref mut m) => m.merge_branch(&elif_env),
+                            None => merged_env = Some(elif_env),
+                        }
                     }
-                    merged_env.merge_branch(&elif_env);
+
+                    if let Some((ref var_name, false)) = extract_str_is_ascii_var(&elif.condition) {
+                        let mut spec = fallthrough_env.get_string_spec(var_name).unwrap_or_default();
+                        spec.encoding = crate::ast::contract::StringEncoding::Ascii;
+                        spec.has_explicit_encoding = true;
+                        fallthrough_env.set_string_spec(var_name, spec);
+                    }
+                    self.apply_narrowing_facts(&mut fallthrough_env, ctx, &elif_else_facts);
                 }
 
                 if let Some(else_stmt) = else_branch {
-                    let mut else_env = env.clone();
-                    if let Some((ref var_name, false)) = ascii_narrow {
-                        let mut spec = else_env.get_string_spec(var_name).unwrap_or_default();
-                        spec.encoding = crate::ast::contract::StringEncoding::Ascii;
-                        spec.has_explicit_encoding = true;
-                        else_env.set_string_spec(var_name, spec);
-                    }
+                    let mut else_env = fallthrough_env;
                     let else_returns = self.check_stmt(else_stmt, &mut else_env, ctx)?;
-                    merged_env.merge_branch(&else_env);
-                    *env = merged_env;
+                    if !else_returns {
+                        match merged_env {
+                            Some(ref mut m) => m.merge_branch(&else_env),
+                            None => merged_env = Some(else_env),
+                        }
+                    }
+                    if let Some(m) = merged_env {
+                        *env = m;
+                    }
                     Ok(then_returns && all_elseif_return && else_returns)
                 } else {
-                    env.merge_branch(&merged_env);
-                    if then_returns {
-                        if let Some((ref var_name, false)) = ascii_narrow {
-                            let mut spec = env.get_string_spec(var_name).unwrap_or_default();
-                            spec.encoding = crate::ast::contract::StringEncoding::Ascii;
-                            spec.has_explicit_encoding = true;
-                            env.set_string_spec(var_name, spec);
-                        }
+                    if let Some(mut m) = merged_env {
+                        m.merge_branch(&fallthrough_env);
+                        *env = m;
+                    } else {
+                        // All taken branches (`then` and every `elseif`) returned/threw.
+                        *env = fallthrough_env;
                     }
                     Ok(false)
                 }
@@ -2643,6 +2683,8 @@ impl TypeChecker {
             StmtKind::While { condition, body } => {
                 self.infer_expr(condition, env, ctx, None)?;
                 let mut loop_env = env.clone();
+                let then_facts = extract_narrowing_facts(condition, true);
+                self.apply_narrowing_facts(&mut loop_env, ctx, &then_facts);
                 self.check_stmt(body, &mut loop_env, ctx)?;
                 env.merge_branch(&loop_env);
                 Ok(false)
@@ -3216,6 +3258,47 @@ impl TypeChecker {
                 ClassMemberKind::TraitUse(_) => {}
             }
         }
+
+        // Phase 4: No uninitialized state — every non-nullable property without a default
+        // must be definitely assigned in `__construct` (or have a default value).
+        if !class_info.is_abstract {
+            let ctor_body: Option<&[Stmt<'_>]> = cls.members.iter().find_map(|m| {
+                if let ClassMemberKind::Method(MethodDecl { function, .. }) = &m.kind {
+                    if function.name.name == "__construct" {
+                        return function.body.as_deref();
+                    }
+                }
+                None
+            });
+            let initialized_in_ctor = ctor_body
+                .map(collect_definitely_initialized_props)
+                .unwrap_or_default();
+
+            for member in &cls.members {
+                if let ClassMemberKind::Property(prop) = &member.kind {
+                    let Some(prop_info) = class_info.properties.get(prop.name.name) else {
+                        continue;
+                    };
+                    if prop.default.is_some()
+                        || prop_info.rhp_type.is_explicitly_nullable()
+                        || matches!(prop_info.rhp_type, RhpType::Mixed | RhpType::Dynamic)
+                    {
+                        continue;
+                    }
+                    let bare_prop = prop.name.name.trim_start_matches('$');
+                    if prop.is_static || !initialized_in_ctor.contains(bare_prop) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::UninitializedProperty {
+                                class_name: class_name.to_string(),
+                                property_name: prop.name.name.to_string(),
+                                property_type: prop_info.rhp_type.to_string(),
+                            },
+                            member.span,
+                        ));
+                    }
+                }
+            }
+        }
         Ok(())
     }
 
@@ -3381,6 +3464,15 @@ impl TypeChecker {
                                     inner_expr.span,
                                 ));
                             }
+                            if part_ty.is_explicitly_nullable() {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::NullCoercionForbidden {
+                                        type_name: part_ty.to_string(),
+                                        context: "string interpolation".to_string(),
+                                    },
+                                    inner_expr.span,
+                                ));
+                            }
                         }
                     }
                     RhpType::String
@@ -3464,7 +3556,25 @@ impl TypeChecker {
 
             ExprKind::Binary { op, left, right } => {
                 let left_ty = self.infer_expr(left, env, ctx, None)?;
-                let right_ty = self.infer_expr(right, env, ctx, None)?;
+                let right_ty = if matches!(
+                    op,
+                    BinaryOp::LogicalAnd
+                        | BinaryOp::WordAnd
+                        | BinaryOp::LogicalOr
+                        | BinaryOp::WordOr
+                ) {
+                    let positive = matches!(op, BinaryOp::LogicalAnd | BinaryOp::WordAnd);
+                    let facts = extract_narrowing_facts(left, positive);
+                    if facts.is_empty() {
+                        self.infer_expr(right, env, ctx, None)?
+                    } else {
+                        let mut right_env = env.clone();
+                        self.apply_narrowing_facts(&mut right_env, ctx, &facts);
+                        self.infer_expr(right, &mut right_env, ctx, None)?
+                    }
+                } else {
+                    self.infer_expr(right, env, ctx, None)?
+                };
                 let res_ty = self.infer_binary_op(*op, &left_ty, &right_ty, expr.span)?;
                 if *op == BinaryOp::Concat
                     || (*op == BinaryOp::Add && res_ty == RhpType::String)
@@ -3541,12 +3651,27 @@ impl TypeChecker {
                 if_false,
             } => {
                 let cond_ty = self.infer_expr(condition, env, ctx, None)?;
-                let false_ty = self.infer_expr_with_expected(if_false, env, ctx, None, expected_type)?;
                 if let Some(true_expr) = if_true {
-                    let true_ty = self.infer_expr_with_expected(true_expr, env, ctx, None, expected_type)?;
+                    let then_facts = extract_narrowing_facts(condition, true);
+                    let else_facts = extract_narrowing_facts(condition, false);
+                    let true_ty = if then_facts.is_empty() {
+                        self.infer_expr_with_expected(true_expr, env, ctx, None, expected_type)?
+                    } else {
+                        let mut then_env = env.clone();
+                        self.apply_narrowing_facts(&mut then_env, ctx, &then_facts);
+                        self.infer_expr_with_expected(true_expr, &mut then_env, ctx, None, expected_type)?
+                    };
+                    let false_ty = if else_facts.is_empty() {
+                        self.infer_expr_with_expected(if_false, env, ctx, None, expected_type)?
+                    } else {
+                        let mut else_env = env.clone();
+                        self.apply_narrowing_facts(&mut else_env, ctx, &else_facts);
+                        self.infer_expr_with_expected(if_false, &mut else_env, ctx, None, expected_type)?
+                    };
                     RhpType::unify(&true_ty, &false_ty)
                 } else {
                     // Elvis `$cond ?: $false_branch`
+                    let false_ty = self.infer_expr_with_expected(if_false, env, ctx, None, expected_type)?;
                     RhpType::unify(&cond_ty.non_null_type(), &false_ty)
                 }
             }
@@ -3606,6 +3731,10 @@ impl TypeChecker {
                 };
 
                 match &arr_ty {
+                    RhpType::Collection(CollectionSubtype::Dict(v))
+                    | RhpType::Collection(CollectionSubtype::HashMap(_, v)) => {
+                        v.as_ref().clone().into_nullable()
+                    }
                     RhpType::Collection(sub) => sub.element_type().clone(),
                     RhpType::Array(inner) | RhpType::Iterable(inner) => (**inner).clone(),
                     RhpType::Tuple(items) => {
@@ -3901,7 +4030,24 @@ impl TypeChecker {
                     CastType::String => Some(RhpType::String),
                     _ => None,
                 };
-                self.infer_expr_with_expected(inner, env, ctx, None, target_expected.as_ref())?;
+                let inner_ty = self.infer_expr_with_expected(inner, env, ctx, None, target_expected.as_ref())?;
+                if inner_ty.is_explicitly_nullable()
+                    && matches!(
+                        kind,
+                        CastType::Int
+                            | CastType::Float
+                            | CastType::Bytes
+                            | CastType::Rune
+                    )
+                {
+                    return Err(TypeError::new(
+                        TypeErrorKind::NullCoercionForbidden {
+                            type_name: inner_ty.to_string(),
+                            context: format!("cast to '{:?}'", kind).to_lowercase(),
+                        },
+                        expr.span,
+                    ));
+                }
                 match kind {
                     CastType::Int => RhpType::Int,
                     CastType::Float => RhpType::Float,
@@ -3938,6 +4084,23 @@ impl TypeChecker {
                 is_nullsafe,
             } => {
                 let obj_ty = self.infer_expr(object, env, ctx, None)?;
+                if matches!(obj_ty, RhpType::Mixed) {
+                    return Err(TypeError::new(
+                        TypeErrorKind::MixedRequiresNarrowing {
+                            op: format!("->{}", property.name),
+                        },
+                        expr.span,
+                    ));
+                }
+                if obj_ty.is_explicitly_nullable() && !*is_nullsafe {
+                    return Err(TypeError::new(
+                        TypeErrorKind::NullableMemberAccess {
+                            type_name: obj_ty.to_string(),
+                            member: format!("->{}", property.name),
+                        },
+                        expr.span,
+                    ));
+                }
                 let base_obj_ty = obj_ty.non_null_type();
                 if matches!(base_obj_ty, RhpType::Collection(CollectionSubtype::Dict(_))) {
                     return Err(TypeError::new(
@@ -3946,6 +4109,13 @@ impl TypeChecker {
                         },
                         expr.span,
                     ));
+                }
+                if !*is_nullsafe
+                    && matches!(&object.kind, ExprKind::Variable(v) if v.bare_name() == "this")
+                {
+                    if let Some(narrowed) = env.get_readonly_prop_override(property.name) {
+                        return Ok(self.record_expr_type(expr.span, narrowed.clone()));
+                    }
                 }
                 let prop_ty = if let RhpType::Class(ref cls_name) = base_obj_ty {
                     self.result
@@ -3957,7 +4127,7 @@ impl TypeChecker {
                     RhpType::Dynamic
                 };
 
-                if *is_nullsafe || obj_ty.accepts_null() {
+                if *is_nullsafe {
                     prop_ty.into_nullable()
                 } else {
                     prop_ty
@@ -3971,6 +4141,15 @@ impl TypeChecker {
             } => {
                 let obj_ty = self.infer_expr(object, env, ctx, None)?;
                 let _ = self.infer_expr(property, env, ctx, None)?;
+                if obj_ty.is_explicitly_nullable() && !*is_nullsafe {
+                    return Err(TypeError::new(
+                        TypeErrorKind::NullableMemberAccess {
+                            type_name: obj_ty.to_string(),
+                            member: "->$...".to_string(),
+                        },
+                        expr.span,
+                    ));
+                }
                 let base_obj_ty = obj_ty.non_null_type();
                 if matches!(base_obj_ty, RhpType::Collection(CollectionSubtype::Dict(_))) {
                     return Err(TypeError::new(
@@ -3980,7 +4159,7 @@ impl TypeChecker {
                         expr.span,
                     ));
                 }
-                if *is_nullsafe || obj_ty.accepts_null() {
+                if *is_nullsafe {
                     RhpType::Dynamic.into_nullable()
                 } else {
                     RhpType::Dynamic
@@ -4159,9 +4338,27 @@ impl TypeChecker {
                     self.verify_call_arguments(&display, &sig, args, &arg_types, expr.span)?;
                     self.check_callee_throws(&sig, expr.span, ctx)?;
                     sig.return_type
-                } else {
+                } else if !matches!(target.kind, ExprKind::Ident(_)) {
+                    let _ = self.infer_expr(target, env, ctx, None)?;
                     let _ = self.infer_arguments(args, env, ctx, None)?;
                     RhpType::Dynamic
+                } else if crate::lexer::facade::is_native_or_plugin_facade(&resolved_target)
+                    || self
+                        .result
+                        .hierarchy
+                        .lookup_method(&resolved_target, "__forwardTo")
+                        .is_some()
+                {
+                    let _ = self.infer_arguments(args, env, ctx, None)?;
+                    RhpType::Dynamic
+                } else {
+                    return Err(TypeError::new(
+                        TypeErrorKind::UndefinedStaticMethod {
+                            class_name: resolved_target,
+                            method_name: method.name.to_string(),
+                        },
+                        expr.span,
+                    ));
                 }
             }
 
@@ -4172,6 +4369,23 @@ impl TypeChecker {
                 is_nullsafe,
             } => {
                 let obj_ty = self.infer_expr(object, env, ctx, None)?;
+                if matches!(obj_ty, RhpType::Mixed) {
+                    return Err(TypeError::new(
+                        TypeErrorKind::MixedRequiresNarrowing {
+                            op: format!("->{}()", method.name),
+                        },
+                        expr.span,
+                    ));
+                }
+                if obj_ty.is_explicitly_nullable() && !*is_nullsafe {
+                    return Err(TypeError::new(
+                        TypeErrorKind::NullableMemberAccess {
+                            type_name: obj_ty.to_string(),
+                            member: format!("->{}()", method.name),
+                        },
+                        expr.span,
+                    ));
+                }
                 let base_obj_ty = obj_ty.non_null_type();
                 if matches!(method.name, "remove" | "forget" | "delete") {
                     if matches!(base_obj_ty, RhpType::Tuple(_)) {
@@ -4288,11 +4502,91 @@ impl TypeChecker {
                     ));
                 }
 
-                if *is_nullsafe {
-                    RhpType::Dynamic.into_nullable()
-                } else {
-                    RhpType::Dynamic
+                if matches!(base_obj_ty, RhpType::Dynamic | RhpType::Object) {
+                    return Ok(self.record_expr_type(
+                        expr.span,
+                        if *is_nullsafe {
+                            RhpType::Dynamic.into_nullable()
+                        } else {
+                            RhpType::Dynamic
+                        },
+                    ));
                 }
+
+                if let RhpType::Class(ref cls_name) = base_obj_ty {
+                    if method.name == "toJson" {
+                        let ret = if *is_nullsafe {
+                            RhpType::String.into_nullable()
+                        } else {
+                            RhpType::String
+                        };
+                        return Ok(self.record_expr_type(expr.span, ret));
+                    }
+
+                    let is_throwable = crate::type_system::contracts::is_builtin_throwable(cls_name)
+                        || self.result.hierarchy.is_subtype_of(cls_name, "Throwable");
+                    if is_throwable
+                        && matches!(
+                            method.name,
+                            "getFile"
+                                | "getLine"
+                                | "getTrace"
+                                | "getPrevious"
+                                | "source"
+                                | "rootCause"
+                                | "getRootCause"
+                                | "chain"
+                                | "getChain"
+                                | "getMessage"
+                                | "getCode"
+                                | "getTraceAsString"
+                                | "getSeverity"
+                        )
+                    {
+                        let ret = match method.name {
+                            "getLine" | "getCode" | "getSeverity" => RhpType::Int,
+                            "getFile" | "getMessage" | "getTraceAsString" | "source" => {
+                                RhpType::String
+                            }
+                            _ => RhpType::Dynamic,
+                        };
+                        let final_ty = if *is_nullsafe {
+                            ret.into_nullable()
+                        } else {
+                            ret
+                        };
+                        return Ok(self.record_expr_type(expr.span, final_ty));
+                    }
+
+                    if matches!(
+                        cls_name.as_str(),
+                        "Semaphore"
+                            | "Application"
+                            | "Container"
+                            | "Illuminate\\Foundation\\Application"
+                            | "Illuminate\\Container\\Container"
+                    ) || self
+                        .result
+                        .hierarchy
+                        .lookup_method(cls_name, "__call")
+                        .is_some()
+                    {
+                        let final_ty = if *is_nullsafe {
+                            RhpType::Dynamic.into_nullable()
+                        } else {
+                            RhpType::Dynamic
+                        };
+                        return Ok(self.record_expr_type(expr.span, final_ty));
+                    }
+                }
+
+                return Err(TypeError::new(
+                    TypeErrorKind::UndefinedMethod {
+                        class_name: base_obj_ty.to_string(),
+                        method_name: method.name.to_string(),
+                    },
+                    expr.span,
+                ));
             }
 
             ExprKind::DynamicMethodCall {
@@ -4301,9 +4595,18 @@ impl TypeChecker {
                 args,
                 is_nullsafe,
             } => {
-                let _ = self.infer_expr(object, env, ctx, None)?;
+                let obj_ty = self.infer_expr(object, env, ctx, None)?;
                 let _ = self.infer_expr(method, env, ctx, None)?;
                 let _ = self.infer_arguments(args, env, ctx, None)?;
+                if obj_ty.is_explicitly_nullable() && !*is_nullsafe {
+                    return Err(TypeError::new(
+                        TypeErrorKind::NullableMemberAccess {
+                            type_name: obj_ty.to_string(),
+                            member: "->$...()".to_string(),
+                        },
+                        expr.span,
+                    ));
+                }
                 if *is_nullsafe {
                     RhpType::Dynamic.into_nullable()
                 } else {
@@ -4325,12 +4628,12 @@ impl TypeChecker {
                     let obj_ty = self.infer_expr(object, env, ctx, None)?;
                     let base_obj = obj_ty.non_null_type();
                     if let RhpType::Class(ref cls_name) = base_obj {
-                        let has_magic_isset = self
+                        let has_isset_hook = self
                             .result
                             .hierarchy
                             .lookup_method(cls_name, "__isset")
                             .is_some();
-                        if !has_magic_isset {
+                        if !has_isset_hook {
                             if let Some(prop) = self.result.hierarchy.lookup_property(cls_name, property.name) {
                                 if !obj_ty.accepts_null() && !prop.rhp_type.accepts_null() {
                                     return Err(TypeError::new(
@@ -4545,10 +4848,19 @@ impl TypeChecker {
                     return Ok(RhpType::String);
                 }
 
-                // If one side is string, the other MUST be string (or Dynamic/Mixed)
+                // If one side is string, the other MUST be string (or Dynamic)
                 if left_is_string {
-                    if matches!(right_ty, RhpType::Dynamic | RhpType::Mixed) {
+                    if matches!(right_ty, RhpType::Dynamic) {
                         return Ok(RhpType::String);
+                    }
+                    if right_ty.is_explicitly_nullable() {
+                        return Err(TypeError::new(
+                            TypeErrorKind::NullCoercionForbidden {
+                                type_name: right_ty.to_string(),
+                                context: "string concatenation '+'".to_string(),
+                            },
+                            span,
+                        ));
                     }
                     return Err(TypeError::new(
                         TypeErrorKind::InvalidBinaryOperation {
@@ -4560,8 +4872,17 @@ impl TypeChecker {
                     ));
                 }
                 if right_is_string {
-                    if matches!(left_ty, RhpType::Dynamic | RhpType::Mixed) {
+                    if matches!(left_ty, RhpType::Dynamic) {
                         return Ok(RhpType::String);
+                    }
+                    if left_ty.is_explicitly_nullable() {
+                        return Err(TypeError::new(
+                            TypeErrorKind::NullCoercionForbidden {
+                                type_name: left_ty.to_string(),
+                                context: "string concatenation '+'".to_string(),
+                            },
+                            span,
+                        ));
                     }
                     return Err(TypeError::new(
                         TypeErrorKind::InvalidBinaryOperation {
@@ -4575,11 +4896,19 @@ impl TypeChecker {
 
                 let is_valid_operand = |t: &RhpType| -> bool {
                     t.is_numeric()
-                        || matches!(t, RhpType::Dynamic | RhpType::Mixed)
+                        || matches!(t, RhpType::Dynamic)
                         || matches!(t, RhpType::Union(u) if u.iter().any(|m| m.is_numeric()))
                 };
 
                 if !is_valid_operand(left_ty) || !is_valid_operand(right_ty) {
+                    if matches!(left_ty, RhpType::Mixed) || matches!(right_ty, RhpType::Mixed) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::MixedRequiresNarrowing {
+                                op: "+".to_string(),
+                            },
+                            span,
+                        ));
+                    }
                     return Err(TypeError::new(
                         TypeErrorKind::InvalidBinaryOperation {
                             op: "+".to_string(),
@@ -4605,11 +4934,19 @@ impl TypeChecker {
                 // Reject non-numeric static primitives like string, bool, array in arithmetic
                 let is_valid_operand = |t: &RhpType| -> bool {
                     t.is_numeric()
-                        || matches!(t, RhpType::Dynamic | RhpType::Mixed)
+                        || matches!(t, RhpType::Dynamic)
                         || matches!(t, RhpType::Union(u) if u.iter().any(|m| m.is_numeric()))
                 };
 
                 if !is_valid_operand(left_ty) || !is_valid_operand(right_ty) {
+                    if matches!(left_ty, RhpType::Mixed) || matches!(right_ty, RhpType::Mixed) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::MixedRequiresNarrowing {
+                                op: op.to_string(),
+                            },
+                            span,
+                        ));
+                    }
                     return Err(TypeError::new(
                         TypeErrorKind::InvalidBinaryOperation {
                             op: op.to_string(),
@@ -4628,6 +4965,32 @@ impl TypeChecker {
 
             // Legacy String concatenation `.` fallback
             BinaryOp::Concat => {
+                if matches!(left_ty, RhpType::Mixed) || matches!(right_ty, RhpType::Mixed) {
+                    return Err(TypeError::new(
+                        TypeErrorKind::MixedRequiresNarrowing {
+                            op: ".".to_string(),
+                        },
+                        span,
+                    ));
+                }
+                if left_ty.is_explicitly_nullable() {
+                    return Err(TypeError::new(
+                        TypeErrorKind::NullCoercionForbidden {
+                            type_name: left_ty.to_string(),
+                            context: "string concatenation '.'".to_string(),
+                        },
+                        span,
+                    ));
+                }
+                if right_ty.is_explicitly_nullable() {
+                    return Err(TypeError::new(
+                        TypeErrorKind::NullCoercionForbidden {
+                            type_name: right_ty.to_string(),
+                            context: "string concatenation '.'".to_string(),
+                        },
+                        span,
+                    ));
+                }
                 if left_ty == &RhpType::Bytes && right_ty == &RhpType::Bytes {
                     return Err(TypeError::new(
                         TypeErrorKind::Custom {
@@ -5773,6 +6136,332 @@ fn infer_string_spec_from_expr(
         }
         _ => None,
     }
+}
+
+#[derive(Debug, Clone)]
+enum NarrowingTarget {
+    Local(String),
+    ReadonlyThisProp(String),
+}
+
+#[derive(Debug, Clone)]
+enum NarrowingAction {
+    ExcludeNull,
+    OnlyNull,
+    IsClass(String),
+    ExcludeClass(String),
+    IsType(RhpType),
+}
+
+impl TypeChecker {
+    fn apply_narrowing_facts(
+        &self,
+        env: &mut TypeEnvironment,
+        ctx: Option<&CallableContext>,
+        facts: &[(NarrowingTarget, NarrowingAction)],
+    ) {
+        let enclosing_class = ctx.and_then(|c| c.enclosing_class.as_deref());
+        for (target, action) in facts {
+            match target {
+                NarrowingTarget::Local(var_name) => {
+                    let Some(current_ty) = env.get_type(var_name) else {
+                        continue;
+                    };
+                    let new_ty = match action {
+                        NarrowingAction::ExcludeNull => current_ty.non_null_type(),
+                        NarrowingAction::OnlyNull => RhpType::Null,
+                        NarrowingAction::IsClass(cls) => {
+                            let resolved = self.resolve_class_name(cls, enclosing_class);
+                            current_ty.narrow_to_class(&resolved, Some(&self.result.hierarchy))
+                        }
+                        NarrowingAction::ExcludeClass(cls) => {
+                            let resolved = self.resolve_class_name(cls, enclosing_class);
+                            current_ty.exclude_class(&resolved, Some(&self.result.hierarchy))
+                        }
+                        NarrowingAction::IsType(ty) => ty.clone(),
+                    };
+                    env.narrow_var(var_name, new_ty);
+                }
+                NarrowingTarget::ReadonlyThisProp(prop_name) => {
+                    let Some(cls_name) = enclosing_class else {
+                        continue;
+                    };
+                    let Some(prop_info) = self.result.hierarchy.lookup_property(cls_name, prop_name) else {
+                        continue;
+                    };
+                    if !prop_info.is_readonly {
+                        continue;
+                    }
+                    let current_ty = env
+                        .get_readonly_prop_override(prop_name)
+                        .cloned()
+                        .unwrap_or_else(|| prop_info.rhp_type.clone());
+                    let new_ty = match action {
+                        NarrowingAction::ExcludeNull => current_ty.non_null_type(),
+                        NarrowingAction::OnlyNull => RhpType::Null,
+                        NarrowingAction::IsClass(cls) => {
+                            let resolved = self.resolve_class_name(cls, enclosing_class);
+                            current_ty.narrow_to_class(&resolved, Some(&self.result.hierarchy))
+                        }
+                        NarrowingAction::ExcludeClass(cls) => {
+                            let resolved = self.resolve_class_name(cls, enclosing_class);
+                            current_ty.exclude_class(&resolved, Some(&self.result.hierarchy))
+                        }
+                        NarrowingAction::IsType(ty) => ty.clone(),
+                    };
+                    env.set_readonly_prop_override(prop_name.clone(), new_ty);
+                }
+            }
+        }
+    }
+}
+
+fn extract_narrowing_target(expr: &crate::ast::expr::Expr<'_>) -> Option<NarrowingTarget> {
+    use crate::ast::expr::ExprKind;
+    match &expr.kind {
+        ExprKind::Grouping(inner) => extract_narrowing_target(inner),
+        ExprKind::Variable(v) => Some(NarrowingTarget::Local(v.name.to_string())),
+        ExprKind::PropertyFetch {
+            object,
+            property,
+            is_nullsafe: false,
+        } => {
+            if let ExprKind::Variable(v) = &object.kind {
+                if v.bare_name() == "this" {
+                    return Some(NarrowingTarget::ReadonlyThisProp(property.name.to_string()));
+                }
+            }
+            None
+        }
+        _ => None,
+    }
+}
+
+fn extract_narrowing_facts(
+    expr: &crate::ast::expr::Expr<'_>,
+    positive: bool,
+) -> Vec<(NarrowingTarget, NarrowingAction)> {
+    use crate::ast::expr::{BinaryOp, ExprKind, Literal, UnaryOp};
+    match &expr.kind {
+        ExprKind::Grouping(inner) => extract_narrowing_facts(inner, positive),
+        ExprKind::Unary {
+            op: UnaryOp::Not,
+            expr: inner,
+            ..
+        } => extract_narrowing_facts(inner, !positive),
+        ExprKind::Binary { op, left, right } => match op {
+            BinaryOp::Eq | BinaryOp::Identical | BinaryOp::NotEq | BinaryOp::NotIdentical => {
+                let is_eq = matches!(op, BinaryOp::Eq | BinaryOp::Identical);
+                let target = if matches!(left.kind, ExprKind::Literal(Literal::Null)) {
+                    extract_narrowing_target(right)
+                } else if matches!(right.kind, ExprKind::Literal(Literal::Null)) {
+                    extract_narrowing_target(left)
+                } else {
+                    None
+                };
+                if let Some(t) = target {
+                    let action = if (is_eq && positive) || (!is_eq && !positive) {
+                        NarrowingAction::OnlyNull
+                    } else {
+                        NarrowingAction::ExcludeNull
+                    };
+                    vec![(t, action)]
+                } else {
+                    Vec::new()
+                }
+            }
+            BinaryOp::LogicalAnd | BinaryOp::WordAnd if positive => {
+                let mut facts = extract_narrowing_facts(left, true);
+                facts.extend(extract_narrowing_facts(right, true));
+                facts
+            }
+            BinaryOp::LogicalOr | BinaryOp::WordOr if !positive => {
+                let mut facts = extract_narrowing_facts(left, false);
+                facts.extend(extract_narrowing_facts(right, false));
+                facts
+            }
+            _ => Vec::new(),
+        },
+        ExprKind::Instanceof { expr: inner, class } => {
+            let Some(target) = extract_narrowing_target(inner) else {
+                return Vec::new();
+            };
+            let cls_name = match &class.kind {
+                ExprKind::Ident(ident) => ident.name.to_string(),
+                _ => return Vec::new(),
+            };
+            let action = if positive {
+                NarrowingAction::IsClass(cls_name)
+            } else {
+                NarrowingAction::ExcludeClass(cls_name)
+            };
+            vec![(target, action)]
+        }
+        ExprKind::StaticCall { target, method, args } => {
+            if let ExprKind::Ident(cls_ident) = &target.kind {
+                let cls_clean = cls_ident.name.strip_prefix('\\').unwrap_or(cls_ident.name);
+                if (cls_clean == "Validate" || cls_clean == "phpFun") && args.len() == 1 {
+                    if let Some(t) = extract_narrowing_target(&args[0].value) {
+                        if method.name == "null" || method.name == "is_null" {
+                            let action = if positive {
+                                NarrowingAction::OnlyNull
+                            } else {
+                                NarrowingAction::ExcludeNull
+                            };
+                            return vec![(t, action)];
+                        }
+                        if positive {
+                            let narrowed_ty = match method.name {
+                                "string" | "is_string" => Some(RhpType::String),
+                                "int" | "is_int" | "is_integer" => Some(RhpType::Int),
+                                "float" | "is_float" | "is_double" => Some(RhpType::Float),
+                                "bool" | "is_bool" => Some(RhpType::Bool),
+                                "array" | "is_array" => Some(RhpType::Array(Box::new(RhpType::Mixed))),
+                                "object" | "is_object" => Some(RhpType::Object),
+                                _ => None,
+                            };
+                            if let Some(ty) = narrowed_ty {
+                                return vec![(t, NarrowingAction::IsType(ty))];
+                            }
+                        }
+                    }
+                }
+            }
+            Vec::new()
+        }
+        ExprKind::Call { callee, args } => {
+            if let ExprKind::Ident(ident) = &callee.kind {
+                if args.len() == 1 {
+                    if let Some(target) = extract_narrowing_target(&args[0].value) {
+                        if ident.name == "is_null" {
+                            let action = if positive {
+                                NarrowingAction::OnlyNull
+                            } else {
+                                NarrowingAction::ExcludeNull
+                            };
+                            return vec![(target, action)];
+                        }
+                        if positive {
+                            let narrowed_ty = match ident.name {
+                                "is_string" => Some(RhpType::String),
+                                "is_int" | "is_integer" => Some(RhpType::Int),
+                                "is_float" | "is_double" => Some(RhpType::Float),
+                                "is_bool" => Some(RhpType::Bool),
+                                "is_array" => Some(RhpType::Array(Box::new(RhpType::Mixed))),
+                                "is_object" => Some(RhpType::Object),
+                                _ => None,
+                            };
+                            if let Some(ty) = narrowed_ty {
+                                return vec![(target, NarrowingAction::IsType(ty))];
+                            }
+                        }
+                    }
+                }
+            }
+            Vec::new()
+        }
+        _ => {
+            if positive {
+                if let Some(target) = extract_narrowing_target(expr) {
+                    return vec![(target, NarrowingAction::ExcludeNull)];
+                }
+            }
+            Vec::new()
+        }
+    }
+}
+
+fn collect_definitely_initialized_props(stmts: &[Stmt<'_>]) -> std::collections::HashSet<String> {
+    use crate::ast::expr::{AssignOp, ExprKind};
+    use std::collections::HashSet;
+
+    fn stmt_terminates(stmt: &Stmt<'_>) -> bool {
+        match &stmt.kind {
+            StmtKind::Return(_) | StmtKind::Throw(_) => true,
+            StmtKind::Block(inner) => inner.iter().any(stmt_terminates),
+            StmtKind::If {
+                then_branch,
+                elseif_branches,
+                else_branch: Some(else_b),
+                ..
+            } => {
+                stmt_terminates(then_branch)
+                    && elseif_branches.iter().all(|e| stmt_terminates(&e.body))
+                    && stmt_terminates(else_b)
+            }
+            _ => false,
+        }
+    }
+
+    fn collect_stmt(stmt: &Stmt<'_>, out: &mut HashSet<String>) {
+        match &stmt.kind {
+            StmtKind::Expr(expr) => {
+                if let ExprKind::Assign {
+                    op: AssignOp::Assign,
+                    target,
+                    ..
+                } = &expr.kind
+                {
+                    if let ExprKind::PropertyFetch {
+                        object,
+                        property,
+                        is_nullsafe: false,
+                    } = &target.kind
+                    {
+                        if let ExprKind::Variable(v) = &object.kind {
+                            if v.bare_name() == "this" {
+                                out.insert(property.name.to_string());
+                            }
+                        }
+                    }
+                }
+            }
+            StmtKind::Block(inner) => {
+                for s in inner {
+                    collect_stmt(s, out);
+                }
+            }
+            StmtKind::If {
+                then_branch,
+                elseif_branches,
+                else_branch: Some(else_b),
+                ..
+            } => {
+                let mut branch_sets: Vec<HashSet<String>> = Vec::new();
+                if !stmt_terminates(then_branch) {
+                    let mut s = HashSet::new();
+                    collect_stmt(then_branch, &mut s);
+                    branch_sets.push(s);
+                }
+                for elif in elseif_branches {
+                    if !stmt_terminates(&elif.body) {
+                        let mut s = HashSet::new();
+                        collect_stmt(&elif.body, &mut s);
+                        branch_sets.push(s);
+                    }
+                }
+                if !stmt_terminates(else_b) {
+                    let mut s = HashSet::new();
+                    collect_stmt(else_b, &mut s);
+                    branch_sets.push(s);
+                }
+                if let Some((first, rest)) = branch_sets.split_first() {
+                    for prop in first {
+                        if rest.iter().all(|b| b.contains(prop)) {
+                            out.insert(prop.clone());
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+
+    let mut set = HashSet::new();
+    for s in stmts {
+        collect_stmt(s, &mut set);
+    }
+    set
 }
 
 fn extract_str_is_ascii_var(expr: &crate::ast::expr::Expr<'_>) -> Option<(String, bool)> {

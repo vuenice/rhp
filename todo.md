@@ -524,7 +524,7 @@ This document outlines the engineering roadmap and architectural improvements fo
     - Dynamic attributes that are not database columns.
     - `getAttributes()` arrays treated as typed data.
 
-- [ ] **User-Defined Magic & Declarative Macro System:**
+- [ ] **User-Defined Object Hooks & Declarative Macro System:**
   - **Closed-World Compiler Visibility:** Runtime class mutation is the primary blind spot for a closed-world compiler, especially custom `__get`, `__set`, `__call`, and `Macroable::macro()` calls executed inside service providers.
   - **Declarative Alternatives:** Transition macros and dynamic extensions to a declarative form (e.g. `#[Mixin]` attributes or a typed extension block).
 

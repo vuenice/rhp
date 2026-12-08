@@ -339,7 +339,7 @@ Under the hood, RHP synthesizes deterministic internal class names based on sour
 
 ## Invokable Objects (`__invoke`)
 
-Classes in RHP can implement the magic `__invoke()` method to allow instances of the class to be directly called as functions (`$obj(...)`). This pattern is ubiquitous in modern PHP frameworks such as Laravel for single-action controllers, action services, and invokable commands.
+Classes in RHP can implement the `__invoke()` object hook to allow instances of the class to be directly called as functions (`$obj(...)`). This pattern is ubiquitous in modern PHP frameworks such as Laravel for single-action controllers, action services, and invokable commands.
 
 ```php
 class CreateSite {
@@ -752,7 +752,7 @@ $csv = $nums->toCsv();
 
 ## Method Dispatch & Dynamic Features (The 4-Tier Pipeline)
 
-RHP bridges the gap between compiled native performance (Rust / Cranelift JIT) and expressive PHP/Laravel ergonomics through a **4-tier method dispatch pipeline**. This architecture ensures that 95%+ of typical business logic runs at direct CPU speed, while dynamic features (such as Eloquent scopes, `::class` dependency injection, and magic forwarding) remain fully supported.
+RHP bridges the gap between compiled native performance (Rust / Cranelift JIT) and expressive PHP/Laravel ergonomics through a **4-tier method dispatch pipeline**. This architecture ensures that 95%+ of typical business logic runs at direct CPU speed, while dynamic features (such as Eloquent scopes, `::class` dependency injection, and object hook forwarding) remain fully supported.
 
 ```text
 ┌────────────────────────────────────────────────────────────────────────┐
@@ -761,7 +761,7 @@ RHP bridges the gap between compiled native performance (Rust / Cranelift JIT) a
 │ Tier 0 │ Direct Specialized Calls         │ User::create(), $this->x() │
 │ Tier 1 │ Devirtualized Direct Calls (CHA) │ Single-implementation call │
 │ Tier 2 │ Dense Slot-Indexed VTables       │ $animal->speak()           │
-│ Tier 3 │ Escaped Classes & Magic Fallback │ Foo::class, __call, DI     │
+│ Tier 3 │ Escaped Classes & Hook Fallback  │ Foo::class, __call, DI     │
 └────────┴──────────────────────────────────┴────────────────────────────┘
 ```
 
@@ -818,20 +818,26 @@ In RHP:
 2. **Escape Analysis:** The compiler marks classes whose `::class` is taken as **escaped**. This guarantees that Dead Code Elimination (DCE) preserves their public constructors and methods.
 3. **Zero-Reflection Container Resolution:** The built-in IoC container (`app()`) uses pre-compiled class descriptors to instantiate services instantly with constructor dependency resolution.
 
-### Magic Methods & Dynamic Scopes (`__call` and `__callStatic`)
+### Object Hooks & Dynamic Scopes (`__call` and `__forwardTo`)
 
 For expressive patterns like Eloquent dynamic scopes or query builder forwarding, RHP provides dedicated fast-fallback slots:
 
 ```php
+class Builder {
+    public function where(string $col, mixed $val): Builder {
+        return $this;
+    }
+}
+
 class EloquentModel {
     public function __call(string $name, array $args): mixed {
         // Automatically invoked when calling undefined instance methods
         return "dynamic_call:" + $name + ":" + implode(",", $args);
     }
 
-    public static function __callStatic(string $name, array $args): mixed {
-        // Automatically invoked when calling undefined static methods
-        return "static_call:" + $name;
+    public static function __forwardTo(): object {
+        // Automatically forwards static calls to the returned builder instance
+        return new Builder();
     }
 }
 
@@ -839,9 +845,12 @@ $model = new EloquentModel();
 
 // Calls EloquentModel::__call("scopeActive", ["admin", "verified"])
 $result = $model->scopeActive("admin", "verified");
+
+// Forwards to (new Builder())->where("id", 1)
+$builder = EloquentModel::where("id", 1);
 ```
 
-* **Slot Caching:** `__call` and `__callStatic` are cached in dedicated slots on the class table (`call_slot` and `call_static_slot`).
-* **Fast-Path Fallback:** When a method name is not present in the class vtable, the VM immediately invokes `__call` without traversing deep class hierarchies, giving Eloquent models and Macroable classes high-throughput performance.
+* **Slot Caching:** `__call` and `__forwardTo` are cached in dedicated slots on the class table (`call_slot` and `static_forward`).
+* **Fast-Path Fallback:** When a method name is not present in the class vtable, the VM immediately invokes `__call` or forwards via `__forwardTo` without traversing deep class hierarchies, giving Eloquent models and Macroable classes high-throughput performance.
 
 

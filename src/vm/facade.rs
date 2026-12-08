@@ -9767,6 +9767,29 @@ pub fn dispatch_debug(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             dispatch_sys("halt", &[])
         }
+        "expect" => {
+            let cond = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
+                callable: "Debug::expect".to_string(),
+                passed: args.len(),
+                expected: 1,
+            })?;
+            match cond {
+                PhpValue::Bool(true) => Ok(PhpValue::Null),
+                PhpValue::Bool(false) => {
+                    let message = args
+                        .get(1)
+                        .map(|v| v.to_php_string())
+                        .unwrap_or_else(|| "Debug::expect() condition failed".to_string());
+                    Err(RuntimeErrorKind::NullUnwrapError { message })
+                }
+                other => Err(RuntimeErrorKind::TypeError {
+                    message: format!(
+                        "Debug::expect() expects a bool condition as argument #1, got {}",
+                        other.type_name()
+                    ),
+                }),
+            }
+        }
         "format" => {
             let val = args.first().ok_or_else(|| RuntimeErrorKind::TooFewArguments {
                 callable: "Debug::format".to_string(),

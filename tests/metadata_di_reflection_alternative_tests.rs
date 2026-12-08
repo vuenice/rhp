@@ -166,10 +166,10 @@ fn test_compile_time_circular_dependency_error() {
 fn test_method_injection_and_handler_shim_resolution() {
     let source = r#"
         class User {
-            public $id: int;
-            public $name: string;
+            public $id: int = 0;
+            public $name: string = "";
 
-            public static function resolveRouteBinding($value: string): User? {
+            public static function resolveRouteBinding($value: string): ?User {
                 if ($value == "42") {
                     $u = new User();
                     $u->id = 42;
