@@ -367,6 +367,23 @@ impl SharedValue {
             Self::Resource(_) => true,
         }
     }
+
+    /// Check if a shared value is considered empty by `empty()`.
+    pub fn is_empty_value(&self) -> bool {
+        match self {
+            Self::Null => true,
+            Self::Bool(b) => !b,
+            Self::Int(n) => *n == 0,
+            Self::Float(f) => *f == 0.0,
+            Self::String(s) => s.is_empty() || s.as_str() == "0" || s.as_str() == "false",
+            Self::Bytes(b) => b.is_empty() || b.as_ref() == b"0" || b.as_ref() == b"false",
+            Self::AtomicInt(a) => a.load(AtomicOrdering::SeqCst) == 0,
+            Self::AtomicBool(b) => !b.load(AtomicOrdering::SeqCst),
+            Self::SharedArray(a) => a.read().is_empty(),
+            Self::SharedDict(d) => d.read().is_empty(),
+            Self::Rune(_) | Self::SharedObject(_) | Self::Resource(_) => false,
+        }
+    }
 }
 
 impl PartialEq for SharedValue {

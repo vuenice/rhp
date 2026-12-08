@@ -3193,18 +3193,23 @@ pub fn clear_exit_hook() {
     }
 }
 
-/// Check if a value is empty under RHP semantics (type-aware, non-falsy for 0/0.0/"0").
+/// Check if a value is empty under RHP semantics (`null`, `false`, `0`/`00`, `0.0`,
+/// `""`, `"0"`, `"false"`, and empty collections return `true`).
 pub fn php_value_is_empty(val: &PhpValue) -> bool {
     match val {
         PhpValue::Null => true,
         PhpValue::Bool(b) => !b,
-        PhpValue::Int(_) | PhpValue::Float(_) => false,
-        PhpValue::String(s) => s.is_empty(),
+        PhpValue::Int(n) => *n == 0,
+        PhpValue::Float(f) => *f == 0.0,
+        PhpValue::String(s) => s.is_empty() || s.as_str() == "0" || s.as_str() == "false",
+        PhpValue::Bytes(b) => b.is_empty() || b.as_ref() == b"0" || b.as_ref() == b"false",
         PhpValue::EmptyArray => true,
         PhpValue::Array(a) | PhpValue::List(a) => a.borrow().is_empty(),
         PhpValue::Dict(d) => d.borrow().is_empty(),
         PhpValue::Set(s) => s.borrow().is_empty(),
         PhpValue::HashMap(m) => m.borrow().is_empty(),
+        PhpValue::SharedArray(a) => a.read().is_empty(),
+        PhpValue::SharedValue(sv) => sv.is_empty_value(),
         _ => false,
     }
 }
