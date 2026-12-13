@@ -14,6 +14,7 @@ pub fn is_contract_token(tok: &Token<'_>) -> bool {
             | Token::ContractReturns
             | Token::ContractThrows
             | Token::ContractVar
+            | Token::ContractProp
     )
 }
 
@@ -28,6 +29,7 @@ impl<'s> CombinatorStream<'s> {
         let mut directives: Vec<ContractDirective<'s>> = Vec::new();
         let mut seen_returns = false;
         let mut seen_var = false;
+        let mut seen_prop = false;
         let mut seen_fn_directive = false;
 
         while self.peek().map_or(false, |t| is_contract_token(&t.token)) {
@@ -65,12 +67,23 @@ impl<'s> CombinatorStream<'s> {
                     }
                     seen_var = true;
                 }
+                ContractDirectiveKind::Prop { .. } => {
+                    seen_prop = true;
+                }
             }
 
             if seen_var && seen_fn_directive {
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
                         message: "Cannot mix `#var` with `#param`, `#returns`, or `#throws` in the same contract.".to_string(),
+                    },
+                    dir.span,
+                ));
+            }
+            if seen_prop && (seen_var || seen_fn_directive) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Cannot mix `#prop` with `#var`, `#param`, `#returns`, or `#throws` in the same contract.".to_string(),
                     },
                     dir.span,
                 ));
@@ -194,6 +207,20 @@ impl<'s> CombinatorStream<'s> {
                 let ty = self.parse_contract_type(dir_line)?;
                 let end = ty.span;
                 (ContractDirectiveKind::Var { var, ty }, end)
+            }
+            Token::ContractProp => {
+                self.ensure_same_line(dir_line)?;
+                let name = if matches!(self.peek().map(|t| &t.token), Some(Token::Variable(_))) {
+                    let var = self.expect_variable()?;
+                    Ident::new(var.bare_name(), var.span)
+                } else {
+                    self.expect_ident()?
+                };
+                self.ensure_same_line(dir_line)?;
+                self.expect(Token::Colon)?;
+                let ty = self.parse_contract_type(dir_line)?;
+                let end = ty.span;
+                (ContractDirectiveKind::Prop { name, ty }, end)
             }
             Token::ContractReturns => {
                 let ty = self.parse_contract_type(dir_line)?;
