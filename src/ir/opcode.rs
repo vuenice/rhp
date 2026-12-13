@@ -513,6 +513,49 @@ pub enum OpCode {
 
     /// Exit the innermost active `try` region normally.
     LeaveTry { handler_id: u16 },
+
+    /// Construct a struct instance from `arg_count` staged slot values.
+    NewStruct {
+        dst: Reg,
+        struct_id: u32,
+        arg_count: u16,
+    },
+
+    /// Read a struct field by compile-time slot index.
+    GetStructSlot {
+        dst: Reg,
+        object: Reg,
+        slot: u16,
+        is_nullsafe: bool,
+    },
+
+    /// Copy-on-write struct update (`$u->with('field' => val, ...)`).
+    StructWith {
+        dst: Reg,
+        object: Reg,
+        struct_id: u32,
+        arg_count: u16,
+    },
+
+    /// Convert a struct instance to a `dict`.
+    StructToDict { dst: Reg, object: Reg },
+
+    /// Serialize a struct instance to a JSON string.
+    StructToJson { dst: Reg, object: Reg },
+
+    /// Construct a struct instance from a `dict` (throws `StructError` on failure).
+    StructFromDict {
+        dst: Reg,
+        struct_id: u32,
+        arg_count: u16,
+    },
+
+    /// Construct a struct instance from a JSON string (throws `StructError` on failure).
+    StructFromJson {
+        dst: Reg,
+        struct_id: u32,
+        arg_count: u16,
+    },
 }
 
 impl fmt::Display for OpCode {
@@ -785,6 +828,42 @@ impl fmt::Display for OpCode {
             }
             OpCode::EnterTry { handler_id } => write!(f, "ENTER_TRY       handler#{}", handler_id),
             OpCode::LeaveTry { handler_id } => write!(f, "LEAVE_TRY       handler#{}", handler_id),
+            OpCode::NewStruct {
+                dst,
+                struct_id,
+                arg_count,
+            } => write!(f, "NEW_STRUCT      {}, id={}, slots={}", dst, struct_id, arg_count),
+            OpCode::GetStructSlot {
+                dst,
+                object,
+                slot,
+                is_nullsafe,
+            } => {
+                let arrow = if *is_nullsafe { "?->" } else { "->" };
+                write!(f, "GET_STRUCT_SLOT {}, {}{}slot[{}]", dst, object, arrow, slot)
+            }
+            OpCode::StructWith {
+                dst,
+                object,
+                struct_id,
+                arg_count,
+            } => write!(
+                f,
+                "STRUCT_WITH     {}, {}, id={}, args={}",
+                dst, object, struct_id, arg_count
+            ),
+            OpCode::StructToDict { dst, object } => write!(f, "STRUCT_TO_DICT  {}, {}", dst, object),
+            OpCode::StructToJson { dst, object } => write!(f, "STRUCT_TO_JSON  {}, {}", dst, object),
+            OpCode::StructFromDict {
+                dst,
+                struct_id,
+                arg_count,
+            } => write!(f, "STRUCT_FROM_DICT {}, id={}, args={}", dst, struct_id, arg_count),
+            OpCode::StructFromJson {
+                dst,
+                struct_id,
+                arg_count,
+            } => write!(f, "STRUCT_FROM_JSON {}, id={}, args={}", dst, struct_id, arg_count),
         }
     }
 }
