@@ -908,6 +908,12 @@ pub fn type_error_to_code(kind: &TypeErrorKind) -> &'static str {
         TypeErrorKind::DynamicCallForbidden => "dynamic-call-forbidden",
         TypeErrorKind::StringCallbackForbidden { .. } => "string-callback-forbidden",
         TypeErrorKind::ContractViolation { .. } => "contract-violation",
+        TypeErrorKind::NullableMemberAccess { .. } => "nullable-member-access",
+        TypeErrorKind::NullCoercionForbidden { .. } => "null-coercion-forbidden",
+        TypeErrorKind::UninitializedProperty { .. } => "uninitialized-property",
+        TypeErrorKind::MixedRequiresNarrowing { .. } => "mixed-requires-narrowing",
+        TypeErrorKind::UndefinedMethod { .. } => "undefined-method",
+        TypeErrorKind::UndefinedStaticMethod { .. } => "undefined-static-method",
         TypeErrorKind::Custom { .. } => "type-error",
     }
 }

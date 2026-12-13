@@ -27,6 +27,7 @@ impl VariableBinding {
 pub struct TypeEnvironment {
     vars: HashMap<String, VariableBinding>,
     string_specs: HashMap<String, StringContractSpec>,
+    readonly_prop_overrides: HashMap<String, RhpType>,
 }
 
 impl TypeEnvironment {
@@ -34,6 +35,7 @@ impl TypeEnvironment {
         Self {
             vars: HashMap::new(),
             string_specs: HashMap::new(),
+            readonly_prop_overrides: HashMap::new(),
         }
     }
 
@@ -181,6 +183,24 @@ impl TypeEnvironment {
         self.string_specs.remove(&var_name);
     }
 
+    /// Narrow a local variable's current inferred type without altering its `locked_type`.
+    pub fn narrow_var(&mut self, name: &str, narrowed_type: RhpType) {
+        let key = normalize_var_name(name.to_string());
+        if let Some(binding) = self.vars.get_mut(&key) {
+            binding.inferred_type = narrowed_type;
+        }
+    }
+
+    /// Narrow a readonly property on `$this` in the current control-flow scope.
+    pub fn set_readonly_prop_override(&mut self, prop_name: impl Into<String>, narrowed_type: RhpType) {
+        self.readonly_prop_overrides.insert(prop_name.into(), narrowed_type);
+    }
+
+    /// Look up a narrowed type override for a readonly property on `$this`.
+    pub fn get_readonly_prop_override(&self, prop_name: &str) -> Option<&RhpType> {
+        self.readonly_prop_overrides.get(prop_name)
+    }
+
     /// Merge variable inferences from two conditional execution branches (`if` / `else`).
     pub fn merge_branch(&mut self, other: &TypeEnvironment) {
         for (name, other_binding) in &other.vars {
@@ -189,6 +209,16 @@ impl TypeEnvironment {
                     RhpType::unify(&existing.inferred_type, &other_binding.inferred_type);
             } else {
                 self.vars.insert(name.clone(), other_binding.clone());
+            }
+        }
+        let prop_keys: Vec<String> = self.readonly_prop_overrides.keys().cloned().collect();
+        for prop_name in prop_keys {
+            if let Some(other_ty) = other.readonly_prop_overrides.get(&prop_name) {
+                if let Some(existing_ty) = self.readonly_prop_overrides.get_mut(&prop_name) {
+                    *existing_ty = RhpType::unify(existing_ty, other_ty);
+                }
+            } else {
+                self.readonly_prop_overrides.remove(&prop_name);
             }
         }
         let keys: Vec<String> = self.string_specs.keys().cloned().collect();
@@ -996,7 +1026,7 @@ pub fn resolve_facade_static_call(
             _ => Ok(RhpType::Mixed),
         },
         "Debug" => match method {
-            "dump" | "print" | "println" => Ok(RhpType::Void),
+            "dump" | "print" | "println" | "expect" => Ok(RhpType::Void),
             "dd" => Ok(RhpType::Never),
             "format" | "type" => Ok(RhpType::String),
             _ => Ok(RhpType::Mixed),

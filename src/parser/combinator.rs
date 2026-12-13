@@ -598,32 +598,76 @@ impl<'s> CombinatorStream<'s> {
         Ok(attributes)
     }
 
-    /// Combinator: Parse a strongly-typed type hint (including postfix nullable `Type?`, union `|`, intersection `&`, and DNF `(A&B)|C`).
+    /// Combinator: Parse a strongly-typed type hint (including prefix nullable `?Type`, union `|`, intersection `&`, and DNF `(A&B)|C`).
     pub fn parse_type_hint(&mut self) -> Result<TypeHint<'s>, ParseError> {
         let start_span = self.current_span();
 
-        // Reject prefix `?` for nullable types: RHP standardizes on postfix `?` (e.g., `int?`, `string?`).
+        // Prefix nullable `?Type`: applies to a single base type only.
         if self.check(&Token::Question) {
             let q_span = self.current_span();
             self.advance();
+            if self.check(&Token::Question) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Nullable prefix '?' cannot be repeated.".to_string(),
+                    },
+                    self.current_span(),
+                ));
+            }
             let first = self.parse_type_segment()?;
-            return Err(ParseError::new(
-                ParseErrorKind::Custom {
-                    message: format!(
-                        "Prefix nullable syntax '?{first}' is not supported. Use postfix nullable syntax '{first}?' instead (e.g., '{first}?')."
-                    ),
-                },
-                q_span.merge(first.span),
-            ));
+            if matches!(first.kind, TypeHintKind::Intersection(_)) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Prefix '?' applies to a single type. Write '(A&B)|null' for a nullable intersection.".to_string(),
+                    },
+                    q_span.merge(first.span),
+                ));
+            }
+            if self.check(&Token::Pipe) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: format!(
+                            "Nullable prefix '?' cannot be combined with '|'. Write '{first}|...|null' instead of '?{first}|...'."
+                        ),
+                    },
+                    q_span.merge(first.span),
+                ));
+            }
+            if self.check(&Token::Ampersand)
+                && !matches!(
+                    self.peek_nth(1).map(|t| &t.token),
+                    Some(Token::Variable(_) | Token::Ellipsis)
+                )
+            {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Nullable prefix '?' cannot be combined with '&'. Write '(A&B)|null' instead.".to_string(),
+                    },
+                    q_span.merge(first.span),
+                ));
+            }
+            let first = self.reject_postfix_nullable(first)?;
+            let span = q_span.merge(first.span);
+            return Ok(TypeHint::new(TypeHintKind::Nullable(Box::new(first)), span));
         }
 
         let first = self.parse_type_segment()?;
+        let first = self.reject_postfix_nullable(first)?;
 
-        // Union types `Type1 | Type2`. A `?` on any member is `string|int?` or `int?|string`.
+        // Union types `Type1 | Type2`.
         if self.check(&Token::Pipe) {
-            let mut types = vec![self.reject_nullable_on_compound(first, "|")?];
+            let mut types = vec![first];
             while self.matches(&Token::Pipe) {
+                if self.check(&Token::Question) {
+                    return Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: "Nullable prefix '?' cannot be combined with '|'. Write 'int|string|null' instead of 'string|?int'.".to_string(),
+                        },
+                        self.current_span(),
+                    ));
+                }
                 let next_seg = self.parse_type_segment()?;
+                let next_seg = self.reject_postfix_nullable(next_seg)?;
                 if self.check(&Token::Ampersand) {
                     return Err(ParseError::new(
                         ParseErrorKind::Custom {
@@ -632,7 +676,7 @@ impl<'s> CombinatorStream<'s> {
                         self.current_span(),
                     ));
                 }
-                types.push(self.reject_nullable_on_compound(next_seg, "|")?);
+                types.push(next_seg);
             }
             let end_span = types.last().unwrap().span;
             let span = start_span.merge(end_span);
@@ -654,7 +698,7 @@ impl<'s> CombinatorStream<'s> {
                     self.current_span(),
                 ));
             }
-            let mut types = vec![self.reject_nullable_on_compound(first, "&")?];
+            let mut types = vec![first];
             while self.check(&Token::Ampersand)
                 && !matches!(
                     self.peek_nth(1).map(|t| &t.token),
@@ -662,8 +706,17 @@ impl<'s> CombinatorStream<'s> {
                 )
             {
                 self.advance();
+                if self.check(&Token::Question) {
+                    return Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: "Nullable prefix '?' cannot be combined with '&'. Write '(A&B)|null' instead.".to_string(),
+                        },
+                        self.current_span(),
+                    ));
+                }
                 let member = self.parse_single_type_hint()?;
-                types.push(self.reject_nullable_on_compound(member, "&")?);
+                let member = self.reject_postfix_nullable(member)?;
+                types.push(member);
             }
             if self.check(&Token::Pipe) {
                 return Err(ParseError::new(
@@ -675,81 +728,24 @@ impl<'s> CombinatorStream<'s> {
             }
             let end_span = types.last().unwrap().span;
             let span = start_span.merge(end_span);
-            return self.apply_postfix_nullable(TypeHint::new(
-                TypeHintKind::Intersection(types),
-                span,
-            ));
+            let inter = TypeHint::new(TypeHintKind::Intersection(types), span);
+            return self.reject_postfix_nullable(inter);
         }
 
-        self.apply_postfix_nullable(first)
+        Ok(first)
     }
 
-    /// `?` suffixes a single base type only. `int?|string` and `Countable?&Iterator` are errors.
-    fn apply_postfix_nullable(&mut self, inner: TypeHint<'s>) -> Result<TypeHint<'s>, ParseError> {
-        if !self.check(&Token::Question) {
-            return Ok(inner);
-        }
-        let q_span = self.current_span();
-        if matches!(inner.kind, TypeHintKind::Intersection(_)) {
+    /// Reject postfix `?` on types (`int?`, `User?`). RHP uses prefix `?` (`?int`, `?User`).
+    fn reject_postfix_nullable(&self, hint: TypeHint<'s>) -> Result<TypeHint<'s>, ParseError> {
+        if self.check(&Token::Question) {
+            let q_span = self.current_span();
             return Err(ParseError::new(
                 ParseErrorKind::Custom {
-                    message: "Postfix '?' applies to a single type. Write '(A&B)|null' for a nullable intersection.".to_string(),
+                    message: format!(
+                        "Postfix nullable syntax '{hint}?' is not supported. Use prefix nullable syntax '?{hint}' instead (or '{hint}|null' in unions/intersections)."
+                    ),
                 },
-                q_span,
-            ));
-        }
-        match self.peek_nth(1).map(|t| &t.token) {
-            Some(Token::Pipe) => {
-                return Err(ParseError::new(
-                    ParseErrorKind::Custom {
-                        message: "Nullable postfix '?' cannot be combined with '|'. Write 'int|string|null' instead of 'int?|string'.".to_string(),
-                    },
-                    q_span,
-                ));
-            }
-            Some(Token::Ampersand)
-                if !matches!(
-                    self.peek_nth(2).map(|t| &t.token),
-                    Some(Token::Variable(_) | Token::Ellipsis)
-                ) =>
-            {
-                return Err(ParseError::new(
-                    ParseErrorKind::Custom {
-                        message: "Nullable postfix '?' cannot be combined with '&'. Write '(A&B)|null' instead.".to_string(),
-                    },
-                    q_span,
-                ));
-            }
-            _ => {}
-        }
-        self.advance();
-        if self.check(&Token::Question) {
-            return Err(ParseError::new(
-                ParseErrorKind::Custom {
-                    message: "Nullable postfix '?' cannot be repeated.".to_string(),
-                },
-                self.current_span(),
-            ));
-        }
-        let span = inner.span.merge(q_span);
-        Ok(TypeHint::new(TypeHintKind::Nullable(Box::new(inner)), span))
-    }
-
-    /// A union or intersection member cannot carry a postfix `?`.
-    fn reject_nullable_on_compound(
-        &self,
-        hint: TypeHint<'s>,
-        op: &str,
-    ) -> Result<TypeHint<'s>, ParseError> {
-        if self.check(&Token::Question) {
-            let message = if op == "|" {
-                "Nullable postfix '?' cannot be combined with '|'. Write 'int|string|null' instead of 'int?|string'.".to_string()
-            } else {
-                "Nullable postfix '?' cannot be combined with '&'. Write '(A&B)|null' instead.".to_string()
-            };
-            return Err(ParseError::new(
-                ParseErrorKind::Custom { message },
-                self.current_span(),
+                hint.span.merge(q_span),
             ));
         }
         Ok(hint)

@@ -216,6 +216,14 @@ pub const ALL_RULES: &[RuleMeta] = &[
         good_example: "float $avg = $total / $count;",
         bad_example: "int $avg = $total / $count;",
     },
+    RuleMeta {
+        name: "Dict Return Null Coalesce",
+        code: "dict-return-null-coalesce",
+        category: RuleCategory::Safety,
+        description: "Suggests appending `?? \"\"` when returning a nullable Dict index from a `string`-returning function.",
+        good_example: "return $dict[$key] ?? \"\";",
+        bad_example: "return $dict[$key];",
+    },
 ];
 
 /// Look up rule metadata by rule code.
@@ -774,6 +782,8 @@ pub fn fix_lint_rules(source: &str) -> String {
         let mut fixer = RuleFixVisitor {
             source: &current,
             edits: Vec::new(),
+            dict_vars: std::collections::HashSet::new(),
+            return_is_string: false,
         };
         fixer.visit_program(&program);
         if fixer.edits.is_empty() {
@@ -804,6 +814,8 @@ pub fn fix_lint_rules(source: &str) -> String {
 struct RuleFixVisitor<'a> {
     source: &'a str,
     edits: Vec<RuleEdit>,
+    dict_vars: std::collections::HashSet<String>,
+    return_is_string: bool,
 }
 
 impl<'a> RuleFixVisitor<'a> {
@@ -812,10 +824,90 @@ impl<'a> RuleFixVisitor<'a> {
     }
 }
 
+fn is_dict_expr(expr: &Expr<'_>, dict_vars: &std::collections::HashSet<String>) -> bool {
+    match &expr.kind {
+        ExprKind::Variable(v) => dict_vars.contains(v.bare_name()),
+        ExprKind::StaticCall { target, method, .. } => {
+            if let ExprKind::Ident(cls) = &target.kind {
+                let clean = cls.name.strip_prefix('\\').unwrap_or(cls.name);
+                return clean == "Arr" && method.name == "dict";
+            }
+            false
+        }
+        ExprKind::Call { callee, .. } => {
+            matches!(&callee.kind, ExprKind::Ident(id) if id.name == "dict")
+        }
+        _ => false,
+    }
+}
+
+fn is_non_null_string_return(return_type: Option<&crate::ast::types::TypeHint<'_>>) -> bool {
+    match return_type {
+        Some(hint) => {
+            !hint.is_nullable()
+                && matches!(
+                    &hint.kind,
+                    crate::ast::types::TypeHintKind::Named(id) if id.name == "string"
+                )
+        }
+        None => false,
+    }
+}
+
 impl<'a, 's> AstVisitor<'s> for RuleFixVisitor<'a> {
     fn visit_stmt(&mut self, stmt: &Stmt<'s>) {
         match &stmt.kind {
+            StmtKind::FunctionDecl(f) => {
+                let prev_ret = self.return_is_string;
+                let prev_dicts = self.dict_vars.clone();
+                self.return_is_string = is_non_null_string_return(f.return_type.as_ref());
+                self.dict_vars.clear();
+                for p in &f.params {
+                    if let Some(ref th) = p.type_hint {
+                        if matches!(th.simple_name(), Some("Dict" | "dict")) {
+                            self.dict_vars.insert(p.name.bare_name().to_string());
+                        }
+                    }
+                }
+                if let Some(ref body) = f.body {
+                    for s in body {
+                        self.visit_stmt(s);
+                    }
+                }
+                self.return_is_string = prev_ret;
+                self.dict_vars = prev_dicts;
+                return;
+            }
+            StmtKind::Return(Some(expr)) if self.return_is_string => {
+                if let ExprKind::ArrayIndex {
+                    array,
+                    index: Some(_),
+                } = &expr.kind
+                {
+                    if is_dict_expr(array, &self.dict_vars) {
+                        let expr_src = self.slice(expr.span.start, expr.span.end);
+                        self.edits.push(RuleEdit {
+                            start: expr.span.start,
+                            end: expr.span.end,
+                            replacement: format!("{expr_src} ?? \"\""),
+                        });
+                        return;
+                    }
+                }
+            }
             StmtKind::Expr(expr) => {
+                if let ExprKind::Assign {
+                    op: AssignOp::Assign,
+                    target,
+                    value,
+                } = &expr.kind
+                {
+                    if let ExprKind::Variable(v) = &target.kind {
+                        if is_dict_expr(value, &self.dict_vars) {
+                            self.dict_vars.insert(v.bare_name().to_string());
+                        }
+                    }
+                }
                 if let ExprKind::Assign {
                     op: AssignOp::Assign,
                     target,

@@ -438,16 +438,16 @@ fn test_rejection_of_prefix_typed_declarations() {
 #[test]
 fn test_advanced_type_hints_nullable_union_intersection() {
     let source = r#"
-        function find($id: int?): User? {}
+        function find($id: ?int): ?User {}
         function process($val: int|float): string|bool {}
         function handle($items: Countable&ArrayAccess): void {}
-        function refParam(&$id: int?): void {}
-        $local: int? = null;
+        function refParam(&$id: ?int): void {}
+        $local: ?int = null;
     "#;
     let program = parse(source).expect("Failed to parse advanced type hints");
     assert_eq!(program.statements.len(), 5);
 
-    // Nullable int? and User?
+    // Nullable ?int and ?User
     if let StmtKind::FunctionDecl(ref f) = program.statements[0].kind {
         assert!(f.params[0].type_hint.as_ref().unwrap().is_nullable());
         assert!(f.return_type.as_ref().unwrap().is_nullable());
@@ -495,20 +495,20 @@ fn test_advanced_type_hints_nullable_union_intersection() {
 }
 
 #[test]
-fn test_prefix_nullable_and_nullable_union_are_rejected() {
-    let prefix = parse("function find(?int $id): void {}").expect_err("prefix ?int");
-    assert!(prefix.to_string().contains("Prefix nullable syntax '?int' is not supported"));
+fn test_postfix_nullable_and_nullable_union_are_rejected() {
+    let prefix = parse("function find(?int $id): void {}").expect_err("prefix ?int $id");
+    assert!(prefix.to_string().contains("Prefix type syntax '?int $id' is not supported"));
 
-    let prefix_colon = parse("function find($id: ?int): void {}").expect_err("prefix ?int colon");
-    assert!(prefix_colon.to_string().contains("Prefix nullable syntax '?int' is not supported"));
+    let postfix_colon = parse("function find($id: int?): void {}").expect_err("postfix int?");
+    assert!(postfix_colon.to_string().contains("Postfix nullable syntax 'int?' is not supported"));
 
-    let union_suffix = parse("function find($id: int?|string): void {}").expect_err("int?|string");
-    assert!(union_suffix.to_string().contains("cannot be combined with '|'"));
+    let union_prefix = parse("function find($id: ?int|string): void {}").expect_err("?int|string");
+    assert!(union_prefix.to_string().contains("cannot be combined with '|'"));
 
-    let union_member = parse("function find($id: string|int?): void {}").expect_err("string|int?");
+    let union_member = parse("function find($id: string|?int): void {}").expect_err("string|?int");
     assert!(union_member.to_string().contains("cannot be combined with '|'"));
 
-    let intersection = parse("function find($id: Countable&Iterator?): void {}").expect_err("Iterator?");
+    let intersection = parse("function find($id: ?Countable&Iterator): void {}").expect_err("?Countable&Iterator");
     assert!(intersection.to_string().contains("cannot be combined with '&'"));
 }
 

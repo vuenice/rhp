@@ -149,7 +149,7 @@ impl<'s> fmt::Display for TypeHint<'s> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
             TypeHintKind::Named(ident) => write!(f, "{}", ident.name),
-            TypeHintKind::Nullable(inner) => write!(f, "{}?", inner),
+            TypeHintKind::Nullable(inner) => write!(f, "?{}", inner),
             TypeHintKind::Union(types) => {
                 let s: Vec<String> = types
                     .iter()

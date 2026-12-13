@@ -162,7 +162,7 @@ mod tests {
         struct UserRow {
             id: int,
             name: string,
-            email: string?,
+            email: ?string,
             tags: list,
             age: int,
         }

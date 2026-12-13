@@ -460,6 +460,50 @@ pub enum TypeErrorKind {
         message: String,
     },
 
+    #[error(
+        "Type Error: Cannot access '{member}' on nullable type '{type_name}'. Narrow it first (e.g. 'if ($x == null)'), use '?->', '??', or 'Debug::expect($x != null, \"reason\")'."
+    )]
+    NullableMemberAccess {
+        type_name: String,
+        member: String,
+    },
+
+    #[error(
+        "Type Error: Cannot implicitly coerce nullable type '{type_name}' in {context}. Handle 'null' explicitly."
+    )]
+    NullCoercionForbidden {
+        type_name: String,
+        context: String,
+    },
+
+    #[error(
+        "Type Error: Non-nullable property '{class_name}::${property_name}' of type '{property_type}' must have a default value or be initialized in '__construct()'."
+    )]
+    UninitializedProperty {
+        class_name: String,
+        property_name: String,
+        property_type: String,
+    },
+
+    #[error(
+        "Type Error: Cannot perform '{op}' on 'mixed' without narrowing first (use 'instanceof', 'is_string()', 'is_int()', etc.)."
+    )]
+    MixedRequiresNarrowing {
+        op: String,
+    },
+
+    #[error("Type Error: Call to undefined method '{method_name}()' on '{class_name}'.")]
+    UndefinedMethod {
+        class_name: String,
+        method_name: String,
+    },
+
+    #[error("Type Error: Call to undefined static method '{class_name}::{method_name}()'.")]
+    UndefinedStaticMethod {
+        class_name: String,
+        method_name: String,
+    },
+
     #[error("TypeError: {message}")]
     Custom {
         message: String,
