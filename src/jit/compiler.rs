@@ -597,3 +597,122 @@ impl JitCompiler {
         self.compile_function(name, chunk)
     }
 }
+
+/// Byte-offset layout of a single primitive field inside a JIT-packed struct.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackedFieldLayout {
+    pub name: String,
+    pub offset: u32,
+    pub size: u32,
+    pub align: u32,
+    pub ty: crate::type_system::types::RhpType,
+}
+
+/// Packed C-ABI-compatible memory layout for structs whose fields are all known primitives.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub struct PackedStructLayout {
+    pub size: u32,
+    pub align: u32,
+    pub fields: Vec<PackedFieldLayout>,
+}
+
+/// Compute a packed byte-offset layout for a `CompiledStruct` if all fields are known primitives
+/// (`int`, `float`, `bool`, `rune`). Returns `None` if any field requires heap/RC storage.
+pub fn compute_packed_struct_layout(s: &crate::ir::CompiledStruct) -> Option<PackedStructLayout> {
+    use crate::type_system::types::RhpType;
+    let mut offset: u32 = 0;
+    let mut max_align: u32 = 1;
+    let mut fields = Vec::with_capacity(s.fields.len());
+
+    for f in &s.fields {
+        let (size, align) = match &f.ty {
+            RhpType::Int | RhpType::Float => (8, 8),
+            RhpType::Rune => (4, 4),
+            RhpType::Bool => (1, 1),
+            _ => return None,
+        };
+        max_align = max_align.max(align);
+        let rem = offset % align;
+        if rem != 0 {
+            offset += align - rem;
+        }
+        fields.push(PackedFieldLayout {
+            name: f.name.clone(),
+            offset,
+            size,
+            align,
+            ty: f.ty.clone(),
+        });
+        offset += size;
+    }
+
+    let rem = offset % max_align;
+    if rem != 0 {
+        offset += max_align - rem;
+    }
+
+    Some(PackedStructLayout {
+        size: offset,
+        align: max_align,
+        fields,
+    })
+}
+
+#[cfg(test)]
+mod struct_layout_tests {
+    use super::*;
+    use crate::ir::{CompiledStruct, CompiledStructField};
+    use crate::lexer::span::Span;
+    use crate::type_system::types::RhpType;
+    use std::collections::HashMap;
+
+    #[test]
+    fn packed_layout_computes_offsets_for_primitives_and_rejects_heap_types() {
+        let prim = CompiledStruct {
+            id: 0,
+            name: "Point".to_string(),
+            fields: vec![
+                CompiledStructField {
+                    name: "flag".to_string(),
+                    ty: RhpType::Bool,
+                    is_optional: false,
+                    slot_index: 0,
+                },
+                CompiledStructField {
+                    name: "x".to_string(),
+                    ty: RhpType::Int,
+                    is_optional: false,
+                    slot_index: 1,
+                },
+                CompiledStructField {
+                    name: "y".to_string(),
+                    ty: RhpType::Float,
+                    is_optional: false,
+                    slot_index: 2,
+                },
+            ],
+            field_indices: HashMap::new(),
+            span: Span::default(),
+        };
+        let layout = compute_packed_struct_layout(&prim).expect("primitive struct should pack");
+        assert_eq!(layout.align, 8);
+        assert_eq!(layout.fields[0].offset, 0);
+        assert_eq!(layout.fields[1].offset, 8);
+        assert_eq!(layout.fields[2].offset, 16);
+        assert_eq!(layout.size, 24);
+
+        let non_prim = CompiledStruct {
+            id: 1,
+            name: "Named".to_string(),
+            fields: vec![CompiledStructField {
+                name: "name".to_string(),
+                ty: RhpType::String,
+                is_optional: false,
+                slot_index: 0,
+            }],
+            field_indices: HashMap::new(),
+            span: Span::default(),
+        };
+        assert!(compute_packed_struct_layout(&non_prim).is_none());
+    }
+}

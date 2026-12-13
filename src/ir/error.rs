@@ -116,6 +116,9 @@ pub enum IrErrorKind {
         trait_a: String,
         trait_b: String,
     },
+
+    #[error("IR Error: {0}")]
+    UnsupportedFeature(String),
 }
 
 /// Unified end-to-end compilation error encompassing Lexing/Parsing, Type Checking, and IR Lowering.

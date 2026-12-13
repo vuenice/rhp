@@ -953,7 +953,25 @@ pub static LEGACY_PHP_FUNCTIONS: &[LegacyPhpFunctionMapping] = &[
         php_name: "json_decode",
         rhp_facade: "Json",
         rhp_method: "decode",
-        rhp_signature: "Json::decode(string $json): mixed",
+        rhp_signature: "Json::decode(string $json, array $options = []): mixed",
+    },
+    LegacyPhpFunctionMapping {
+        php_name: "json_validate",
+        rhp_facade: "Json",
+        rhp_method: "validate",
+        rhp_signature: "Json::validate(string $json): bool",
+    },
+    LegacyPhpFunctionMapping {
+        php_name: "json_last_error",
+        rhp_facade: "Json",
+        rhp_method: "lastError",
+        rhp_signature: "Json::lastError(): int",
+    },
+    LegacyPhpFunctionMapping {
+        php_name: "json_last_error_msg",
+        rhp_facade: "Json",
+        rhp_method: "lastErrorMsg",
+        rhp_signature: "Json::lastErrorMsg(): string",
     },
     LegacyPhpFunctionMapping {
         php_name: "serialize",

@@ -133,6 +133,7 @@ impl FrozenValue {
                     .collect();
                 FrozenValue::HashMap(pairs)
             }
+            PhpValue::Struct(_) => FrozenValue::Null,
             PhpValue::Object(obj) => {
                 let borrowed = obj.borrow();
                 let class_name = borrowed.class_name.clone();

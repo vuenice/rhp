@@ -524,10 +524,8 @@ impl<'s> CombinatorStream<'s> {
                         Box::leak(s.into_boxed_str())
                     };
 
-                    return Ok(Expr::new(
-                        ExprKind::Ident(Ident::new(qualified_name, span)),
-                        span,
-                    ));
+                    let ident = Ident::new(qualified_name, span);
+                    return self.maybe_parse_struct_literal(ident);
                 }
 
                 if name.eq_ignore_ascii_case("__LINE__") {
@@ -611,10 +609,8 @@ impl<'s> CombinatorStream<'s> {
                     ));
                 }
 
-                Ok(Expr::new(
-                    ExprKind::Ident(Ident::new(name, spanned.span)),
-                    spanned.span,
-                ))
+                let ident = Ident::new(name, spanned.span);
+                self.maybe_parse_struct_literal(ident)
             }
             Token::TypeList | Token::TypeDict | Token::TypeSet | Token::TypeHashMap | Token::Echo | Token::Defer | Token::Async => Ok(Expr::new(
                 ExprKind::Ident(Ident::new(spanned.token.as_str(), spanned.span)),
@@ -2168,6 +2164,46 @@ impl<'s> CombinatorStream<'s> {
                 spanned.span,
             ))
         }
+    }
+
+    /// Parse `StructName { field: expr, ... }` when an identifier is followed by `{` and
+    /// either `}` (empty struct literal) or `field: expr`.
+    fn maybe_parse_struct_literal(&mut self, ident: Ident<'s>) -> Result<Expr<'s>, ParseError> {
+        let is_struct_lit = if self.check(&Token::OpenBrace) {
+            let next1 = self.peek_nth(1).map(|t| &t.token);
+            let next2 = self.peek_nth(2).map(|t| &t.token);
+            matches!(next1, Some(Token::CloseBrace))
+                || (matches!(next1, Some(Token::Ident(_))) && matches!(next2, Some(Token::Colon)))
+                || (next1.map_or(false, |t| t.is_keyword()) && matches!(next2, Some(Token::Colon)))
+        } else {
+            false
+        };
+
+        if !is_struct_lit {
+            let span = ident.span;
+            return Ok(Expr::new(ExprKind::Ident(ident), span));
+        }
+
+        self.expect(Token::OpenBrace)?;
+        let fields = self.separated_by(
+            |s| {
+                let field_name = s.expect_ident()?;
+                s.expect(Token::Colon)?;
+                let value = s.parse_expr_lowest()?;
+                Ok((field_name, value))
+            },
+            Token::Comma,
+            &Token::CloseBrace,
+        )?;
+        let close_brace = self.expect(Token::CloseBrace)?;
+        let span = ident.span.merge(close_brace.span);
+        Ok(Expr::new(
+            ExprKind::StructLiteral {
+                name: ident,
+                fields,
+            },
+            span,
+        ))
     }
 }
 

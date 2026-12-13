@@ -3,8 +3,8 @@ use crate::ast::{
     stmt::{
         Attribute, CatchClause, ClassConstDecl, ClassDecl, ClassMember, ClassMemberKind, ConstDecl,
         ElseIfBranch, EnumCase, EnumDecl, FunctionDecl, InterfaceDecl, MethodDecl, PropertyDecl,
-        Stmt, StmtKind, SwitchCase, TraitAdaptation, TraitAlias, TraitDecl, TraitInsteadOf,
-        TraitUseDecl, UseImport,
+        Stmt, StmtKind, StructDecl, StructField, SwitchCase, TraitAdaptation, TraitAlias, TraitDecl,
+        TraitInsteadOf, TraitUseDecl, UseImport,
     },
     types::{ClassModifiers, Ident, Visibility},
 };
@@ -990,7 +990,8 @@ impl<'s> CombinatorStream<'s> {
                 | Token::Shared
                 | Token::Interface
                 | Token::Trait
-                | Token::Enum,
+                | Token::Enum
+                | Token::Struct,
             ) => true,
             Some(Token::Static) => {
                 matches!(
@@ -1065,13 +1066,23 @@ impl<'s> CombinatorStream<'s> {
             ));
         }
 
-        if let Some(c) = contract {
-            return Err(ParseError::new(
-                ParseErrorKind::Custom {
-                    message: "Function contract (`#param`, `#returns`, `#throws`) must be immediately followed by a function or method declaration.".to_string(),
-                },
-                c.span,
-            ));
+        if let Some(ref c) = contract {
+            if c.props().is_empty() {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Function contract (`#param`, `#returns`, `#throws`) must be immediately followed by a function or method declaration.".to_string(),
+                    },
+                    c.span,
+                ));
+            }
+            if !self.check(&Token::Struct) && !self.check(&Token::Class) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Property contract (`#prop`) must be immediately followed by a struct or class declaration.".to_string(),
+                    },
+                    c.span,
+                ));
+            }
         }
 
         // Class Modifiers (can appear in any combination: `static class`, `final readonly class`, `shared class`, etc.)
@@ -1318,9 +1329,107 @@ impl<'s> CombinatorStream<'s> {
             ));
         }
 
+        // Struct declaration
+        if self.matches(&Token::Struct) {
+            if is_abstract || is_final || is_readonly || is_static_mod || is_shared || is_async {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "struct cannot have behavior, use class.".to_string(),
+                    },
+                    start_span,
+                ));
+            }
+            let name = self.expect_ident()?;
+            if self.check(&Token::Extends) || self.check(&Token::Implements) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "struct cannot have behavior, use class.".to_string(),
+                    },
+                    self.current_span(),
+                ));
+            }
+            self.expect(Token::OpenBrace)?;
+            let mut fields = Vec::new();
+            while !self.check(&Token::CloseBrace) && !self.is_eof() {
+                self.skip_doc_comments();
+                if self.check(&Token::CloseBrace) {
+                    break;
+                }
+                let field_start = self.current_span();
+                let field_attrs = self.parse_attributes()?;
+                if matches!(
+                    self.peek().map(|t| &t.token),
+                    Some(
+                        Token::Function
+                            | Token::Fn
+                            | Token::Public
+                            | Token::Protected
+                            | Token::Private
+                            | Token::Static
+                            | Token::Const
+                            | Token::Use
+                            | Token::Readonly
+                            | Token::Shared
+                            | Token::Abstract
+                            | Token::Final
+                    )
+                ) {
+                    return Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: "struct cannot have behavior, use class.".to_string(),
+                        },
+                        self.current_span(),
+                    ));
+                }
+                let field_name = self.expect_ident()?;
+                if !self.matches(&Token::Colon) {
+                    return Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: format!(
+                                "struct field '{}' requires a type annotation (e.g. '{}: int').",
+                                field_name.name, field_name.name
+                            ),
+                        },
+                        field_name.span,
+                    ));
+                }
+                let type_hint = self.parse_type_hint()?;
+                if self.check(&Token::Assign) {
+                    return Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: "struct fields cannot have default values in v1.".to_string(),
+                        },
+                        self.current_span(),
+                    ));
+                }
+                let field_span = field_start.merge(type_hint.span);
+                fields.push(StructField {
+                    span: field_span,
+                    attributes: field_attrs,
+                    name: field_name,
+                    type_hint,
+                });
+                if !self.matches(&Token::Comma) && !self.check(&Token::CloseBrace) {
+                    self.expect(Token::Comma)?;
+                }
+            }
+            let close_brace = self.expect(Token::CloseBrace)?;
+            let span = start_span.merge(close_brace.span);
+            return Ok(Stmt::new(
+                StmtKind::StructDecl(StructDecl {
+                    span,
+                    attributes,
+                    contract,
+                    name,
+                    fields,
+                }),
+                span,
+            ));
+        }
+
         Err(ParseError::new(
             ParseErrorKind::UnexpectedToken {
-                expected: "declaration (function, class, interface, trait, enum)".to_string(),
+                expected: "declaration (function, class, interface, trait, enum, struct)".to_string(),
                 found: self.peek().map(|t| t.token.as_str()).unwrap_or("EOF").to_string(),
             },
             start_span,
