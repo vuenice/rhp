@@ -623,7 +623,7 @@ mod struct_vm_tests {
     #[test]
     fn struct_literal_cow_equality_and_typed_array() {
         let src = r#"
-        struct Point { x: int, y: int, label: string? }
+        struct Point { x: int, y: int, label: ?string }
         $p1 = Point { x: 10, y: 20 };
         $p2: Point = ['x' => 10, 'y' => 20, 'label' => null];
         $p3 = $p1->with('x' => 99);
@@ -683,7 +683,7 @@ mod struct_vm_tests {
     fn struct_from_json_error_paths_and_strict_mode() {
         let src = r#"
         #prop tags: list<string>
-        struct Row { id: int, tags: list, opt: string? }
+        struct Row { id: int, tags: list, opt: ?string }
         $path1 = "";
         try {
             $r = Row::fromJson('{"id": 1, "tags": ["a", "b", 123]}');

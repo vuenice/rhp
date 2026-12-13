@@ -25,7 +25,7 @@ fn test_model_builder_forwarding_and_late_static_binding() {
         }
 
         class Model {
-            public static function __forward(): object {
+            public static function __forwardTo(): object {
                 return new Builder(static::class);
             }
         }
@@ -60,7 +60,7 @@ fn test_evaluation_order_factory_runs_before_arguments() {
         }
 
         class Model {
-            public static function __forward(): object {
+            public static function __forwardTo(): object {
                 Tracker::$order = Tracker::$order + 'forward;';
                 return new Builder();
             }
@@ -92,7 +92,7 @@ fn test_real_static_method_precedence_over_forwarding() {
         }
 
         class Model {
-            public static function __forward(): object {
+            public static function __forwardTo(): object {
                 return new Builder();
             }
 
@@ -121,7 +121,7 @@ fn test_typo_diagnostics_compile_time_rewrite() {
         }
 
         class Model {
-            public static function __forward(): object {
+            public static function __forwardTo(): object {
                 return new Builder();
             }
         }
@@ -136,7 +136,7 @@ fn test_typo_diagnostics_compile_time_rewrite() {
         Err(ExecutionError::Runtime(err)) => {
             let msg = err.kind.to_string();
             assert!(
-                msg.contains("Call to undefined method 'wher' on 'Builder', reached via 'User::__forward()'"),
+                msg.contains("Call to undefined method 'wher' on 'Builder', reached via 'User::__forwardTo()'"),
                 "Expected forwarded method error, got: {}",
                 msg
             );
@@ -155,7 +155,7 @@ fn test_typo_diagnostics_dynamic_call() {
         }
 
         class Model {
-            public static function __forward(): object {
+            public static function __forwardTo(): object {
                 return new Builder();
             }
         }
@@ -171,7 +171,7 @@ fn test_typo_diagnostics_dynamic_call() {
         Err(ExecutionError::Runtime(err)) => {
             let msg = err.kind.to_string();
             assert!(
-                msg.contains("Call to undefined method 'wher' on 'Builder', reached via 'User::__forward()'"),
+                msg.contains("Call to undefined method 'wher' on 'Builder', reached via 'User::__forwardTo()'"),
                 "Expected forwarded method error, got: {}",
                 msg
             );
@@ -194,7 +194,7 @@ fn test_dynamic_class_static_forwarding() {
         }
 
         class Model {
-            public static function __forward(): object {
+            public static function __forwardTo(): object {
                 return new Builder(static::class);
             }
         }
@@ -220,7 +220,7 @@ fn test_facade_pattern_with_forward() {
         }
 
         class Cache {
-            public static function __forward(): object {
+            public static function __forwardTo(): object {
                 return new CacheStore();
             }
         }
@@ -234,21 +234,56 @@ fn test_facade_pattern_with_forward() {
 }
 
 #[test]
-fn test_call_static_fallback_when_no_forward_hook() {
+fn test_undefined_static_call_returns_compile_error() {
     let source = r#"
         class LegacyProxy {
             public static function __callStatic($method: string, $args: array): string {
-                $argCount = count($args);
-                return "intercepted {$method} with {$argCount} args";
+                return "intercepted";
             }
         }
 
         $res = LegacyProxy::customCall(1, 2, 3);
     "#;
 
-    let (vm, _) = run_source_with_vm(source).expect("Execution should succeed");
+    let res = run_source(source);
+    match res {
+        Err(ExecutionError::Compilation(err)) => {
+            let msg = err.to_string();
+            assert!(
+                msg.contains("Call to undefined static method 'LegacyProxy::customCall()'"),
+                "Expected undefined static method compile error, got: {}",
+                msg
+            );
+        }
+        other => panic!("Expected Compilation error for undefined static call, got: {:?}", other),
+    }
+}
 
-    assert_eq!(vm.get_main_variable("$res"), Some(&PhpValue::string("intercepted customCall with 3 args")));
+#[test]
+fn test_undefined_instance_method_returns_compile_error() {
+    let source = r#"
+        class User {
+            public function greet(): string {
+                return "hi";
+            }
+        }
+
+        $u = new User();
+        $res = $u->missingMethod();
+    "#;
+
+    let res = run_source(source);
+    match res {
+        Err(ExecutionError::Compilation(err)) => {
+            let msg = err.to_string();
+            assert!(
+                msg.contains("Call to undefined method 'missingMethod()' on 'User'"),
+                "Expected undefined method compile error, got: {}",
+                msg
+            );
+        }
+        other => panic!("Expected Compilation error for undefined instance method, got: {:?}", other),
+    }
 }
 
 #[test]
@@ -261,10 +296,10 @@ fn test_subclass_override_forward() {
             public function run(): string { return 'builder B'; }
         }
         class Model {
-            public static function __forward(): object { return new BuilderA(); }
+            public static function __forwardTo(): object { return new BuilderA(); }
         }
         class SubModel extends Model {
-            public static function __forward(): object { return new BuilderB(); }
+            public static function __forwardTo(): object { return new BuilderB(); }
         }
 
         $a = Model::run();

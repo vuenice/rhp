@@ -54,9 +54,8 @@ pub struct ClassInfo {
 
     // Resolved at link time (flattened)
     pub vtable: HashMap<Arc<str>, MethodId>,   // name -> final method incl. inherited and traits
-    pub static_forward: Option<MethodId>,       // reserved class static forwarder (__forward)
+    pub static_forward: Option<MethodId>,       // reserved class static forwarder (__forwardTo)
     pub call_slot: Option<MethodId>,            // reserved instance dynamic forwarder (__call)
-    pub call_static_slot: Option<MethodId>,     // reserved static dynamic forwarder (__callStatic)
     pub constructor_slot: Option<MethodId>,     // resolved constructor (__construct)
     pub is_escaped: bool,                       // marked true when class escapes compile-time known direct calls (e.g. ::class)
     pub method_slots: Vec<MethodId>,            // dense slot-indexed vtable for O(1) array dispatch
@@ -93,7 +92,6 @@ impl ClassInfo {
             vtable: HashMap::new(),
             static_forward: None,
             call_slot: None,
-            call_static_slot: None,
             constructor_slot: None,
             is_escaped: false,
             method_slots: Vec::new(),
@@ -298,7 +296,6 @@ impl ClassTable {
         self.classes[idx].ancestors = ancestors;
         self.classes[idx].ancestor_names = ancestor_names;
         self.classes[idx].call_slot = vtable.get("__call").copied();
-        self.classes[idx].call_static_slot = vtable.get("__callStatic").copied();
         self.classes[idx].constructor_slot = vtable.get("__construct").copied();
         let mut method_slots = Vec::with_capacity(vtable.len());
         let mut method_indices = HashMap::with_capacity(vtable.len());
@@ -346,11 +343,10 @@ impl ClassTable {
 
         self.classes[idx].ancestors = ancestors;
         self.classes[idx].ancestor_names = ancestor_names;
-        if let Some(&mid) = vtable.get("__forward") {
+        if let Some(&mid) = vtable.get("__forwardTo") {
             self.classes[idx].static_forward = Some(mid);
         }
         self.classes[idx].call_slot = vtable.get("__call").copied();
-        self.classes[idx].call_static_slot = vtable.get("__callStatic").copied();
         self.classes[idx].constructor_slot = vtable.get("__construct").copied();
         let mut method_slots = Vec::with_capacity(vtable.len());
         let mut method_indices = HashMap::with_capacity(vtable.len());
@@ -688,12 +684,11 @@ impl ClassTable {
             }
         }
 
-        if let Some(&mid) = vtable.get("__forward") {
+        if let Some(&mid) = vtable.get("__forwardTo") {
             static_forward = Some(mid);
         }
         self.classes[idx].static_forward = static_forward;
         self.classes[idx].call_slot = vtable.get("__call").copied();
-        self.classes[idx].call_static_slot = vtable.get("__callStatic").copied();
         self.classes[idx].constructor_slot = vtable.get("__construct").copied();
         let mut method_slots = Vec::with_capacity(vtable.len());
         let mut method_indices = HashMap::with_capacity(vtable.len());

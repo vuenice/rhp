@@ -352,9 +352,9 @@ $$\text{Class's Own Methods} > \text{Trait Methods} > \text{Parent Methods}$$
 
 1. **Ancestor Set Computation:** Each class computes a transitive `ancestors: HashSet<ClassId>` set representing its complete inheritance chain, implemented interfaces, and nested traits.
 2. **Dense Slot Table Generation:** Rather than relying on slow string lookups at runtime, methods in flattened vtables are indexed into dense slot arrays (`method_slots: Vec<MethodId>` and `method_indices: HashMap<Arc<str>, usize>`).
-3. **Magic Slot Caching:** Dedicated slots are cached directly on `ClassInfo`:
+3. **Object Hook Slot Caching:** Dedicated slots are cached directly on `ClassInfo`:
    * `call_slot: Option<MethodId>` for dynamic instance method invocation (`__call`).
-   * `call_static_slot: Option<MethodId>` for dynamic static method invocation (`__callStatic`).
+   * `static_forward: Option<MethodId>` for static method forwarding (`__forwardTo`).
    * `constructor_slot: Option<MethodId>` for fast zero-overhead instantiation (`__construct`).
 
 ### 7.2 Whole-Program Class Hierarchy Analysis (CHA) & VM Table Reduction

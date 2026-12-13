@@ -910,7 +910,7 @@ When variables or function parameters are declared without explicit types, the i
 - **Classes, Interfaces, Traits, Enums:** Normalized to `PascalCase` (`class order_item` $\rightarrow$ `class OrderItem`).
   - All references are updated atomically: `new`, `extends`, `implements`, `use`, `instanceof`, `catch`, return types, parameter types, and static method calls (`OrderItem::create()`).
 - **Functions & Methods:** Normalized to `camelCase` (`function calculate_total()` $\rightarrow$ `function calculateTotal()`).
-  - **Magic Methods Preserved:** Any method starting with `__` (e.g. `__construct`, `__destruct`, `__toString`) is preserved unchanged.
+  - **Object Hooks Preserved:** Any object hook starting with `__` (e.g. `__construct`, `__destruct`, `__toString`, `__forwardTo`) is preserved unchanged.
   - **Test Function Exception:** Any function or method whose name begins with `test` (case-insensitive) is normalized to `snake_case` (`function testUserLogin()` $\rightarrow$ `function test_user_login()`).
 - **`--no-case-change` Option:** Disables identifier casing normalization while leaving formatting, autotyping, and typechecking fully operational.
 

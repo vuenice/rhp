@@ -496,9 +496,6 @@ pub fn migrate_source_with_options_and_context(
     param_type_count += p_type_count;
     current = after_params;
 
-    // Step 4.6: Rewrite prefix nullable types (?int -> int?, ?User -> User?)
-    current = rewrite_postfix_nullable(&current);
-
     // Step 5: Detect non-UTF-8 strings and update function parameters receiving them to 'byte'
     let (after_bytes, byte_param_count) = upgrade_binary_string_arguments(&current);
     current = after_bytes;
@@ -1282,9 +1279,6 @@ pub fn migrate_project_in_stages(
         let (after_params, p_type_count) = migrate_php_parameter_and_property_types(&item.current_content);
         item.param_type_count += p_type_count;
         item.current_content = after_params;
-
-        // Postfix nullable (?int -> int?)
-        item.current_content = rewrite_postfix_nullable(&item.current_content);
 
         // NOTE: Return type `:` -> `->` migration belongs right here (after parameter & nullable
         // rewrites, and before AST-based `fix_parameter_order_detailed` and
@@ -7498,9 +7492,7 @@ fn migrate_single_parameter(
         let var_slice = &source[var_start..var_end];
 
         let replacement = if type_slice == "?" {
-            format!("{var_slice}: mixed?")
-        } else if let Some(stripped) = type_slice.strip_prefix('?') {
-            format!("{var_slice}: {stripped}?")
+            format!("{var_slice}: mixed")
         } else {
             format!("{var_slice}: {type_slice}")
         };
@@ -7564,9 +7556,7 @@ fn collect_property_edits(
         let var_slice = &source[var_start..var_end];
 
         let replacement = if type_slice == "?" {
-            format!("{var_slice}: mixed?")
-        } else if let Some(stripped) = type_slice.strip_prefix('?') {
-            format!("{var_slice}: {stripped}?")
+            format!("{var_slice}: mixed")
         } else {
             format!("{var_slice}: {type_slice}")
         };

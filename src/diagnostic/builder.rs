@@ -721,6 +721,12 @@ pub fn type_error_to_code_and_message(kind: &TypeErrorKind) -> (String, String) 
         TypeErrorKind::VoidAssignment { .. } => "RHP0232",
         TypeErrorKind::DynamicCallForbidden | TypeErrorKind::StringCallbackForbidden { .. } => "RHP0100",
         TypeErrorKind::ContractViolation { .. } => "RHP0101",
+        TypeErrorKind::NullableMemberAccess { .. } => "RHP0233",
+        TypeErrorKind::NullCoercionForbidden { .. } => "RHP0234",
+        TypeErrorKind::UninitializedProperty { .. } => "RHP0235",
+        TypeErrorKind::MixedRequiresNarrowing { .. } => "RHP0236",
+        TypeErrorKind::UndefinedMethod { .. } => "RHP0237",
+        TypeErrorKind::UndefinedStaticMethod { .. } => "RHP0238",
         TypeErrorKind::Custom { .. } => "RHP0100",
     };
 
