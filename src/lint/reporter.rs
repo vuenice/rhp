@@ -200,6 +200,13 @@ impl Issue {
         if let Some(cat) = self.category {
             let _ = writeln!(out, "  = note: Category: {}", cat.as_str());
         }
+        if !self.code.is_empty() {
+            let _ = writeln!(
+                out,
+                "  = note: For more info on this error visit https://vuenice.github.io/rhp/lint_errors/{}.md",
+                self.code
+            );
+        }
         out
     }
 }
@@ -210,6 +217,7 @@ pub struct LintReport {
     pub files_scanned: usize,
     pub files_modified: usize,
     pub issues: Vec<Issue>,
+    pub stream_errors: usize,
 }
 
 impl LintReport {
@@ -230,6 +238,7 @@ impl LintReport {
             .iter()
             .filter(|i| i.level == IssueLevel::Error)
             .count()
+            .max(self.stream_errors)
     }
 
     pub fn warnings_count(&self) -> usize {

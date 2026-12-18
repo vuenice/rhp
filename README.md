@@ -11,7 +11,9 @@
   <a href="https://github.com/vuenice/rhp/blob/main/LICENSE"><img src="https://img.shields.io/badge/license-MIT-blue.svg" alt="License"></a>
 </p>
 
-> 📖 **Official Documentation:** Visit [**https://vuenice.github.io/rhp/**](https://vuenice.github.io/rhp/) for comprehensive guides, tutorials, syntax reference, and architecture deep dives.
+> 🤖 **AI Agents:** Refer to [**`llms.txt`**](https://vuenice.github.io/rhp/llms.txt) (or [**`llms-full.txt`**](https://vuenice.github.io/rhp/llms-full.txt) for the full docs in one file), [**Lint & Diagnostic Errors** (`/lint_errors/<CODE>.md`)](https://vuenice.github.io/rhp/lint_errors/index.md), and the [**Migration Guide** (`/docs/tooling/migrate.md`)](https://vuenice.github.io/rhp/docs/tooling/migrate.md).
+>
+> 📖 **Humans:** Check out the [**Main Website**](https://vuenice.github.io/rhp/), [**Documentation**](https://vuenice.github.io/rhp/docs/getting-started/installation), [**Playground Tool**](https://vuenice.github.io/rhp/docs/tooling/playground), or [**Deterministic PHP → RHP Migration Tool (`rhp migrate`)**](https://vuenice.github.io/rhp/docs/tooling/migrate) to migrate from PHP to RHP deterministically using fewer AI tokens.
 
 ---
 
