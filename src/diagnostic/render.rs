@@ -129,5 +129,13 @@ pub fn render_human(d: &Diagnostic) -> String {
         let _ = writeln!(out, "help: {}", sug.message);
     }
 
+    if !d.code.is_empty() {
+        let _ = writeln!(
+            out,
+            "note: for more info on this error visit https://vuenice.github.io/rhp/lint_errors/{}.md",
+            d.code
+        );
+    }
+
     out
 }

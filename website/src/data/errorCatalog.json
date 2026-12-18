@@ -1,0 +1,927 @@
+{
+  "generatedAt": "2026-12-18T17:48:00.104Z",
+  "diagnostics": [
+    {
+      "code": "RHP0001",
+      "kind": "diagnostic",
+      "category": "Lexer",
+      "title": "Unexpected character",
+      "summary": "An unrecognized or invalid character was encountered by the scanner.",
+      "explanation": "The lexer found a character or byte sequence that does not form any valid token in the RHP grammar.",
+      "example": "$foo = `invalid`;",
+      "fix": "Replace or remove the invalid character with valid RHP syntax."
+    },
+    {
+      "code": "RHP0002",
+      "kind": "diagnostic",
+      "category": "Lexer",
+      "title": "Unclosed string literal",
+      "summary": "A string literal was opened but not closed before the end of input or newline.",
+      "explanation": "Strings opened with single quotes `'` or double quotes `\"` must be terminated with a matching quote.",
+      "example": "$str = \"hello world;",
+      "fix": "Add the missing closing quote to terminate the string literal."
+    },
+    {
+      "code": "RHP0003",
+      "kind": "diagnostic",
+      "category": "Lexer",
+      "title": "Invalid numeric literal",
+      "summary": "A numeric literal is malformed or out of representable bounds.",
+      "explanation": "Floating-point numbers and integer literals must conform to standard numeric formats.",
+      "example": "$num = 12.34.56;",
+      "fix": "Ensure the number has only a single decimal point and valid digits."
+    },
+    {
+      "code": "RHP0101",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Unexpected end of file",
+      "summary": "The parser reached the end of the input stream unexpectedly.",
+      "explanation": "The source file terminated while a statement, block, or expression was still open.",
+      "example": "fn add($a, $b) {\n    return $a + $b",
+      "fix": "Ensure all opening braces, parentheses, and statements are properly closed."
+    },
+    {
+      "code": "RHP0102",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Unexpected token",
+      "summary": "The parser encountered a token that does not fit the grammar at this position.",
+      "explanation": "A token was encountered where another grammar construct (e.g. an expression, identifier, or delimiter) was expected.\n\nCommon Causes:\n- Trailing comma in an expression or call list where not permitted.\n- Misplaced punctuation or operator.\n- Incomplete expressions.",
+      "example": "fn total($a, $b) {\n    return add($a, );\n}",
+      "fix": "Remove the unexpected token, or provide the missing expression or identifier:\nfn total($a, $b) {\n    return add($a, $b);\n}"
+    },
+    {
+      "code": "RHP0103",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Unclosed delimiter",
+      "summary": "An opening delimiter ('(', '{', '[') was not matched with a closing delimiter.",
+      "explanation": "Every opening parenthesis, bracket, or brace must have a corresponding closing delimiter within the same scope.",
+      "example": "$items = [1, 2, 3;",
+      "fix": "Add the matching closing delimiter (e.g. ']', ')', or '}')."
+    },
+    {
+      "code": "RHP0104",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Missing statement terminator",
+      "summary": "A statement is missing its terminating semicolon ';'.",
+      "explanation": "Statements in RHP must be terminated with a semicolon, except for block structures.",
+      "example": "$x = 42\n$y = 10;",
+      "fix": "Add a semicolon ';' to terminate the statement."
+    },
+    {
+      "code": "RHP0105",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Invalid assignment target",
+      "summary": "The left-hand side of an assignment is not a writable lvalue.",
+      "explanation": "Assignments require a valid variable, array element, or object property as their target.",
+      "example": "1 + 2 = $x;",
+      "fix": "Assign values only to variables or assignable object/array properties."
+    },
+    {
+      "code": "RHP0106",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Syntax error",
+      "summary": "General syntactic error violating RHP grammar rules.",
+      "explanation": "The syntax used does not match any valid syntactic construct in the language specification.",
+      "example": null,
+      "fix": "Review the surrounding syntax against language specification."
+    },
+    {
+      "code": "RHP0110",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Static facade instantiation forbidden",
+      "summary": "Static facade classes (such as Arr, Str, Sys) cannot be instantiated.",
+      "explanation": "Facades provide high-performance static utility methods and cannot be instantiated with 'new'.",
+      "example": "$arr = new Arr();",
+      "fix": "Call static methods directly, e.g. 'Arr::list(...)' or 'Arr::dict(...)', instead of using 'new'."
+    },
+    {
+      "code": "RHP0111",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Static facade inheritance forbidden",
+      "summary": "Static facade classes cannot be extended via inheritance.",
+      "explanation": "Static facades are sealed intrinsic utilities. Use facade macro registration (e.g. 'Arr::macro(...)') to add methods dynamically.",
+      "example": "class MyArr extends Arr {}",
+      "fix": "Use macro extension, e.g. 'Arr::macro(\"custom\", fn(...) => ...)', or define a separate helper class."
+    },
+    {
+      "code": "RHP0112",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Invalid facade macro registration",
+      "summary": "A macro registered on a static facade is invalid.",
+      "explanation": "Macros must specify a valid method name and a callable closure.",
+      "example": null,
+      "fix": "Ensure the macro name is an identifier and the handler is a valid callable."
+    },
+    {
+      "code": "RHP0113",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Shared class instantiation forbidden",
+      "summary": "Shared classes cannot be instantiated with 'new'.",
+      "explanation": "Shared instances are created by the container at boot. Direct instantiation leads to duplicate stateful primitives (such as Atomic or Pool counters).",
+      "example": "$pool = new DatabasePool();",
+      "fix": "Resolve shared instances from the container at boot or inject them as dependencies."
+    },
+    {
+      "code": "RHP0114",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Shared class deep immutability violation",
+      "summary": "Shared classes cannot have mutable properties or inherit mutable state.",
+      "explanation": "Shared classes cross request boundaries and must enforce deep immutability. All properties (including inherited ones) must be readonly, and closures cannot capture request-scoped state.",
+      "example": "shared class AppConfig { public string $env; }",
+      "fix": "Mark all properties as 'readonly' and avoid capturing closures or mutable statics."
+    },
+    {
+      "code": "RHP0115",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Non-shared extends shared forbidden",
+      "summary": "A non-shared class cannot inherit from a shared class.",
+      "explanation": "Shared classes enforce boundary semantics that cannot be sub-classed by non-shared classes.",
+      "example": "class User extends SharedBase {}",
+      "fix": "Mark the child class as shared or use composition instead of inheritance."
+    },
+    {
+      "code": "RHP0116",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Unsupported comparison operator",
+      "summary": "The operator '===' or '!==' is not supported in RHP.",
+      "explanation": "RHP uses '==' and '!=' for strict type-safe equality. Run 'rhp lint' to automatically convert '===' to '==' and '!==' to '!='.",
+      "example": "if ($a === $b) {}",
+      "fix": "Use '==' or '!=' instead, or run 'rhp lint'."
+    },
+    {
+      "code": "RHP0117",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Bare variable isset() forbidden",
+      "summary": "isset() cannot be used on a bare variable.",
+      "explanation": "In RHP, undefined variables are compile errors. isset() is restricted to array elements, property access, and nullable expressions. To test if a nullable variable has a value, use '!= null'.",
+      "example": "if (isset($x)) {}",
+      "fix": "Check array index 'isset($arr[\"key\"])', property 'isset($obj->prop)', or use '$x != null'."
+    },
+    {
+      "code": "RHP0118",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Cannot unset object",
+      "summary": "Removing an object instance with unset() is forbidden.",
+      "explanation": "RHP manages object lifetimes deterministically. Removing an object via unset() is not allowed. Objects are dropped when their scope ends or references fall out of scope.",
+      "example": "unset($user);",
+      "fix": "Let the object fall out of scope or assign null to a nullable reference."
+    },
+    {
+      "code": "RHP0119",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Invalid unset target",
+      "summary": "unset() can only be called on variables or array/map elements.",
+      "explanation": "unset() removes variables from memory or keys from collections ($arr['key']). It cannot be called on complex expressions or literals.",
+      "example": "unset(123);",
+      "fix": "Pass a variable or an array/map element ($arr['key']) to unset()."
+    },
+    {
+      "code": "RHP0120",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Dynamic file inclusion forbidden",
+      "summary": "Dynamic 'include', 'require', 'include_once', and 'require_once' are not supported in RHP.",
+      "explanation": "RHP requires all program symbols to be statically known at compile time for whole-program type checking and standalone binary compilation ('rhp run build'). Runtime-loaded source files undermine type checking and inject untyped variables into caller scopes. Use static 'import' or 'use' with literal paths or namespaces.",
+      "example": "require $path;\nrequire_once __DIR__ . '/vendor/autoload.php';",
+      "fix": "Use static 'import \"./path.rhp\";' or 'use App\\Namespace\\Class;' with literal paths or namespaces. Package autoloading is resolved at build time."
+    },
+    {
+      "code": "RHP0121",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Directive statements forbidden",
+      "summary": "The 'declare(...)' directive is not supported in RHP.",
+      "explanation": "RHP enforces strict typing universally across all compilation units and relies on Tokio async fibers and OpenTelemetry instead of opcode ticks. Run 'rhp migrate' to automatically remove declare() directives.",
+      "example": "declare(strict_types=1);\ndeclare(ticks=1);",
+      "fix": "Remove declare(...) statements or run 'rhp migrate' to strip them automatically."
+    },
+    {
+      "code": "RHP0123",
+      "kind": "diagnostic",
+      "category": "Parser & Syntax",
+      "title": "Method call on a direct literal",
+      "summary": "The arrow operator cannot be used on a string, number, bytes, or array literal, or on array().",
+      "explanation": "Fluent methods chain from a variable or a typed constructor. Bare literals and array() are not receivers. Use string(), byte(), int(), float(), list(), dict(), set(), or hashMap().",
+      "example": "\"hello\"->trim();\n[1, 2, 3]->map(fn($n) => $n);",
+      "fix": "Wrap the value in a typed constructor:\nstring(\"hello\")->trim();\nlist([1, 2, 3])->map(fn($n) => $n);"
+    },
+    {
+      "code": "RHP0201",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Missing parameter type annotation",
+      "summary": "Function or method parameters across module boundaries must declare explicit types.",
+      "explanation": "RHP enforces explicit types on public functions, methods, and interface signatures across boundaries to guarantee zero-cost runtime contracts.",
+      "example": "function greet($name) {\n    return \"Hello, \" . $name;\n}",
+      "fix": "Add an explicit type hint to each parameter:\nfunction greet(string $name): string {\n    return \"Hello, \" . $name;\n}"
+    },
+    {
+      "code": "RHP0202",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Missing return type annotation",
+      "summary": "Function or method declarations across module boundaries must declare explicit return types.",
+      "explanation": "RHP requires explicit return type annotations on boundary functions to guarantee strict contract enforcement and enable Cranelift JIT optimizations.",
+      "example": "function add(int $a, int $b) {\n    return $a + $b;\n}",
+      "fix": "Add an explicit return type hint, e.g. ': int':\nfunction add(int $a, int $b): int {\n    return $a + $b;\n}\nA function that returns nothing omits the return type."
+    },
+    {
+      "code": "RHP0203",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Return type mismatch",
+      "summary": "The returned value does not match the declared return type hint.",
+      "explanation": "A return expression produced a value of an incompatible type with the declared function or method return signature.",
+      "example": "function count(): int {\n    return \"invalid\";\n}",
+      "fix": "Return a value matching the declared return type, or update the return type signature."
+    },
+    {
+      "code": "RHP0204",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Argument type mismatch",
+      "summary": "An argument passed to a function or method is incompatible with the parameter type hint.",
+      "explanation": "The caller passed a value whose type does not conform to the function signature contract.",
+      "example": "function display(string $msg): void {}\ndisplay(123);",
+      "fix": "Pass an argument matching the expected parameter type, or cast explicitly if intended."
+    },
+    {
+      "code": "RHP0205",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Argument count mismatch (arity mismatch)",
+      "summary": "A callable received too few or too many arguments.",
+      "explanation": "The number of provided positional arguments is outside the [min_args, max_args] range accepted by the function.",
+      "example": "function sum(int $a, int $b): int { return $a + $b; }\nsum(1);",
+      "fix": "Provide all required arguments according to the function's declaration."
+    },
+    {
+      "code": "RHP0206",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Unknown named argument",
+      "summary": "A named argument does not match any parameter of the function.",
+      "explanation": "Named calls use a string label and `=>`, for example `'ssl' => true`. The label must be the parameter name without `$`. Every argument in that call must be named. Optional parameters are skipped by leaving their name out.",
+      "example": "function connect($host: string, $port: int = 8080): string { return $host; }\nconnect('hostname' => 'localhost');",
+      "fix": "Use the parameter's bare name: `connect('host' => 'localhost')`, or pass the arguments positionally."
+    },
+    {
+      "code": "RHP0207",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Variable type mismatch",
+      "summary": "Cannot assign a value of an incompatible type to a statically typed variable.",
+      "explanation": "Variables declared with explicit type hints lock their type and reject incompatible reassignment.",
+      "example": "int $count = 10;\n$count = \"hello\";",
+      "fix": "Assign only values that conform to the variable's declared type, or use 'mixed'."
+    },
+    {
+      "code": "RHP0208",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Parameter default type mismatch",
+      "summary": "The default value expression for a parameter is incompatible with its declared type hint.",
+      "explanation": "Default parameter values must be assignable to the parameter's explicit type annotation.",
+      "example": "function render(string $tag = 123): void {}",
+      "fix": "Provide a default value that matches the parameter type hint."
+    },
+    {
+      "code": "RHP0209",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Property default type mismatch",
+      "summary": "The default value assigned to a class property is incompatible with its declared type.",
+      "explanation": "Class property initializers must evaluate to a type compatible with the property's explicit type hint.",
+      "example": "class User {\n    public int $age = \"none\";\n}",
+      "fix": "Ensure property initializers match the declared property type."
+    },
+    {
+      "code": "RHP0210",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Property assignment type mismatch",
+      "summary": "Cannot assign an incompatible value to a typed property.",
+      "explanation": "Assigning to a typed property requires a value compatible with the property's declared type.",
+      "example": "$user->age = \"old\";",
+      "fix": "Assign values compatible with the declared property type."
+    },
+    {
+      "code": "RHP0211",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Readonly property mutation forbidden",
+      "summary": "Readonly properties cannot be modified outside of the constructor.",
+      "explanation": "Properties marked 'readonly' are immutable once initialized and can only be assigned in '__construct'.",
+      "example": "$user->id = 99; // id is readonly",
+      "fix": "Assign readonly properties only within the class's '__construct' method."
+    },
+    {
+      "code": "RHP0212",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Void function returned value",
+      "summary": "Functions declared with 'void' return type cannot return a value.",
+      "explanation": "A 'void' function must only return without an expression (e.g. 'return;').",
+      "example": "function logMessage(): void {\n    return 42;\n}",
+      "fix": "Remove the return value or update the return type hint to non-void."
+    },
+    {
+      "code": "RHP0213",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Never-returning function returned",
+      "summary": "A function with 'never' return type must not return.",
+      "explanation": "Functions marked 'never' must terminate the process, throw an exception, or loop infinitely.",
+      "example": "function fail(): never {\n    return;\n}",
+      "fix": "Ensure 'never' functions throw or exit, and do not return."
+    },
+    {
+      "code": "RHP0214",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Missing return statement",
+      "summary": "Not all code paths return a value in a non-void function.",
+      "explanation": "When a function declares a return type other than 'void', every possible execution branch must terminate in a return statement.",
+      "example": "function check(bool $flag): int {\n    if ($flag) { return 1; }\n}",
+      "fix": "Ensure every code branch terminates with a return statement."
+    },
+    {
+      "code": "RHP0215",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Invalid binary operation",
+      "summary": "A binary operator cannot be applied between the given operand types.",
+      "explanation": "The specified binary operator (e.g. '+', '-', '*') is not supported between these operand types.",
+      "example": "$res = \"abc\" * 5;",
+      "fix": "Cast or convert operands to types that support the operation."
+    },
+    {
+      "code": "RHP0216",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Invalid unary operation",
+      "summary": "A unary operator cannot be applied to the operand type.",
+      "explanation": "The unary operator is incompatible with the type of expression provided.",
+      "example": "$res = !123;",
+      "fix": "Ensure the operand type is valid for the unary operator."
+    },
+    {
+      "code": "RHP0217",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Invalid type annotation",
+      "summary": "The specified type annotation is unknown or malformed.",
+      "explanation": "A type hint references an unknown class, interface, or invalid composite type.",
+      "example": "function process(UnknownType $arg): void {}",
+      "fix": "Verify the type name spelling or ensure the class/interface is imported or declared."
+    },
+    {
+      "code": "RHP0220",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Pass-by-reference forbidden",
+      "summary": "Explicit pass-by-reference ('&') in parameter signatures is forbidden in RHP.",
+      "explanation": "RHP eliminates hidden pointer aliasing. Objects are passed by reference handles, arrays/strings use Copy-On-Write (COW), and explicit returns or mutable collection wrappers must be used instead of '&'.",
+      "example": "function increment(&$val) {\n    $val++;\n}",
+      "fix": "Return updated values explicitly, or pass a mutable collection wrapper:\nfunction increment(int $val): int {\n    return $val + 1;\n}"
+    },
+    {
+      "code": "RHP0221",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Missing reference argument",
+      "summary": "Argument declared as reference must be passed as reference.",
+      "explanation": "A legacy function requiring reference arguments was called with a non-reference value.",
+      "example": null,
+      "fix": "Pass a variable as reference or update the function signature."
+    },
+    {
+      "code": "RHP0222",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Unexpected reference argument",
+      "summary": "Passed reference argument to a function that does not accept references.",
+      "explanation": "The caller passed '&' on an argument where the parameter does not accept references.",
+      "example": "sin(&$x);",
+      "fix": "Remove the '&' reference indicator at the call site."
+    },
+    {
+      "code": "RHP0223",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Reference argument must be variable",
+      "summary": "A reference argument must be an assignable variable, not a literal or expression.",
+      "explanation": "Only variables can be passed to reference parameters.",
+      "example": "call(&42);",
+      "fix": "Store the literal in a variable and pass the variable instead."
+    },
+    {
+      "code": "RHP0224",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Closure reference capture forbidden",
+      "summary": "Closure capture-by-reference ('use (&$var)') is forbidden.",
+      "explanation": "Reference captures create unmanaged stack/heap lifetime leaks. RHP uses value copy for scalars and handles for objects.",
+      "example": "$fn = function() use (&$counter) {};",
+      "fix": "Use return values, object handles, or mutable collections instead of reference capture."
+    },
+    {
+      "code": "RHP0225",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Cyclic closure capture forbidden",
+      "summary": "Capturing '$this' into a property closure creates a cyclic reference risk.",
+      "explanation": "Storing closures that capture '$this' directly on properties creates cyclic reference graphs. Use 'Weak::to($this)' or a static closure.",
+      "example": "$this->callback = fn() => $this->action();",
+      "fix": "Use 'Weak::to($this)' or a static closure:\n$self = Weak::to($this);\n$this->callback = static fn() => $self->get()?->action();"
+    },
+    {
+      "code": "RHP0226",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Cyclic reference risk",
+      "summary": "Bidirectional object reference links risk memory leaks.",
+      "explanation": "Circular parent-child object links prevent automatic resource cleanup. Use explicit 'Weak::to(...)' wrappers for back-references.",
+      "example": "$child->parent = $this;",
+      "fix": "Wrap the back-reference with Weak::to:\n$child->parent = Weak::to($this);"
+    },
+    {
+      "code": "RHP0227",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Redundant isset() check",
+      "summary": "isset() on non-nullable operand is always true.",
+      "explanation": "The operand of isset() can never be null or missing because its declared/inferred type is non-nullable. Checking isset() on it is redundant and likely indicates a bug.",
+      "example": "class User { public string $name; }\nisset($user->name);",
+      "fix": "Remove the redundant isset() check or mark the property/variable as nullable (e.g. 'string?')."
+    },
+    {
+      "code": "RHP0228",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Arrow property access forbidden on dict",
+      "summary": "Cannot access property on dict via '->'.",
+      "explanation": "In RHP, dictionaries ('dict') must not be accessed as object properties via '->'. Use bracket syntax ('$x[\"key\"]') or methods ('$x->get(\"key\")' / '$x->set(\"key\", \"val\")').",
+      "example": "dict $x = [];\n$val = $x->key;",
+      "fix": "Use bracket syntax '$x[\"key\"]' or '$x->get(\"key\")' instead."
+    },
+    {
+      "code": "RHP0229",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Cannot decide variable type",
+      "summary": "Cannot decide what is the type of variable.",
+      "explanation": "Variables assigned from dynamic or heterogeneous collections such as 'dict' have an undetermined element type. An explicit type annotation is required.",
+      "example": "dict $x = [];\n$z = $x['new_key'];",
+      "fix": "Explicitly declare the variable type, e.g. 'string $z = $x[\"new_key\"];' or 'mixed $z = $x[\"new_key\"];'."
+    },
+    {
+      "code": "RHP0230",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Required parameter follows optional parameter",
+      "summary": "A required parameter without a default value is declared after an optional parameter.",
+      "explanation": "In RHP, all required parameters must precede optional parameters with default values. The linter will automatically reorder parameters to fix this.",
+      "example": "function example(int $opt = 1, string $req): void {}",
+      "fix": "Place all required parameters before optional parameters: 'function example(string $req, int $opt = 1): void {}'."
+    },
+    {
+      "code": "RHP0231",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Cannot skip required parameter",
+      "summary": "A required parameter without a default value was skipped at the call site.",
+      "explanation": "Skipping parameters with extra commas is only permitted for optional parameters that declare a default value.",
+      "example": "function example(int $req, int $opt = 1): void {}\nexample(, 2); // Error: $req is required",
+      "fix": "Provide a value for the required parameter at the call site."
+    },
+    {
+      "code": "RHP0232",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Cannot assign void function result",
+      "summary": "The result of a void function cannot be assigned.",
+      "explanation": "A function that returns nothing has no value. Call it as a statement. Do not assign, declare, or store its result.",
+      "example": "function ping() {}\n$x = ping();",
+      "fix": "Call the function as a statement: ping();"
+    },
+    {
+      "code": "RHP0233",
+      "kind": "diagnostic",
+      "category": "Type System",
+      "title": "Redundant void return type",
+      "summary": "A void return type does not need to be written.",
+      "explanation": "Omitting the return type means void. Writing ': void' or ': Void' is rejected by the linter. rhp migrate removes it.",
+      "example": "function ping(): void {}",
+      "fix": "Delete the return type: function ping() {}"
+    },
+    {
+      "code": "RHP0301",
+      "kind": "diagnostic",
+      "category": "OOP & Contracts",
+      "title": "Interface contract violation",
+      "summary": "A class does not implement all required methods of an interface.",
+      "explanation": "Classes implementing an interface must provide compatible concrete implementations for every method in the interface.",
+      "example": "class Service implements Runnable {} // missing run()",
+      "fix": "Implement all missing interface methods with compatible signatures."
+    },
+    {
+      "code": "RHP0302",
+      "kind": "diagnostic",
+      "category": "OOP & Contracts",
+      "title": "Method override contract violation",
+      "summary": "A child class method signature is incompatible with the parent method.",
+      "explanation": "Method overrides must satisfy LSP (Liskov Substitution Principle): parameter types must be contravariant and return types covariant.",
+      "example": null,
+      "fix": "Ensure parameter and return types match or are compatible with parent method."
+    },
+    {
+      "code": "RHP0303",
+      "kind": "diagnostic",
+      "category": "OOP & Contracts",
+      "title": "Constructor cannot declare return type",
+      "summary": "Class constructors '__construct' and destructors '__destruct' cannot declare return types.",
+      "explanation": "Constructors always return the instantiated object implicitly and destructors return nothing.",
+      "example": "class User {\n    public function __construct(): int {}\n}",
+      "fix": "Remove the return type declaration from '__construct' or '__destruct'."
+    },
+    {
+      "code": "RHP0304",
+      "kind": "diagnostic",
+      "category": "OOP & Contracts",
+      "title": "Trait method collision",
+      "summary": "Multiple traits provide conflicting methods without resolution.",
+      "explanation": "When two traits define a method with the same name, the conflict must be resolved using 'insteadof'.",
+      "example": "class App {\n    use TraitA, TraitB;\n}",
+      "fix": "Use 'insteadof' in the trait use block to resolve the collision:\nuse TraitA, TraitB {\n    TraitA::method insteadof TraitB;\n}"
+    },
+    {
+      "code": "RHP0305",
+      "kind": "diagnostic",
+      "category": "OOP & Contracts",
+      "title": "Trait adaptation error",
+      "summary": "An error occurred while adapting trait methods with 'insteadof' or 'as'.",
+      "explanation": "Trait adaptation clauses must reference valid trait names and method names.",
+      "example": null,
+      "fix": "Verify trait and method names in trait adaptation clauses."
+    },
+    {
+      "code": "RHP0401",
+      "kind": "diagnostic",
+      "category": "Linter & Style",
+      "title": "Deprecated direct superglobal usage",
+      "summary": "Direct access to legacy superglobals ($_GET, $_POST, $_COOKIE, $_SESSION) is discouraged.",
+      "explanation": "RHP provides structured, isolated static facades ('Request::get()', 'Session::get()') that guarantee fiber isolation and thread safety.",
+      "example": "$user = $_GET['user'];",
+      "fix": "Replace '$_GET' with 'Request::get()' or 'Request::all()':\n$user = Request::get('user');"
+    },
+    {
+      "code": "RHP0402",
+      "kind": "diagnostic",
+      "category": "Linter & Style",
+      "title": "Identifier naming convention violation",
+      "summary": "Identifier does not follow RHP naming conventions.",
+      "explanation": "Variables must use snake_case, classes/interfaces/traits PascalCase, and methods/functions camelCase.",
+      "example": "$MyVariable = 10;",
+      "fix": "Rename the identifier according to convention (e.g. '$my_variable')."
+    },
+    {
+      "code": "RHP0403",
+      "kind": "diagnostic",
+      "category": "Linter & Style",
+      "title": "Deprecated C-style for loop",
+      "summary": "C-style for (init; cond; step) will be removed. Use range or for-in.",
+      "explanation": "RHP still compiles `for ($i = 0; $i < $n; $i++)`, and `rhp check`, `rhp run`, and `rhp run lint` report this warning. The loop will be deprecated. Iterate with `for ($i in range($start, $end))` or `for ($value in $items)`. A header without parentheses is valid when the body is on the next indented line; the linter rewrites that form to `for ($value in $items) { ... }`. `rhp migrate` rewrites `foreach ($items as $value)` to `for ($value in $items)`.",
+      "example": "for ($i = 0; $i < 10; $i++) {\n    $n = $i;\n}",
+      "fix": "for ($i in range(0, 10)) {\n    $n = $i;\n}\n\nfor ($name in $users) {\n    echo $name;\n}"
+    },
+    {
+      "code": "RHP0404",
+      "kind": "diagnostic",
+      "category": "Linter & Style",
+      "title": "Stale AGENTS.md version stamp",
+      "summary": "AGENTS.md was generated by an older version of the RHP compiler.",
+      "explanation": "The version stamp in AGENTS.md is older than the installed rhp binary. Regenerate AGENTS.md so AI agents receive current non-negotiable rules and CLI instructions.",
+      "example": "<!-- rhp-spec-version: 0.1.0 -->",
+      "fix": "Run 'rhp spec --write-agents' to update AGENTS.md to the current compiler version."
+    },
+    {
+      "code": "RHP0501",
+      "kind": "diagnostic",
+      "category": "Runtime & Extensions",
+      "title": "Unknown compiler extension",
+      "summary": "An unrecognized attribute or template directive was encountered.",
+      "explanation": "The attribute `#[name]` or directive `@name` is not registered in the expander registry. Check for typos or ensure the defining package is registered in rhp.toml.",
+      "example": "#[unknown_attr]\nclass User {}",
+      "fix": "Register the expander handler or correct the attribute/directive name."
+    },
+    {
+      "code": "RHP0502",
+      "kind": "diagnostic",
+      "category": "Runtime & Extensions",
+      "title": "Extension argument mismatch",
+      "summary": "Invalid argument count or type passed to an attribute or directive.",
+      "explanation": "The arguments provided to `#[attr(...)]` or `@directive(...)` do not match what the handler expects.",
+      "example": "#[table()]\nclass User {}",
+      "fix": "Provide the expected arguments as documented by the extension."
+    },
+    {
+      "code": "RHP0503",
+      "kind": "diagnostic",
+      "category": "Runtime & Extensions",
+      "title": "Unbalanced template directive",
+      "summary": "A template directive block was opened but not properly closed or matched.",
+      "explanation": "Block directives such as `@if`, `@for`, and `@foreach` must be terminated with matching `@endif`, `@endfor`, or `@endforeach` directives.",
+      "example": "@if($user->isAdmin)\n  <p>Admin</p>\n<!-- missing @endif -->",
+      "fix": "Add the corresponding closing directive (e.g. `@endif`)."
+    },
+    {
+      "code": "RHP0504",
+      "kind": "diagnostic",
+      "category": "Runtime & Extensions",
+      "title": "Conflicting macro expansion",
+      "summary": "Two or more expanders conflict when modifying the same AST node or class member.",
+      "explanation": "Multiple attribute handlers attempted to modify or generate the same class member or state with incompatible definitions.",
+      "example": "#[fillable('email')]\n#[guarded('email')]\nclass User {}",
+      "fix": "Remove or reconcile the conflicting attributes."
+    },
+    {
+      "code": "RHP0505",
+      "kind": "diagnostic",
+      "category": "Runtime & Extensions",
+      "title": "Extension handler execution failure",
+      "summary": "An error or panic occurred while executing an extension expander handler.",
+      "explanation": "The expander handler threw an error or panicked during AST transformation. The compiler caught the panic to preserve build integrity.",
+      "example": null,
+      "fix": "Inspect the handler implementation or report the issue to the package author."
+    },
+    {
+      "code": "RHP0506",
+      "kind": "diagnostic",
+      "category": "Runtime & Extensions",
+      "title": "Invalid extension placement",
+      "summary": "An attribute or directive was placed in an invalid context.",
+      "explanation": "Attributes `#[...]` are valid only in RHP source code, while directives `@name` are valid only within template files.",
+      "example": "@if($x) echo 1; // inside a pure .rhp file",
+      "fix": "Use standard RHP control flow in .rhp files and directives inside template files."
+    },
+    {
+      "code": "RHP0507",
+      "kind": "diagnostic",
+      "category": "Runtime & Extensions",
+      "title": "Duplicate extension registration",
+      "summary": "An attribute or directive handler with the same name was already registered.",
+      "explanation": "Each attribute or directive name can only have one active handler registered in the compiler expansion registry.",
+      "example": null,
+      "fix": "Ensure unique handler names across packages and configuration."
+    },
+    {
+      "code": "RHP9999",
+      "kind": "diagnostic",
+      "category": "Internal Compiler Error",
+      "title": "Internal compiler error",
+      "summary": "An unexpected internal error or panic occurred within the RHP compiler.",
+      "explanation": "This is a bug in rhp. The compiler failed unexpectedly while processing input.\n\nPlease report this issue with the source code that caused it at:\nhttps://github.com/vuenice/rhp/issues",
+      "example": null,
+      "fix": "This is a compiler defect, not an error in your code. Please report it with your rhp version and minimal repro."
+    }
+  ],
+  "lintRules": [
+    {
+      "code": "string-style",
+      "kind": "lint",
+      "category": "Consistency",
+      "title": "String Style",
+      "summary": "Enforces a consistent string style (`style: interpolation`): prefer quote interpolation over concatenation for simple interpolable expressions.",
+      "explanation": "Enforces a consistent string style (`style: interpolation`): prefer quote interpolation over concatenation for simple interpolable expressions.",
+      "badExample": "$msg = \"Hello, \" + $name + \"!\";",
+      "goodExample": "$msg = \"Hello, {$name}!\";"
+    },
+    {
+      "code": "single-quote-interpolation",
+      "kind": "lint",
+      "category": "Correctness",
+      "title": "Single Quote Interpolation",
+      "summary": "Flags unescaped `{$...}` inside single-quoted strings, which do not interpolate.",
+      "explanation": "Flags unescaped `{$...}` inside single-quoted strings, which do not interpolate.",
+      "badExample": "$msg = 'Hello, {$name}!';",
+      "goodExample": "$msg = \"Hello, {$name}!\";\n$lit = 'Hello, \\{$name}!';"
+    },
+    {
+      "code": "no-redundant-string-concat",
+      "kind": "lint",
+      "category": "Redundancy",
+      "title": "No Redundant String Concat",
+      "summary": "Flags concatenation of adjacent string literals that can be combined into a single string literal.",
+      "explanation": "Flags concatenation of adjacent string literals that can be combined into a single string literal.",
+      "badExample": "$s = 'hello ' + 'world';",
+      "goodExample": "$s = 'hello world';"
+    },
+    {
+      "code": "use-compound-assignment",
+      "kind": "lint",
+      "category": "Consistency",
+      "title": "Use Compound Assignment",
+      "summary": "Recommends compound assignment operators (`+=`, `-=`, `*=`, `/=`, etc.) when assigning a binary operation on the same variable.",
+      "explanation": "Recommends compound assignment operators (`+=`, `-=`, `*=`, `/=`, etc.) when assigning a binary operation on the same variable.",
+      "badExample": "$count = $count + 1;",
+      "goodExample": "$count += 1;"
+    },
+    {
+      "code": "no-self-assignment",
+      "kind": "lint",
+      "category": "Correctness",
+      "title": "No Self Assignment",
+      "summary": "Flags assigning a variable or property to itself, which has no effect.",
+      "explanation": "Flags assigning a variable or property to itself, which has no effect.",
+      "badExample": "$name = $name;",
+      "goodExample": "$this->name = $name;"
+    },
+    {
+      "code": "no-empty-catch-clause",
+      "kind": "lint",
+      "category": "Safety",
+      "title": "No Empty Catch Clause",
+      "summary": "Flags empty `catch` blocks that silently swallow exceptions.",
+      "explanation": "Flags empty `catch` blocks that silently swallow exceptions.",
+      "badExample": "try { run(); } catch (Exception $e) {}",
+      "goodExample": "try { run(); } catch (Exception $e) { Log::error($e->getMessage()); }"
+    },
+    {
+      "code": "no-empty-loop",
+      "kind": "lint",
+      "category": "Correctness",
+      "title": "No Empty Loop",
+      "summary": "Flags loops with an empty body.",
+      "explanation": "Flags loops with an empty body.",
+      "badExample": "while ($cond) {}",
+      "goodExample": "while ($cond) { step(); }"
+    },
+    {
+      "code": "no-redundant-else",
+      "kind": "lint",
+      "category": "Redundancy",
+      "title": "No Redundant Else",
+      "summary": "Flags `else` branches following an `if` branch that unconditionally exits via `return`, `throw`, `break`, or `continue`.",
+      "explanation": "Flags `else` branches following an `if` branch that unconditionally exits via `return`, `throw`, `break`, or `continue`.",
+      "badExample": "if ($bad) { return null; } else { return $ok; }",
+      "goodExample": "if ($bad) { return null; }\nreturn $ok;"
+    },
+    {
+      "code": "no-nested-ternary",
+      "kind": "lint",
+      "category": "Clarity",
+      "title": "No Nested Ternary",
+      "summary": "Flags nested ternary expressions that reduce readability.",
+      "explanation": "Flags nested ternary expressions that reduce readability.",
+      "badExample": "$x = $a ? ($b ? 1 : 2) : 3;",
+      "goodExample": "if ($a) { $x = $b ? 1 : 2; } else { $x = 3; }"
+    },
+    {
+      "code": "no-assign-in-condition",
+      "kind": "lint",
+      "category": "Correctness",
+      "title": "No Assign In Condition",
+      "summary": "Flags assignments used directly as `if`/`while` conditions, which are often accidental `=` instead of `==`.",
+      "explanation": "Flags assignments used directly as `if`/`while` conditions, which are often accidental `=` instead of `==`.",
+      "badExample": "if ($row = nextRow()) {}",
+      "goodExample": "$row = nextRow();\nif ($row != null) {}"
+    },
+    {
+      "code": "no-debug-symbols",
+      "kind": "lint",
+      "category": "Best Practices",
+      "title": "No Debug Symbols",
+      "summary": "Flags debug helper calls (`dd`, `var_dump`, `var_export`, `print_r`) left in code.",
+      "explanation": "Flags debug helper calls (`dd`, `var_dump`, `var_export`, `print_r`) left in code.",
+      "badExample": "dd($data);",
+      "goodExample": "Log::info('payload', $data);"
+    },
+    {
+      "code": "excessive-parameter-list",
+      "kind": "lint",
+      "category": "Maintainability",
+      "title": "Excessive Parameter List",
+      "summary": "Flags functions or methods with more than 5 parameters.",
+      "explanation": "Flags functions or methods with more than 5 parameters.",
+      "badExample": "function createUser($a, $b, $c, $d, $e, $f) {}",
+      "goodExample": "function createUser(UserInput $input) {}"
+    },
+    {
+      "code": "variable-casing",
+      "kind": "lint",
+      "category": "Consistency",
+      "title": "Variable Casing",
+      "summary": "Enforces `snake_case` naming for variables.",
+      "explanation": "Enforces `snake_case` naming for variables.",
+      "badExample": "$userName = 'Alice';",
+      "goodExample": "$user_name = 'Alice';"
+    },
+    {
+      "code": "class-casing",
+      "kind": "lint",
+      "category": "Consistency",
+      "title": "Class Casing",
+      "summary": "Enforces `PascalCase` naming for classes, interfaces, traits, and enums.",
+      "explanation": "Enforces `PascalCase` naming for classes, interfaces, traits, and enums.",
+      "badExample": "class user_service {}",
+      "goodExample": "class UserService {}"
+    },
+    {
+      "code": "function-casing",
+      "kind": "lint",
+      "category": "Consistency",
+      "title": "Function Casing",
+      "summary": "Enforces `camelCase` naming for functions and methods (with `test_` snake_case exception).",
+      "explanation": "Enforces `camelCase` naming for functions and methods (with `test_` snake_case exception).",
+      "badExample": "function get_user_name() {}",
+      "goodExample": "function getUserName() {}"
+    },
+    {
+      "code": "unformatted-code",
+      "kind": "lint",
+      "category": "Consistency",
+      "title": "Unformatted Code",
+      "summary": "Flags files that do not match standard formatting (4-space indentation, spacing, braces).",
+      "explanation": "Flags files that do not match standard formatting (4-space indentation, spacing, braces).",
+      "badExample": "if($ok){run();}",
+      "goodExample": "if ($ok) {\n    run();\n}"
+    },
+    {
+      "code": "required-param-after-optional",
+      "kind": "lint",
+      "category": "Correctness",
+      "title": "Optional Param Order",
+      "summary": "Requires all mandatory parameters to precede optional parameters with default values.",
+      "explanation": "Requires all mandatory parameters to precede optional parameters with default values.",
+      "badExample": "function greet(string $prefix = 'Hi', string $name) {}",
+      "goodExample": "function greet(string $name, string $prefix = 'Hi') {}"
+    },
+    {
+      "code": "deprecated-superglobal",
+      "kind": "lint",
+      "category": "Deprecation",
+      "title": "Deprecated Superglobal",
+      "summary": "Flags legacy PHP superglobals (`$_GET`, `$_POST`, etc.) in favor of RHP Request/Cookie facades.",
+      "explanation": "Flags legacy PHP superglobals (`$_GET`, `$_POST`, etc.) in favor of RHP Request/Cookie facades.",
+      "badExample": "$id = $_GET['id'];",
+      "goodExample": "$id = Request::query('id');"
+    },
+    {
+      "code": "deprecated-c-style-for",
+      "kind": "lint",
+      "category": "Deprecation",
+      "title": "Deprecated C-Style For",
+      "summary": "Flags C-style `for` loops in favor of `for ($i in 0..10)` or `foreach`.",
+      "explanation": "Flags C-style `for` loops in favor of `for ($i in 0..10)` or `foreach`.",
+      "badExample": "for ($i = 0; $i < 10; $i++) {}",
+      "goodExample": "for ($i in 0..10) {}"
+    },
+    {
+      "code": "redundant-void-return",
+      "kind": "lint",
+      "category": "Redundancy",
+      "title": "Redundant Void Return",
+      "summary": "Flags explicit `: void` return type annotations where void is already implied.",
+      "explanation": "Flags explicit `: void` return type annotations where void is already implied.",
+      "badExample": "function logEvent(): void {}",
+      "goodExample": "function logEvent() {}"
+    },
+    {
+      "code": "division-stored-in-int",
+      "kind": "lint",
+      "category": "Correctness",
+      "title": "Division Stored In Int",
+      "summary": "Warns when division result (float) is stored in an integer-typed variable.",
+      "explanation": "Warns when division result (float) is stored in an integer-typed variable.",
+      "badExample": "int $avg = $total / $count;",
+      "goodExample": "float $avg = $total / $count;"
+    },
+    {
+      "code": "dict-return-null-coalesce",
+      "kind": "lint",
+      "category": "Safety",
+      "title": "Dict Return Null Coalesce",
+      "summary": "Suggests appending `?? \"\"` when returning a nullable Dict index from a `string`-returning function.",
+      "explanation": "Suggests appending `?? \"\"` when returning a nullable Dict index from a `string`-returning function.",
+      "badExample": "return $dict[$key];",
+      "goodExample": "return $dict[$key] ?? \"\";"
+    }
+  ]
+}
