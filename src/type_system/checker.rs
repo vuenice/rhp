@@ -152,8 +152,20 @@ impl TypeChecker {
     // =========================================================================
 
     fn collect_declarations(&mut self, stmts: &[Stmt<'_>]) -> Result<(), TypeError> {
+        self.collect_declarations_in_stmts(stmts)?;
+        self.collect_anonymous_classes(stmts)?;
+        Ok(())
+    }
+
+    fn collect_declarations_in_stmts(&mut self, stmts: &[Stmt<'_>]) -> Result<(), TypeError> {
         for stmt in stmts {
-            match &stmt.kind {
+            self.collect_declarations_in_stmt(stmt)?;
+        }
+        Ok(())
+    }
+
+    fn collect_declarations_in_stmt(&mut self, stmt: &Stmt<'_>) -> Result<(), TypeError> {
+        match &stmt.kind {
                 StmtKind::Namespace { name, body } => {
                     let prev_ns = self.current_namespace.clone();
                     let prev_aliases = self.use_aliases.clone();
@@ -165,7 +177,7 @@ impl TypeChecker {
                         n.to_string()
                     });
                     if let Some(inner) = body {
-                        self.collect_declarations(inner)?;
+                        self.collect_declarations_in_stmts(inner)?;
                         self.current_namespace = prev_ns;
                         self.use_aliases = prev_aliases;
                     }
@@ -299,10 +311,52 @@ impl TypeChecker {
                             .insert(st.name.name.to_string(), info);
                     }
                 }
+                StmtKind::Block(inner) => {
+                    self.collect_declarations_in_stmts(inner)?;
+                }
+                StmtKind::If {
+                    then_branch,
+                    elseif_branches,
+                    else_branch,
+                    ..
+                } => {
+                    self.collect_declarations_in_stmt(then_branch)?;
+                    for branch in elseif_branches {
+                        self.collect_declarations_in_stmt(&branch.body)?;
+                    }
+                    if let Some(eb) = else_branch {
+                        self.collect_declarations_in_stmt(eb)?;
+                    }
+                }
+                StmtKind::While { body, .. }
+                | StmtKind::DoWhile { body, .. }
+                | StmtKind::For { body, .. }
+                | StmtKind::Foreach { body, .. }
+                | StmtKind::ForIn { body, .. }
+                | StmtKind::Loop { body }
+                | StmtKind::Defer(body) => {
+                    self.collect_declarations_in_stmt(body)?;
+                }
+                StmtKind::Switch { cases, .. } => {
+                    for c in cases {
+                        self.collect_declarations_in_stmts(&c.body)?;
+                    }
+                }
+                StmtKind::TryCatch {
+                    try_block,
+                    catches,
+                    finally_block,
+                } => {
+                    self.collect_declarations_in_stmts(try_block)?;
+                    for c in catches {
+                        self.collect_declarations_in_stmts(&c.body)?;
+                    }
+                    if let Some(fb) = finally_block {
+                        self.collect_declarations_in_stmts(fb)?;
+                    }
+                }
                 _ => {}
-            }
         }
-        self.collect_anonymous_classes(stmts)?;
         Ok(())
     }
 
@@ -3176,18 +3230,33 @@ impl TypeChecker {
             }
 
             StmtKind::FunctionDecl(func) => {
-                let sig = self
+                let func_name = self.qualify_decl_name(func.name.name);
+                let sig = match self
                     .result
                     .functions
-                    .get(func.name.name)
+                    .get(&func_name)
+                    .or_else(|| self.result.functions.get(func.name.name))
                     .cloned()
-                    .expect("Function signature collected in Pass 1");
+                {
+                    Some(sig) => sig,
+                    None => self.build_function_signature(
+                        func,
+                        "function",
+                        &func_name,
+                        None,
+                        Visibility::Public,
+                        false,
+                        false,
+                        false,
+                        false,
+                    )?,
+                };
                 self.check_callable_decl(
                     func,
                     &sig,
                     "function",
-                    func.name.name,
-                    func.name.name,
+                    &func_name,
+                    &func_name,
                     None,
                 )?;
                 Ok(false)
@@ -3417,30 +3486,44 @@ impl TypeChecker {
         Ok(())
     }
 
+    fn qualify_decl_name(&self, name: &str) -> String {
+        if let Some(ref ns) = self.current_namespace {
+            format!("{}\\{}", ns, name)
+        } else {
+            name.to_string()
+        }
+    }
+
     fn check_class_bodies(&mut self, cls: &ClassDecl<'_>) -> Result<(), TypeError> {
-        let class_name = cls.name.name;
+        let class_name = self.qualify_decl_name(cls.name.name);
         let class_info = self
             .result
             .hierarchy
             .classes
-            .get(class_name)
-            .cloned()
-            .expect("Class collected in Pass 1");
+            .get(&class_name)
+            .or_else(|| self.result.hierarchy.classes.get(cls.name.name))
+            .cloned();
 
         let mut init_env = TypeEnvironment::new();
         for member in &cls.members {
             match &member.kind {
                 ClassMemberKind::Property(prop) => {
                     if let Some(ref def_expr) = prop.default {
-                        let expected_prop_ty = class_info.properties.get(prop.name.name).map(|p| &p.rhp_type);
+                        let expected_prop_ty = class_info
+                            .as_ref()
+                            .and_then(|ci| ci.properties.get(prop.name.name))
+                            .map(|p| &p.rhp_type);
                         let def_ty = self.infer_expr_with_expected(def_expr, &mut init_env, None, None, expected_prop_ty)?;
-                        if let Some(prop_info) = class_info.properties.get(prop.name.name) {
+                        if let Some(prop_info) = class_info
+                            .as_ref()
+                            .and_then(|ci| ci.properties.get(prop.name.name))
+                        {
                             if !def_ty
                                 .is_assignable_to(&prop_info.rhp_type, Some(&self.result.hierarchy))
                             {
                                 return Err(TypeError::new(
                                     TypeErrorKind::PropertyDefaultTypeMismatch {
-                                        class_name: class_name.to_string(),
+                                        class_name: class_name.clone(),
                                         property_name: prop.name.name.to_string(),
                                         expected: prop_info.rhp_type.to_string(),
                                         found: def_ty.to_string(),
@@ -3451,33 +3534,60 @@ impl TypeChecker {
                         }
                     }
                 }
-                ClassMemberKind::Method(MethodDecl { function, is_abstract, visibility, .. }) => {
+                ClassMemberKind::Method(MethodDecl {
+                    function,
+                    is_abstract,
+                    visibility,
+                    is_static,
+                    is_final,
+                    is_override,
+                    ..
+                }) => {
                     if *is_abstract && *visibility == Visibility::Private {
                         return Err(TypeError::new(
                             TypeErrorKind::AbstractMethodCannotBePrivate {
-                                class_name: class_name.to_string(),
+                                class_name: class_name.clone(),
                                 method_name: function.name.name.to_string(),
                             },
                             function.span,
                         ));
                     }
-                    let sig = class_info
-                        .methods
-                        .get(function.name.name)
-                        .expect("Method collected in Pass 1");
                     let key = format!("{}::{}", class_name, function.name.name);
+                    let sig = match class_info
+                        .as_ref()
+                        .and_then(|ci| ci.methods.get(function.name.name))
+                        .cloned()
+                    {
+                        Some(sig) => sig,
+                        None => self.build_function_signature(
+                            function,
+                            "method",
+                            &key,
+                            Some(&class_name),
+                            *visibility,
+                            *is_static,
+                            *is_abstract,
+                            *is_final,
+                            *is_override,
+                        )?,
+                    };
                     self.check_callable_decl(
                         function,
-                        sig,
+                        &sig,
                         "method",
                         &key,
                         &key,
-                        Some(class_name),
+                        Some(&class_name),
                     )?;
                 }
                 ClassMemberKind::Constant(c) => {
                     let const_ty = self.infer_expr(&c.value, &mut init_env, None, None)?;
-                    if let Some(ci) = self.result.hierarchy.classes.get_mut(class_name) {
+                    let target_key = if self.result.hierarchy.classes.contains_key(&class_name) {
+                        class_name.as_str()
+                    } else {
+                        cls.name.name
+                    };
+                    if let Some(ci) = self.result.hierarchy.classes.get_mut(target_key) {
                         ci.constants.insert(c.name.name.to_string(), const_ty);
                     }
                 }
@@ -3487,40 +3597,42 @@ impl TypeChecker {
 
         // Phase 4: No uninitialized state — every non-nullable property without a default
         // must be definitely assigned in `__construct` (or have a default value).
-        if !class_info.is_abstract {
-            let ctor_body: Option<&[Stmt<'_>]> = cls.members.iter().find_map(|m| {
-                if let ClassMemberKind::Method(MethodDecl { function, .. }) = &m.kind {
-                    if function.name.name == "__construct" {
-                        return function.body.as_deref();
+        if let Some(ref class_info) = class_info {
+            if !class_info.is_abstract {
+                let ctor_body: Option<&[Stmt<'_>]> = cls.members.iter().find_map(|m| {
+                    if let ClassMemberKind::Method(MethodDecl { function, .. }) = &m.kind {
+                        if function.name.name == "__construct" {
+                            return function.body.as_deref();
+                        }
                     }
-                }
-                None
-            });
-            let initialized_in_ctor = ctor_body
-                .map(collect_definitely_initialized_props)
-                .unwrap_or_default();
+                    None
+                });
+                let initialized_in_ctor = ctor_body
+                    .map(collect_definitely_initialized_props)
+                    .unwrap_or_default();
 
-            for member in &cls.members {
-                if let ClassMemberKind::Property(prop) = &member.kind {
-                    let Some(prop_info) = class_info.properties.get(prop.name.name) else {
-                        continue;
-                    };
-                    if prop.default.is_some()
-                        || prop_info.rhp_type.is_explicitly_nullable()
-                        || matches!(prop_info.rhp_type, RhpType::Mixed | RhpType::Dynamic)
-                    {
-                        continue;
-                    }
-                    let bare_prop = prop.name.name.trim_start_matches('$');
-                    if prop.is_static || !initialized_in_ctor.contains(bare_prop) {
-                        return Err(TypeError::new(
-                            TypeErrorKind::UninitializedProperty {
-                                class_name: class_name.to_string(),
-                                property_name: prop.name.name.to_string(),
-                                property_type: prop_info.rhp_type.to_string(),
-                            },
-                            member.span,
-                        ));
+                for member in &cls.members {
+                    if let ClassMemberKind::Property(prop) = &member.kind {
+                        let Some(prop_info) = class_info.properties.get(prop.name.name) else {
+                            continue;
+                        };
+                        if prop.default.is_some()
+                            || prop_info.rhp_type.is_explicitly_nullable()
+                            || matches!(prop_info.rhp_type, RhpType::Mixed | RhpType::Dynamic)
+                        {
+                            continue;
+                        }
+                        let bare_prop = prop.name.name.trim_start_matches('$');
+                        if prop.is_static || !initialized_in_ctor.contains(bare_prop) {
+                            return Err(TypeError::new(
+                                TypeErrorKind::UninitializedProperty {
+                                    class_name: class_name.clone(),
+                                    property_name: prop.name.name.to_string(),
+                                    property_type: prop_info.rhp_type.to_string(),
+                                },
+                                member.span,
+                            ));
+                        }
                     }
                 }
             }
@@ -3529,38 +3641,61 @@ impl TypeChecker {
     }
 
     fn check_trait_bodies(&mut self, tr: &TraitDecl<'_>) -> Result<(), TypeError> {
-        let trait_name = tr.name.name;
+        let trait_name = self.qualify_decl_name(tr.name.name);
         let trait_info = self
             .result
             .hierarchy
             .traits
-            .get(trait_name)
-            .cloned()
-            .expect("Trait collected in Pass 1");
+            .get(&trait_name)
+            .or_else(|| self.result.hierarchy.traits.get(tr.name.name))
+            .cloned();
 
         for member in &tr.members {
-            if let ClassMemberKind::Method(MethodDecl { function, is_abstract, visibility, .. }) = &member.kind {
+            if let ClassMemberKind::Method(MethodDecl {
+                function,
+                is_abstract,
+                visibility,
+                is_static,
+                is_final,
+                is_override,
+                ..
+            }) = &member.kind
+            {
                 if *is_abstract && *visibility == Visibility::Private {
                     return Err(TypeError::new(
                         TypeErrorKind::AbstractMethodCannotBePrivate {
-                            class_name: trait_name.to_string(),
+                            class_name: trait_name.clone(),
                             method_name: function.name.name.to_string(),
                         },
                         function.span,
                     ));
                 }
-                let sig = trait_info
-                    .methods
-                    .get(function.name.name)
-                    .expect("Trait method collected in Pass 1");
                 let key = format!("{}::{}", trait_name, function.name.name);
+                let sig = match trait_info
+                    .as_ref()
+                    .and_then(|ti| ti.methods.get(function.name.name))
+                    .cloned()
+                {
+                    Some(sig) => sig,
+                    None => self.build_function_signature(
+                        function,
+                        "trait method",
+                        &key,
+                        Some(&trait_name),
+                        *visibility,
+                        *is_static,
+                        *is_abstract,
+                        *is_final,
+                        *is_override,
+                    )?,
+                };
                 self.check_callable_decl(
                     function,
-                    sig,
+                    &sig,
                     "trait method",
                     &key,
                     &key,
-                    Some(trait_name),
+                    Some(&trait_name),
                 )?;
             }
         }
@@ -3568,24 +3703,24 @@ impl TypeChecker {
     }
 
     fn check_enum_bodies(&mut self, enm: &EnumDecl<'_>) -> Result<(), TypeError> {
-        let enum_name = enm.name.name;
+        let enum_name = self.qualify_decl_name(enm.name.name);
         let enum_info = self
             .result
             .hierarchy
             .enums
-            .get(enum_name)
-            .cloned()
-            .expect("Enum collected in Pass 1");
+            .get(&enum_name)
+            .or_else(|| self.result.hierarchy.enums.get(enm.name.name))
+            .cloned();
 
         let mut case_env = TypeEnvironment::new();
         for case in &enm.cases {
             if let Some(ref val_expr) = case.value {
                 let val_ty = self.infer_expr(val_expr, &mut case_env, None, None)?;
-                if let Some(ref backing) = enum_info.backing_type {
+                if let Some(ref backing) = enum_info.as_ref().and_then(|ei| ei.backing_type.clone()) {
                     if !val_ty.is_assignable_to(backing, Some(&self.result.hierarchy)) {
                         return Err(TypeError::new(
                             TypeErrorKind::PropertyDefaultTypeMismatch {
-                                class_name: enum_name.to_string(),
+                                class_name: enum_name.clone(),
                                 property_name: case.name.name.to_string(),
                                 expected: backing.to_string(),
                                 found: val_ty.to_string(),
@@ -3598,18 +3733,32 @@ impl TypeChecker {
         }
 
         for m in &enm.methods {
-            let sig = enum_info
-                .methods
-                .get(m.function.name.name)
-                .expect("Enum method collected in Pass 1");
             let key = format!("{}::{}", enum_name, m.function.name.name);
+            let sig = match enum_info
+                .as_ref()
+                .and_then(|ei| ei.methods.get(m.function.name.name))
+                .cloned()
+            {
+                Some(sig) => sig,
+                None => self.build_function_signature(
+                    &m.function,
+                    "enum method",
+                    &key,
+                    Some(&enum_name),
+                    m.visibility,
+                    m.is_static,
+                    m.is_abstract,
+                    m.is_final,
+                    m.is_override,
+                )?,
+            };
             self.check_callable_decl(
                 &m.function,
-                sig,
+                &sig,
                 "enum method",
                 &key,
                 &key,
-                Some(enum_name),
+                Some(&enum_name),
             )?;
         }
 
@@ -7220,6 +7369,109 @@ mod struct_tests {
         let err_bad_ref = check_src("#prop id: string\nstruct S { id: int }")
             .expect_err("should reject incompatible #prop refinement");
         assert!(err_bad_ref.to_string().contains("is not a valid refinement"));
+    }
+}
+
+#[cfg(test)]
+mod nested_decl_tests {
+    use super::*;
+    use crate::parser::parse;
+
+    fn check_src(src: &str) -> Result<TypeCheckResult, TypeError> {
+        let prog = parse(src).expect("source should parse");
+        TypeChecker::new().check_program(&prog)
+    }
+
+    #[test]
+    fn collects_trait_and_other_declarations_inside_conditionals_and_blocks() {
+        let src = r#"
+        if (true) {
+            trait GreetTrait {
+                public function greet($name: string): string {
+                    return "hi " + $name;
+                }
+            }
+            interface GreeterInterface {
+                public function greet($name: string): string;
+            }
+            class Greeter implements GreeterInterface {
+                use GreetTrait;
+            }
+            function makeGreeter(): Greeter {
+                return new Greeter();
+            }
+        }
+        $g = makeGreeter();
+        $msg = $g->greet("world");
+        "#;
+        check_src(src).expect("nested declarations in if block should type check without panic");
+    }
+
+    #[test]
+    fn duplicate_trait_declarations_across_branches_do_not_panic() {
+        let src = r#"
+        if (true) {
+            trait CondTrait {
+                public function firstMethod(): string {
+                    return "first";
+                }
+            }
+        } else {
+            trait CondTrait {
+                public function secondMethod(): int {
+                    return 42;
+                }
+            }
+        }
+        "#;
+        check_src(src).expect("conditional trait declarations with different methods should not panic");
+    }
+
+    #[test]
+    fn same_named_traits_in_different_namespaces_do_not_panic() {
+        let src = r#"
+        namespace Alpha {
+            trait SharedTrait {
+                public function alphaOnly(): string {
+                    return "a";
+                }
+            }
+        }
+        namespace Beta {
+            trait SharedTrait {
+                public function betaOnly(): int {
+                    return 1;
+                }
+            }
+        }
+        "#;
+        check_src(src).expect("same-named traits in different namespaces should not panic");
+    }
+
+    #[test]
+    fn duplicate_class_enum_function_across_branches_do_not_panic() {
+        let src = r#"
+        if (true) {
+            class CondClass {
+                public function one(): int { return 1; }
+            }
+            enum CondEnum: string {
+                case A = "a";
+                public function labelA(): string { return "A"; }
+            }
+            function condFn(): int { return 1; }
+        } else {
+            class CondClass {
+                public function two(): string { return "two"; }
+            }
+            enum CondEnum: string {
+                case B = "b";
+                public function labelB(): string { return "B"; }
+            }
+            function condFn(): int { return 2; }
+        }
+        "#;
+        check_src(src).expect("conditional class/enum/function declarations should not panic");
     }
 }
 

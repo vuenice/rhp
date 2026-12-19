@@ -391,6 +391,13 @@ impl<'a> CasingCollector<'a> {
                                     };
                                     self.declared_methods.insert(orig_m.to_string(), target_m);
                                 }
+                                for param in &method.function.params {
+                                    if param.visibility.is_some() || param.is_readonly {
+                                        let bare = param.name.bare_name();
+                                        let target_prop = to_snake_case(bare);
+                                        self.declared_properties.insert(bare.to_string(), target_prop);
+                                    }
+                                }
                             }
                             _ => {}
                         }

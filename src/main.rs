@@ -628,6 +628,7 @@ fn handle_run_lint(sub_args: &[String]) {
                     "preserves existing user types, and outputs typecheck & lint issues.\n\n",
                     "OPTIONS:\n",
                     "    PATH                         Target file or directory (default: current directory '.')\n",
+                    "    --fix                        Auto-fix formatting, types, and solvable lint rules (default)\n",
                     "    --check, --no-fix            Check only without writing changes to disk\n",
                     "    --no-case-change             Do not change identifier casing or report casing issues\n",
                     "    --stream                     Stream linting events in real-time as NDJSON to stdout\n",
@@ -648,6 +649,9 @@ fn handle_run_lint(sub_args: &[String]) {
                 );
             }
             process::exit(0);
+        } else if arg == "--fix" {
+            check_only = false;
+            no_fix = false;
         } else if arg == "--check" {
             check_only = true;
         } else if arg == "--no-fix" {
@@ -707,7 +711,11 @@ fn handle_run_lint(sub_args: &[String]) {
         Ok(report) => {
             if stream_format {
                 // Real-time NDJSON events were already emitted to stdout
-                process::exit(0);
+                if report.errors_count() > 0 || (!options.fix && report.total_issues() > 0) {
+                    process::exit(1);
+                } else {
+                    process::exit(0);
+                }
             } else if human_format {
                 print!("{}", report.to_human());
                 if report.errors_count() > 0 || (!options.fix && report.total_issues() > 0) {
@@ -924,6 +932,11 @@ fn handle_run_migrate(sub_args: &[String]) {
         Ok(report) => {
             if stream_format {
                 // Real-time NDJSON events were already emitted to stdout
+                if report.errors_count > 0 {
+                    process::exit(1);
+                } else {
+                    process::exit(0);
+                }
             } else if json_format {
                 println!("{}", report.to_json());
             } else {

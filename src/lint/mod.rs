@@ -287,7 +287,7 @@ pub fn lint_template_source_with_options(
                     continue;
                 }
             }
-            i += 1;
+            i += rem.chars().next().map_or(1, |c| c.len_utf8());
         }
 
         if last_idx > 0 {
@@ -353,7 +353,7 @@ pub fn lint_template_source_with_options(
                     continue;
                 }
             }
-            i += 1;
+            i += rem.chars().next().map_or(1, |c| c.len_utf8());
         }
     }
 
@@ -440,66 +440,31 @@ pub fn lint_path(target: &Path, options: LintOptions) -> io::Result<LintReport> 
             }));
 
             // Phase 2
-            emit_stream_event(&serde_json::json!({
-                "phase": "file_verify",
-                "event": "file_start",
-                "file": rel_path,
-                "index": 1,
-                "total": 1
-            }));
-
-            let diags = check_source(&res.formatted_content, &rel_path, DEFAULT_MAX_ERRORS_PER_FILE);
-
-            for diag in &diags {
-                emit_stream_event(&serde_json::json!({
-                    "phase": "file_verify",
-                    "event": "diagnostic",
-                    "file": rel_path,
-                    "level": diag.level.as_str(),
-                    "code": diag.code,
-                    "message": diag.message,
-                    "line": diag.span.start.line,
-                    "col": diag.span.start.col,
-                    "diagnostic": diag
-                }));
-            }
-
-            if diags.is_empty() {
-                for issue in &res.issues {
-                    emit_stream_event(&serde_json::json!({
-                        "phase": "file_verify",
-                        "event": "diagnostic",
-                        "file": rel_path,
-                        "level": issue.level.as_str(),
-                        "code": issue.code,
-                        "message": issue.message,
-                        "line": issue.line,
-                        "col": issue.column
-                    }));
-                }
-            }
-
-            let has_warnings = !diags.is_empty()
-                || (!options.fix && !res.issues.is_empty())
-                || res.issues.iter().any(|i| i.level == IssueLevel::Error);
-            let status = if has_warnings { "warning" } else { "migrated" };
-
-            emit_stream_event(&serde_json::json!({
-                "phase": "file_verify",
-                "event": "file_complete",
-                "file": rel_path,
-                "index": 1,
-                "total": 1,
-                "status": status,
-                "diagnostics": diags
-            }));
+            let (has_issues, file_errors, file_warnings) = emit_lint_file_verify_events(
+                &rel_path,
+                &res.formatted_content,
+                &res.issues,
+                options,
+                1,
+                1,
+            );
+            report.stream_errors = file_errors;
+            let status = if has_issues { "warning" } else { "migrated" };
 
             emit_stream_event(&serde_json::json!({
                 "phase": "all_done",
                 "event": "complete",
+                "files_scanned": report.files_scanned,
+                "files_modified": report.files_modified,
+                "errors": file_errors,
+                "warnings": file_warnings,
                 "summary": {
                     "migrated": if status == "migrated" { 1 } else { 0 },
-                    "warnings": if status == "warning" { 1 } else { 0 }
+                    "warnings": if status == "warning" { 1 } else { 0 },
+                    "files_scanned": report.files_scanned,
+                    "files_modified": report.files_modified,
+                    "errors": file_errors,
+                    "warnings_count": file_warnings
                 }
             }));
         }
@@ -618,83 +583,142 @@ fn lint_project_stream(dir: &Path, options: LintOptions, report: &mut LintReport
     let total = items.len();
     let mut migrated_count = 0;
     let mut warning_count = 0;
+    let mut total_errors = 0;
+    let mut total_warnings = 0;
 
     for (idx, &item_idx) in order.iter().enumerate() {
         let item = &items[item_idx];
         let index = idx + 1;
 
-        emit_stream_event(&serde_json::json!({
-            "phase": "file_verify",
-            "event": "file_start",
-            "file": item.rel_path,
-            "index": index,
-            "total": total
-        }));
+        let (has_issues, file_errors, file_warnings) = emit_lint_file_verify_events(
+            &item.rel_path,
+            &item.formatted_content,
+            &item.issues,
+            options,
+            index,
+            total,
+        );
+        total_errors += file_errors;
+        total_warnings += file_warnings;
 
-        let diags = check_source(&item.formatted_content, &item.rel_path, DEFAULT_MAX_ERRORS_PER_FILE);
-
-        for diag in &diags {
-            emit_stream_event(&serde_json::json!({
-                "phase": "file_verify",
-                "event": "diagnostic",
-                "file": item.rel_path,
-                "level": diag.level.as_str(),
-                "code": diag.code,
-                "message": diag.message,
-                "line": diag.span.start.line,
-                "col": diag.span.start.col,
-                "diagnostic": diag
-            }));
-        }
-
-        if diags.is_empty() {
-            for issue in &item.issues {
-                emit_stream_event(&serde_json::json!({
-                    "phase": "file_verify",
-                    "event": "diagnostic",
-                    "file": item.rel_path,
-                    "level": issue.level.as_str(),
-                    "code": issue.code,
-                    "message": issue.message,
-                    "line": issue.line,
-                    "col": issue.column
-                }));
-            }
-        }
-
-        let has_issues = !diags.is_empty()
-            || (!options.fix && !item.issues.is_empty())
-            || item.issues.iter().any(|i| i.level == IssueLevel::Error);
-
-        let status = if has_issues {
+        if has_issues {
             warning_count += 1;
-            "warning"
         } else {
             migrated_count += 1;
-            "migrated"
-        };
-
-        emit_stream_event(&serde_json::json!({
-            "phase": "file_verify",
-            "event": "file_complete",
-            "file": item.rel_path,
-            "index": index,
-            "total": total,
-            "status": status,
-            "diagnostics": diags
-        }));
+        }
     }
+
+    report.stream_errors = total_errors;
 
     emit_stream_event(&serde_json::json!({
         "phase": "all_done",
         "event": "complete",
+        "files_scanned": report.files_scanned,
+        "files_modified": report.files_modified,
+        "errors": total_errors,
+        "warnings": total_warnings,
         "summary": {
             "migrated": migrated_count,
-            "warnings": warning_count
+            "warnings": warning_count,
+            "files_scanned": report.files_scanned,
+            "files_modified": report.files_modified,
+            "errors": total_errors,
+            "warnings_count": total_warnings
         }
     }));
 
     Ok(())
+}
+
+/// Emit Phase 2 `file_start`, `diagnostic`, and `file_complete` NDJSON events for one file,
+/// ensuring diagnostic fields match `--format=json` (`code`, `level`, `message`, `file`, `line`, `column`, `span`).
+fn emit_lint_file_verify_events(
+    rel_path: &str,
+    formatted_content: &str,
+    issues: &[Issue],
+    options: LintOptions,
+    index: usize,
+    total: usize,
+) -> (bool, usize, usize) {
+    emit_stream_event(&serde_json::json!({
+        "phase": "file_verify",
+        "event": "file_start",
+        "file": rel_path,
+        "index": index,
+        "total": total
+    }));
+
+    let diags = check_source(formatted_content, rel_path, DEFAULT_MAX_ERRORS_PER_FILE);
+    let mut errors_count = 0;
+    let mut warnings_count = 0;
+
+    for diag in &diags {
+        match diag.level {
+            crate::diagnostic::DiagnosticLevel::Error
+            | crate::diagnostic::DiagnosticLevel::InternalError => errors_count += 1,
+            crate::diagnostic::DiagnosticLevel::Warning => warnings_count += 1,
+            _ => {}
+        }
+        emit_stream_event(&serde_json::json!({
+            "phase": "file_verify",
+            "event": "diagnostic",
+            "level": diag.level.as_str(),
+            "code": diag.code,
+            "message": diag.message,
+            "file": rel_path,
+            "line": diag.span.start.line,
+            "column": diag.span.start.col,
+            "col": diag.span.start.col,
+            "span": {
+                "start": diag.span.start.byte,
+                "end": diag.span.end.byte
+            },
+            "diagnostic": diag
+        }));
+    }
+
+    if diags.is_empty() {
+        for issue in issues {
+            match issue.level {
+                IssueLevel::Error => errors_count += 1,
+                IssueLevel::Warning => warnings_count += 1,
+                _ => {}
+            }
+            emit_stream_event(&serde_json::json!({
+                "phase": "file_verify",
+                "event": "diagnostic",
+                "level": issue.level.as_str(),
+                "code": issue.code,
+                "message": issue.message,
+                "file": rel_path,
+                "line": issue.line,
+                "column": issue.column,
+                "col": issue.column,
+                "span": {
+                    "start": issue.span.start,
+                    "end": issue.span.end
+                }
+            }));
+        }
+    }
+
+    let has_issues = !diags.is_empty()
+        || (!options.fix && !issues.is_empty())
+        || issues.iter().any(|i| i.level == IssueLevel::Error);
+
+    let status = if has_issues { "warning" } else { "migrated" };
+
+    emit_stream_event(&serde_json::json!({
+        "phase": "file_verify",
+        "event": "file_complete",
+        "file": rel_path,
+        "index": index,
+        "total": total,
+        "status": status,
+        "diagnostics": diags
+    }));
+
+    (has_issues, errors_count, warnings_count)
 }
 
 fn lint_directory_recursive(dir: &Path, options: LintOptions, report: &mut LintReport) -> io::Result<()> {
@@ -819,4 +843,35 @@ pub fn replace_strict_equality_operators(source: &str) -> String {
     }
 
     output
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_lint_template_source_with_multibyte_utf8() {
+        let src = "<div>สวัสดี กขค ☀️</div>\n<@? let $x = 1; @>\n<@ $x @>";
+        let res_fix = lint_template_source_with_options(
+            src,
+            "test.rade",
+            LintOptions {
+                fix: true,
+                case_change: false,
+                stream: false,
+            },
+        );
+        assert!(res_fix.formatted_content.contains("สวัสดี กขค ☀️"));
+
+        let res_check = lint_template_source_with_options(
+            src,
+            "test.rade",
+            LintOptions {
+                fix: false,
+                case_change: false,
+                stream: false,
+            },
+        );
+        assert_eq!(res_check.file_name, "test.rade");
+    }
 }

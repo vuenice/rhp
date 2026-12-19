@@ -3588,7 +3588,7 @@ fn test_cli_migrate_format_ndjson_flag_and_diagnostics() {
         .output()
         .expect("failed to run rhp migrate --format=ndjson");
 
-    assert!(output.status.success());
+    assert_eq!(output.status.code(), Some(1), "expected exit code 1 when errors exist in ndjson mode");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let events: Vec<Value> = stdout
         .lines()
@@ -3605,7 +3605,13 @@ fn test_cli_migrate_format_ndjson_flag_and_diagnostics() {
     assert!(diag_event.is_some(), "expected diagnostic event for syntax error");
     let diag = diag_event.unwrap();
     assert_eq!(diag["level"], "error");
+    assert!(diag["code"].as_str().is_some());
+    assert!(diag["message"].as_str().is_some());
     assert!(diag["file"].as_str().unwrap().contains("broken.php"));
+    assert!(diag["line"].as_u64().is_some());
+    assert!(diag["column"].as_u64().is_some());
+    assert!(diag["span"]["start"].as_u64().is_some());
+    assert!(diag["span"]["end"].as_u64().is_some());
 
     // Check broken.php file_complete has status "warning"
     let broken_complete = events.iter().find(|e| {
@@ -3616,9 +3622,12 @@ fn test_cli_migrate_format_ndjson_flag_and_diagnostics() {
     assert!(broken_complete.is_some());
     assert_eq!(broken_complete.unwrap()["status"], "warning");
 
-    // Final summary has 1 warning and 1 migrated
+    // Final summary has files_scanned, files_modified, errors, warnings
     let final_event = events.last().unwrap();
     assert_eq!(final_event["phase"], "all_done");
+    assert_eq!(final_event["files_scanned"], 2);
+    assert!(final_event["errors"].as_u64().unwrap() >= 1);
+    assert!(final_event["warnings"].as_u64().is_some());
     assert_eq!(final_event["summary"]["warnings"], 1);
     assert_eq!(final_event["summary"]["migrated"], 1);
 
@@ -4171,3 +4180,64 @@ fn test_migrate_preserves_hebrew_and_utf8_strings_and_comments() {
     assert!(res.migrated_content.contains("'escaped_single' => '\\הגדרות'"), "Got:\n{}", res.migrated_content);
     assert!(res.migrated_content.contains("\"שלום {$name} ו\\עולם\""), "Got:\n{}", res.migrated_content);
 }
+
+#[test]
+fn test_migrate_parameter_and_property_types_with_docblocks_and_comments() {
+    let input = concat!(
+        "<?php\n",
+        "namespace App;\n",
+        "class Foo {\n",
+        "    /** @var string $name */\n",
+        "    public string $name;\n",
+        "    public /* inline */ ?int $age = null;\n",
+        "    public /* untyped */ $raw;\n",
+        "    public function __construct(\n",
+        "        /** @var array{ uuid?: string } $identifier */\n",
+        "        private array $identifier,\n",
+        "        #[SomeAttr]\n",
+        "        /** @var string $label */\n",
+        "        public readonly /* comment */ string $label,\n",
+        "        /** @var mixed $untyped */\n",
+        "        $untyped,\n",
+        "    ) {}\n",
+        "}\n"
+    );
+
+    let res = migrate_source(input, "src/Foo.php");
+    assert!(res.modified);
+    assert!(
+        res.migrated_content.contains("    /** @var string $name */\n    public $name: string;"),
+        "Got:\n{}",
+        res.migrated_content
+    );
+    assert!(
+        res.migrated_content.contains("    public /* inline */ $age: ?int = null;"),
+        "Got:\n{}",
+        res.migrated_content
+    );
+    assert!(
+        res.migrated_content.contains("    public /* untyped */ $raw;"),
+        "Got:\n{}",
+        res.migrated_content
+    );
+    assert!(
+        res.migrated_content.contains(
+            "        /** @var array{ uuid?: string } $identifier */\n        private $identifier: array,"
+        ),
+        "Got:\n{}",
+        res.migrated_content
+    );
+    assert!(
+        res.migrated_content.contains(
+            "        #[SomeAttr]\n        /** @var string $label */\n        public readonly /* comment */ $label: string,"
+        ),
+        "Got:\n{}",
+        res.migrated_content
+    );
+    assert!(
+        res.migrated_content.contains("        /** @var mixed $untyped */\n        $untyped,"),
+        "Got:\n{}",
+        res.migrated_content
+    );
+}
+
