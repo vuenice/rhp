@@ -121,7 +121,10 @@ impl SourceFile {
 
     /// Resolve a byte offset to a 1-based (line, column).
     pub fn line_col(&self, offset: usize) -> (usize, usize) {
-        let offset = offset.min(self.source.len());
+        let mut offset = offset.min(self.source.len());
+        while offset > 0 && !self.source.is_char_boundary(offset) {
+            offset -= 1;
+        }
         let line_idx = match self.line_starts.binary_search(&offset) {
             Ok(idx) => idx,
             Err(idx) => idx.saturating_sub(1),
@@ -136,7 +139,10 @@ impl SourceFile {
     /// Resolve a byte offset to a 1-based (line, column in UTF-16 code units).
     /// Aligns with the Language Server Protocol (LSP) character position specification.
     pub fn line_col_utf16(&self, offset: usize) -> (usize, usize) {
-        let offset = offset.min(self.source.len());
+        let mut offset = offset.min(self.source.len());
+        while offset > 0 && !self.source.is_char_boundary(offset) {
+            offset -= 1;
+        }
         let line_idx = match self.line_starts.binary_search(&offset) {
             Ok(idx) => idx,
             Err(idx) => idx.saturating_sub(1),

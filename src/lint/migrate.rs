@@ -132,6 +132,8 @@ pub struct MigrateReport {
     pub files_modified: usize,
     pub results: Vec<MigrateFileResult>,
     pub warnings: Vec<String>,
+    #[serde(skip)]
+    pub errors_count: usize,
 }
 
 impl MigrateReport {
@@ -1017,50 +1019,37 @@ pub fn migrate_path(target: &Path, options: MigrateOptions) -> io::Result<Migrat
             }));
 
             // Phase 2
-            emit_stream_event(&serde_json::json!({
-                "phase": "file_verify",
-                "event": "file_start",
-                "file": rel_path,
-                "index": 1,
-                "total": 1
-            }));
+            let is_template = rel_path.ends_with(".rade.rhp")
+                || rel_path.ends_with(".blade.php")
+                || rel_path.ends_with(".rade")
+                || rel_path.ends_with(".phtml")
+                || is_php_view_template(&res.migrated_content, &rel_path)
+                || is_template_source(&res.migrated_content);
 
-            let diags = check_source(&res.migrated_content, &rel_path, DEFAULT_MAX_ERRORS_PER_FILE);
-
-            for diag in &diags {
-                emit_stream_event(&serde_json::json!({
-                    "phase": "file_verify",
-                    "event": "diagnostic",
-                    "file": rel_path,
-                    "level": diag.level.as_str(),
-                    "code": diag.code,
-                    "message": diag.message,
-                    "line": diag.span.start.line,
-                    "col": diag.span.start.col,
-                    "diagnostic": diag
-                }));
-            }
-
-            let status = if diags.is_empty() && res.warnings.is_empty() {
-                "migrated"
-            } else {
-                "warning"
-            };
-
-            emit_stream_event(&serde_json::json!({
-                "phase": "file_verify",
-                "event": "file_complete",
-                "file": rel_path,
-                "status": status,
-                "diagnostics": diags
-            }));
+            let (migrated_ok, file_errors, file_warnings) = emit_migrate_file_verify_events(
+                &rel_path,
+                &res.migrated_content,
+                &res.warnings,
+                is_template,
+                1,
+                1,
+            );
+            report.errors_count = file_errors;
 
             emit_stream_event(&serde_json::json!({
                 "phase": "all_done",
                 "event": "complete",
+                "files_scanned": report.files_scanned,
+                "files_modified": report.files_modified,
+                "errors": file_errors,
+                "warnings": file_warnings,
                 "summary": {
-                    "migrated": if status == "migrated" { 1 } else { 0 },
-                    "warnings": if status == "warning" { 1 } else { 0 }
+                    "migrated": if migrated_ok { 1 } else { 0 },
+                    "warnings": if migrated_ok { 0 } else { 1 },
+                    "files_scanned": report.files_scanned,
+                    "files_modified": report.files_modified,
+                    "errors": file_errors,
+                    "warnings_count": file_warnings
                 }
             }));
         }
@@ -1165,9 +1154,17 @@ pub fn migrate_project_in_stages(
             emit_stream_event(&serde_json::json!({
                 "phase": "all_done",
                 "event": "complete",
+                "files_scanned": 0,
+                "files_modified": 0,
+                "errors": 0,
+                "warnings": 0,
                 "summary": {
                     "migrated": 0,
-                    "warnings": 0
+                    "warnings": 0,
+                    "files_scanned": 0,
+                    "files_modified": 0,
+                    "errors": 0,
+                    "warnings_count": 0
                 }
             }));
         }
@@ -1572,19 +1569,13 @@ pub fn migrate_project_in_stages(
         let total = items.len();
         let mut migrated_count = 0;
         let mut warning_count = 0;
+        let mut total_errors = 0;
+        let mut total_warnings = 0;
 
         for (idx, &item_idx) in order.iter().enumerate() {
             let item = &items[item_idx];
             let index = idx + 1;
             let rel_path = format_relative_file_path(&item.path, dir);
-
-            emit_stream_event(&serde_json::json!({
-                "phase": "file_verify",
-                "event": "file_start",
-                "file": rel_path,
-                "index": index,
-                "total": total
-            }));
 
             let is_template = rel_path.ends_with(".rade.rhp")
                 || rel_path.ends_with(".blade.php")
@@ -1597,54 +1588,132 @@ pub fn migrate_project_in_stages(
                 || is_php_view_template(&item.current_content, &rel_path)
                 || is_template_source(&item.current_content);
 
-            let diags = if is_template {
-                crate::diagnostic::check::check_template_source(&item.current_content, &rel_path, DEFAULT_MAX_ERRORS_PER_FILE)
-            } else {
-                check_source(&item.current_content, &rel_path, DEFAULT_MAX_ERRORS_PER_FILE)
-            };
+            let (migrated_ok, file_errors, file_warnings) = emit_migrate_file_verify_events(
+                &rel_path,
+                &item.current_content,
+                &item.warnings,
+                is_template,
+                index,
+                total,
+            );
+            total_errors += file_errors;
+            total_warnings += file_warnings;
 
-            for diag in &diags {
-                emit_stream_event(&serde_json::json!({
-                    "phase": "file_verify",
-                    "event": "diagnostic",
-                    "file": rel_path,
-                    "level": diag.level.as_str(),
-                    "code": diag.code,
-                    "message": diag.message,
-                    "line": diag.span.start.line,
-                    "col": diag.span.start.col,
-                    "diagnostic": diag
-                }));
-            }
-
-            let status = if diags.is_empty() && item.warnings.is_empty() {
+            if migrated_ok {
                 migrated_count += 1;
-                "migrated"
             } else {
                 warning_count += 1;
-                "warning"
-            };
-
-            emit_stream_event(&serde_json::json!({
-                "phase": "file_verify",
-                "event": "file_complete",
-                "file": rel_path,
-                "status": status,
-                "diagnostics": diags
-            }));
+            }
         }
+
+        report.errors_count = total_errors;
 
         emit_stream_event(&serde_json::json!({
             "phase": "all_done",
             "event": "complete",
+            "files_scanned": report.files_scanned,
+            "files_modified": report.files_modified,
+            "errors": total_errors,
+            "warnings": total_warnings,
             "summary": {
                 "migrated": migrated_count,
-                "warnings": warning_count
+                "warnings": warning_count,
+                "files_scanned": report.files_scanned,
+                "files_modified": report.files_modified,
+                "errors": total_errors,
+                "warnings_count": total_warnings
             }
         }));
     }
 
     Ok(())
+}
+
+/// Emit Phase 2 `file_start`, `diagnostic` (compiler diagnostics and migration warnings),
+/// and `file_complete` NDJSON events for one migrated file.
+fn emit_migrate_file_verify_events(
+    rel_path: &str,
+    content: &str,
+    migration_warnings: &[String],
+    is_template: bool,
+    index: usize,
+    total: usize,
+) -> (bool, usize, usize) {
+    emit_stream_event(&serde_json::json!({
+        "phase": "file_verify",
+        "event": "file_start",
+        "file": rel_path,
+        "index": index,
+        "total": total
+    }));
+
+    let diags = if is_template {
+        crate::diagnostic::check::check_template_source(content, rel_path, DEFAULT_MAX_ERRORS_PER_FILE)
+    } else {
+        check_source(content, rel_path, DEFAULT_MAX_ERRORS_PER_FILE)
+    };
+
+    let mut errors_count = 0;
+    let mut warnings_count = 0;
+
+    for diag in &diags {
+        match diag.level {
+            crate::diagnostic::DiagnosticLevel::Error
+            | crate::diagnostic::DiagnosticLevel::InternalError => errors_count += 1,
+            crate::diagnostic::DiagnosticLevel::Warning => warnings_count += 1,
+            _ => {}
+        }
+        emit_stream_event(&serde_json::json!({
+            "phase": "file_verify",
+            "event": "diagnostic",
+            "file": rel_path,
+            "level": diag.level.as_str(),
+            "code": diag.code,
+            "message": diag.message,
+            "line": diag.span.start.line,
+            "column": diag.span.start.col,
+            "col": diag.span.start.col,
+            "span": {
+                "start": diag.span.start.byte,
+                "end": diag.span.end.byte
+            },
+            "diagnostic": diag
+        }));
+    }
+
+    for warning in migration_warnings {
+        warnings_count += 1;
+        emit_stream_event(&serde_json::json!({
+            "phase": "file_verify",
+            "event": "diagnostic",
+            "file": rel_path,
+            "level": "warning",
+            "code": "migrate-warning",
+            "message": warning,
+            "line": 1,
+            "column": 1,
+            "col": 1,
+            "span": {
+                "start": 0,
+                "end": 0
+            }
+        }));
+    }
+
+    let migrated_ok = diags.is_empty() && migration_warnings.is_empty();
+    let status = if migrated_ok { "migrated" } else { "warning" };
+
+    emit_stream_event(&serde_json::json!({
+        "phase": "file_verify",
+        "event": "file_complete",
+        "file": rel_path,
+        "index": index,
+        "total": total,
+        "status": status,
+        "diagnostics": diags
+    }));
+
+    (migrated_ok, errors_count, warnings_count)
 }
 
 fn collect_project_files_recursive(
@@ -7262,6 +7331,10 @@ fn is_prop_modifier(tok: &Token<'_>) -> bool {
     ) || matches!(tok, Token::Ident("var"))
 }
 
+fn is_comment_token(tok: &Token<'_>) -> bool {
+    matches!(tok, Token::DocComment(_) | Token::BlockComment)
+}
+
 /// Migrates PHP parameter types (`Type $param`) and class property types (`public Type $prop;`)
 /// to RHP colon syntax (`$param: Type`, `public $prop: Type;`).
 /// Preserves prefix nullable `?Type` as `$param: ?Type` and `$prop: ?Type`.
@@ -7303,11 +7376,20 @@ pub fn migrate_php_parameter_and_property_types(source: &str) -> (String, usize)
             }
             Token::Function | Token::Fn => {
                 let mut j = i + 1;
+                while j < n && is_comment_token(&tokens[j].token) {
+                    j += 1;
+                }
                 if j < n && matches!(tokens[j].token, Token::Ampersand) {
                     j += 1;
+                    while j < n && is_comment_token(&tokens[j].token) {
+                        j += 1;
+                    }
                 }
                 if j < n && matches!(tokens[j].token, Token::Ident(_)) {
                     j += 1;
+                    while j < n && is_comment_token(&tokens[j].token) {
+                        j += 1;
+                    }
                 }
                 if j < n && matches!(tokens[j].token, Token::OpenParen) {
                     let paren_open = j;
@@ -7331,7 +7413,10 @@ pub fn migrate_php_parameter_and_property_types(source: &str) -> (String, usize)
             tok if is_prop_modifier(tok) && class_depth_stack.last() == Some(&brace_depth) =>
             {
                 let mut m_end = i;
-                while m_end < n && is_prop_modifier(&tokens[m_end].token) {
+                while m_end < n
+                    && (is_prop_modifier(&tokens[m_end].token)
+                        || is_comment_token(&tokens[m_end].token))
+                {
                     m_end += 1;
                 }
                 if m_end < n && !matches!(tokens[m_end].token, Token::Function | Token::Const | Token::Use) {
@@ -7421,26 +7506,34 @@ fn migrate_single_parameter(
     edits: &mut Vec<TextEdit>,
 ) {
     let mut k = start;
-    // 1. Skip attribute blocks: #[...]
-    while k < end && matches!(tokens[k].token, Token::AttributeStart) {
-        k += 1;
-        let mut b_depth = 1;
-        while k < end && b_depth > 0 {
-            match &tokens[k].token {
-                Token::OpenBracket => b_depth += 1,
-                Token::CloseBracket => b_depth -= 1,
-                _ => {}
-            }
+    // 1. Skip leading/interleaved comments, attribute blocks (#[...]), and constructor promotion modifiers
+    loop {
+        while k < end && is_comment_token(&tokens[k].token) {
             k += 1;
         }
-    }
-
-    // 2. Skip constructor promotion modifiers: public, protected, private, readonly
-    while k < end && matches!(
-        tokens[k].token,
-        Token::Public | Token::Protected | Token::Private | Token::Readonly
-    ) {
-        k += 1;
+        if k < end && matches!(tokens[k].token, Token::AttributeStart) {
+            k += 1;
+            let mut b_depth = 1;
+            while k < end && b_depth > 0 {
+                match &tokens[k].token {
+                    Token::OpenBracket => b_depth += 1,
+                    Token::CloseBracket => b_depth -= 1,
+                    _ => {}
+                }
+                k += 1;
+            }
+            continue;
+        }
+        if k < end
+            && matches!(
+                tokens[k].token,
+                Token::Public | Token::Protected | Token::Private | Token::Readonly
+            )
+        {
+            k += 1;
+            continue;
+        }
+        break;
     }
 
     let type_start_idx = k;

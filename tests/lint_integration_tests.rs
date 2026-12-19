@@ -1225,10 +1225,11 @@ fn test_cli_lint_format_ndjson_flag_and_diagnostics() {
         .arg("lint")
         .arg(&temp_dir)
         .arg("--format=ndjson")
+        .arg("--fix")
         .output()
         .expect("failed to run rhp run lint --format=ndjson");
 
-    assert!(output.status.success());
+    assert_eq!(output.status.code(), Some(1), "expected exit code 1 when errors exist in ndjson mode");
     let stdout = String::from_utf8_lossy(&output.stdout);
     let events: Vec<Value> = stdout
         .lines()
@@ -1238,14 +1239,20 @@ fn test_cli_lint_format_ndjson_flag_and_diagnostics() {
 
     assert!(events.iter().any(|e| e["phase"] == "project_regex" && e["event"] == "start"));
 
-    // Check for diagnostic event on broken.rhp
+    // Check for diagnostic event on broken.rhp with full --format=json schema parity
     let diag_event = events
         .iter()
         .find(|e| e["phase"] == "file_verify" && e["event"] == "diagnostic");
     assert!(diag_event.is_some(), "expected diagnostic event for syntax error");
     let diag = diag_event.unwrap();
     assert_eq!(diag["level"], "error");
+    assert!(diag["code"].as_str().is_some());
+    assert!(diag["message"].as_str().is_some());
     assert!(diag["file"].as_str().unwrap().contains("broken.rhp"));
+    assert!(diag["line"].as_u64().is_some());
+    assert!(diag["column"].as_u64().is_some());
+    assert!(diag["span"]["start"].as_u64().is_some());
+    assert!(diag["span"]["end"].as_u64().is_some());
 
     // Check broken.rhp file_complete has status "warning"
     let broken_complete = events.iter().find(|e| {
@@ -1256,9 +1263,12 @@ fn test_cli_lint_format_ndjson_flag_and_diagnostics() {
     assert!(broken_complete.is_some());
     assert_eq!(broken_complete.unwrap()["status"], "warning");
 
-    // Final summary has 1 warning and 1 migrated
+    // Final summary has files_scanned, files_modified, errors, warnings
     let final_event = events.last().unwrap();
     assert_eq!(final_event["phase"], "all_done");
+    assert_eq!(final_event["files_scanned"], 2);
+    assert!(final_event["errors"].as_u64().unwrap() >= 1);
+    assert!(final_event["warnings"].as_u64().is_some());
     assert_eq!(final_event["summary"]["warnings"], 1);
     assert_eq!(final_event["summary"]["migrated"], 1);
 
@@ -1344,3 +1354,31 @@ fn test_legacy_php_functions_not_rewritten_to_phpfun() {
     assert!(out.contains("function pageTitle()"), "Expected page_title -> pageTitle in:\n{}", out);
     assert!(out.contains("function pageContent()"), "Expected page_content -> pageContent in:\n{}", out);
 }
+
+#[test]
+fn test_casing_promoted_constructor_property_access() {
+    let source = concat!(
+        "class ArticleDimensionContentAdditionalWebspace {\n",
+        "    protected $id: int;\n",
+        "    public function __construct(\n",
+        "        protected $additionalWebspace: string,\n",
+        "        protected $articleDimensionContent: ArticleDimensionContent\n",
+        "    ) {}\n",
+        "    public function getAdditionalWebspace(): string {\n",
+        "        return $this->additionalWebspace;\n",
+        "    }\n",
+        "    public function getArticleDimensionContent(): ArticleDimensionContent {\n",
+        "        return $this->articleDimensionContent;\n",
+        "    }\n",
+        "}\n",
+    );
+
+    let result = rhp::lint::lint_source(source, "ArticleDimensionContentAdditionalWebspace.rhp");
+    let out = &result.formatted_content;
+
+    assert!(out.contains("protected $additional_webspace: string"), "Got:\n{}", out);
+    assert!(out.contains("protected $article_dimension_content: ArticleDimensionContent"), "Got:\n{}", out);
+    assert!(out.contains("return $this->additional_webspace;"), "Got:\n{}", out);
+    assert!(out.contains("return $this->article_dimension_content;"), "Got:\n{}", out);
+}
+

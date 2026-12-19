@@ -489,7 +489,7 @@ fn is_function_declaration_start(line: &str) -> bool {
         }
 
         // Check for whole keyword "function"
-        if line[i..].starts_with("function") {
+        if chars[i..].starts_with(&['f', 'u', 'n', 'c', 't', 'i', 'o', 'n']) {
             let before_ok = i == 0 || (!chars[i - 1].is_alphanumeric() && chars[i - 1] != '_' && chars[i - 1] != '$');
             let after_idx = i + 8;
             let after_ok = after_idx < n && (chars[after_idx].is_whitespace() || chars[after_idx] == '&');
@@ -736,7 +736,7 @@ fn format_line_spacing(line: &str) -> String {
 
         // Handle single-line comments: preserve rest of line verbatim
         if (c == '/' && i + 1 < n && chars[i + 1] == '/') || c == '#' {
-            output.push_str(&line[i..]);
+            output.extend(&chars[i..]);
             break;
         }
 
@@ -2178,4 +2178,24 @@ fn should_add_semicolon(
     }
 
     true
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_is_function_declaration_start_with_multibyte_utf8() {
+        // Reproduces panic when multi-byte UTF-8 (e.g. U+FE0F) precedes non-ASCII text or keywords
+        assert!(!is_function_declaration_start("$label = \"☀️\"; $x = \"️\";"));
+        assert!(is_function_declaration_start("$x = \"☀️\"; function foo()"));
+        assert!(!is_function_declaration_start("$a = \"☀️\"; $b = 1;"));
+    }
+
+    #[test]
+    fn test_format_line_spacing_with_multibyte_utf8_before_comment() {
+        let line = "$x = \"☀️\"; // comment";
+        let formatted = format_line_spacing(line);
+        assert_eq!(formatted, "$x = \"☀️\"; // comment");
+    }
 }
