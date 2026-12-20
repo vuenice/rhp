@@ -1275,15 +1275,27 @@ impl ServerStateProvider {
 
 /// Launch HTTP server serving an RHP application (multi-threaded Tokio + HTTP/1.1 Keep-Alive).
 fn start_server(script_path: &str, host: &str, port: u16, mode: Option<RunMode>) {
+    let telemetry_env = std::env::var("RHP_TELEMETRY").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
+        || std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").map(|v| !v.is_empty()).unwrap_or(false);
+    rhp::telemetry::set_telemetry_enabled(telemetry_env);
+
     let addr = format!("{}:{}", host, port);
     let is_dev_mode = matches!(mode, Some(RunMode::Dev { .. }));
-    let initial_state = match boot_server_state(script_path) {
+    let jit_enabled = match mode {
+        Some(RunMode::Dev { .. }) => false,
+        Some(RunMode::Build { jit_enabled, .. }) => jit_enabled,
+        None => true,
+    };
+    let mut initial_state = match boot_server_state(script_path) {
         Ok(s) => s,
         Err(e) => {
             eprintln!("Error booting server application: {}", e);
             process::exit(1);
         }
     };
+    if let Some(state_mut) = std::sync::Arc::get_mut(&mut initial_state) {
+        state_mut.jit_enabled = jit_enabled;
+    }
 
     let state_provider = if is_dev_mode {
         let mtime = std::fs::metadata(script_path).and_then(|m| m.modified()).ok();

@@ -47,3 +47,21 @@ pub use tracer::{
     set_active_baggage, set_active_span_attribute, set_active_span_attributes, set_baggage_item,
     set_sample_rate, set_service_name, start_span, with_active_span, TracerConfig,
 };
+
+use std::sync::atomic::{AtomicBool, Ordering};
+
+static TELEMETRY_ENABLED: AtomicBool = AtomicBool::new(true);
+
+/// Enable or disable per-request telemetry (tracing spans & global metric mutexes).
+/// Disabling in high-throughput `rhp start` / `rhp fpm` servers eliminates per-request
+/// lock contention and span allocations.
+#[inline]
+pub fn set_telemetry_enabled(enabled: bool) {
+    TELEMETRY_ENABLED.store(enabled, Ordering::Relaxed);
+}
+
+/// Returns `true` if per-request telemetry collection is enabled.
+#[inline]
+pub fn is_telemetry_enabled() -> bool {
+    TELEMETRY_ENABLED.load(Ordering::Relaxed)
+}

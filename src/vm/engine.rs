@@ -322,7 +322,7 @@ pub const DEV_LOOP_WARN_THRESHOLD: u64 = 1_000;
 pub const DEV_LOOP_HARD_LIMIT: u64 = 100_000;
 
 pub struct VM {
-    module: IrModule,
+    module: std::sync::Arc<IrModule>,
     jit_enabled: bool,
     /// Contiguous virtual register file shared across all active [`CallFrame`]s.
     registers: Vec<PhpValue>,
@@ -355,7 +355,7 @@ pub struct VM {
     /// Instance-level exit hook to intercept exit() and die() without depending on global state.
     pub exit_hook: Option<std::sync::Arc<dyn Fn(i32) + Send + Sync>>,
     /// Optional nominal type hierarchy for `instanceof` and `AssertType` subtype checks.
-    type_hierarchy: Option<TypeHierarchy>,
+    type_hierarchy: Option<std::sync::Arc<TypeHierarchy>>,
     /// Maximum allowed call frame depth.
     max_call_depth: usize,
     /// Cranelift JIT compiler backend for hot loops and functions.
@@ -399,15 +399,29 @@ pub struct VM {
 impl VM {
     /// Construct a new Register VM from a compiled [`IrModule`] (or single [`BytecodeChunk`]).
     pub fn new(bytecode: impl Into<IrModule>, jit_enabled: bool) -> Self {
-        let module = bytecode.into();
+        let module = std::sync::Arc::new(bytecode.into());
+        Self::from_shared(module, jit_enabled)
+    }
+
+    /// Construct a new Register VM sharing a pre-compiled [`Arc<IrModule>`], running DI auto-wiring.
+    pub fn from_shared(module: std::sync::Arc<IrModule>, jit_enabled: bool) -> Self {
+        let mut container = crate::metadata::Container::new();
+        let _ = container.auto_wire(&module.metadata);
+        Self::from_shared_with_container(module, container, jit_enabled)
+    }
+
+    /// Construct a new Register VM sharing a pre-compiled [`Arc<IrModule>`] and a pre-wired [`Container`].
+    pub fn from_shared_with_container(
+        module: std::sync::Arc<IrModule>,
+        container: crate::metadata::Container,
+        jit_enabled: bool,
+    ) -> Self {
         let initial_regs = (module.main_chunk.num_registers as usize).max(64);
         let jit_engine = if jit_enabled {
             Some(JitEngine::new(JitConfig::new().with_enabled(true)))
         } else {
             None
         };
-        let mut container = crate::metadata::Container::new();
-        let _ = container.auto_wire(&module.metadata);
         let file_path = module.file_path.clone();
         let source_files = module.source_files.clone();
         Self {
@@ -739,6 +753,31 @@ impl VM {
         self.arena.drop_request()
     }
 
+    /// Reset remaining request-scoped VM state so this VM (and its warm `JitEngine`)
+    /// can be safely reused across requests on a persistent worker thread.
+    pub fn reset_for_request(&mut self) {
+        if !self.error_handlers.is_empty() {
+            self.error_handlers.clear();
+        }
+        if !self.exception_handlers.is_empty() {
+            self.exception_handlers.clear();
+        }
+        if !self.loop_iterations.is_empty() {
+            self.loop_iterations.clear();
+        }
+        if !self.loop_warned.is_empty() {
+            self.loop_warned.clear();
+        }
+        self.tick_counter = self.tick_budget;
+        self.container.clear_request_state();
+    }
+
+    /// Mutable access to class constants map for in-place rehydration.
+    #[inline]
+    pub fn class_constants_mut(&mut self) -> &mut HashMap<(String, String), PhpValue> {
+        &mut self.class_constants
+    }
+
     /// Mark this VM as running in persistent parent process boot mode.
     pub fn with_parent_process(mut self, is_parent: bool) -> Self {
         self.is_parent_process = is_parent;
@@ -789,6 +828,12 @@ impl VM {
 
     /// Attach a [`TypeHierarchy`] from the type checker for full class/interface subtype verification at runtime.
     pub fn with_type_hierarchy(mut self, hierarchy: TypeHierarchy) -> Self {
+        self.type_hierarchy = Some(std::sync::Arc::new(hierarchy));
+        self
+    }
+
+    /// Attach a shared [`Arc<TypeHierarchy>`] without cloning.
+    pub fn with_shared_type_hierarchy(mut self, hierarchy: std::sync::Arc<TypeHierarchy>) -> Self {
         self.type_hierarchy = Some(hierarchy);
         self
     }
@@ -800,9 +845,9 @@ impl VM {
     }
 
 
-    /// Mutable reference to the underlying compiled [`IrModule`].
+    /// Mutable reference to the underlying compiled [`IrModule`] (copy-on-write if shared).
     pub fn module_mut(&mut self) -> &mut IrModule {
-        &mut self.module
+        std::sync::Arc::make_mut(&mut self.module)
     }
 
     /// Returns whether JIT compilation is enabled for hot loops in this VM instance.
@@ -1109,9 +1154,14 @@ impl VM {
         &self.module
     }
 
+    /// Reference to the shared `Arc<IrModule>`.
+    pub fn module_arc(&self) -> &std::sync::Arc<IrModule> {
+        &self.module
+    }
+
     /// Reference to the attached nominal [`TypeHierarchy`] if available.
     pub fn type_hierarchy(&self) -> Option<&TypeHierarchy> {
-        self.type_hierarchy.as_ref()
+        self.type_hierarchy.as_deref()
     }
 
     /// Reference to evaluated static class properties (`(Class, Prop) -> Value`).
@@ -1851,7 +1901,7 @@ impl VM {
                         (PhpValue::SharedObject(obj), RhpType::Class(target_cls)) => {
                             self.is_class_instance_of(&obj.class_name, target_cls)
                         }
-                        _ => actual_val.matches_type_contract(&expected_ty, self.type_hierarchy.as_ref()),
+                        _ => actual_val.matches_type_contract(&expected_ty, self.type_hierarchy.as_deref()),
                     };
                     if !is_match {
                         return Err(self.make_error(
@@ -5132,7 +5182,7 @@ impl VM {
             .name(format!("rhp-future-{}", name))
             .spawn(move || {
                 let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                    let mut child_vm = VM::new(module, false);
+                    let mut child_vm = VM::from_shared(module, false);
                     for ((cls, prop), val) in static_props {
                         child_vm.static_properties.insert((cls, prop), val.to_php_value());
                     }
@@ -5140,7 +5190,7 @@ impl VM {
                         child_vm.class_constants.insert((cls, cst), val.to_php_value());
                     }
                     if let Some(h) = hierarchy {
-                        child_vm = child_vm.with_type_hierarchy(h);
+                        child_vm = child_vm.with_shared_type_hierarchy(h);
                     }
                     let upvalues: Vec<PhpValue> = frozen_upvalues
                         .into_iter()
@@ -5551,7 +5601,7 @@ impl VM {
                                     .spawn(move || {
                                         std::thread::sleep(std::time::Duration::from_millis(ms));
                                         let outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-                                            let mut child_vm = VM::new(module, false);
+                                            let mut child_vm = VM::from_shared(module, false);
                                             for ((cls, prop), val) in static_props {
                                                 child_vm.static_properties.insert((cls, prop), val.to_php_value());
                                             }
@@ -5559,7 +5609,7 @@ impl VM {
                                                 child_vm.class_constants.insert((cls, cst), val.to_php_value());
                                             }
                                             if let Some(h) = hierarchy {
-                                                child_vm = child_vm.with_type_hierarchy(h);
+                                                child_vm = child_vm.with_shared_type_hierarchy(h);
                                             }
                                             let upvalues: Vec<PhpValue> = frozen_upvalues
                                                 .into_iter()
@@ -11718,7 +11768,7 @@ impl VM {
                 let target_val = &args[0];
 
                 if let Some(ref back_ty) = enm.backing_type {
-                    if !target_val.matches_type_contract(back_ty, self.type_hierarchy.as_ref()) {
+                    if !target_val.matches_type_contract(back_ty, self.type_hierarchy.as_deref()) {
                         return Err(self.make_error(
                             RuntimeErrorKind::TypeContractViolation {
                                 expected: back_ty.clone(),
@@ -11800,7 +11850,7 @@ impl VM {
 
                 if !target_val.is_null() {
                     if let Some(ref back_ty) = enm.backing_type {
-                        if !target_val.matches_type_contract(back_ty, self.type_hierarchy.as_ref()) {
+                        if !target_val.matches_type_contract(back_ty, self.type_hierarchy.as_deref()) {
                             return Err(self.make_error(
                                 RuntimeErrorKind::TypeContractViolation {
                                     expected: back_ty.clone(),

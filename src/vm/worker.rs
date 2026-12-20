@@ -880,32 +880,39 @@ fn execute_isolated_request_inner(
     worker_id: usize,
     start: Instant,
 ) -> WorkerResponse {
-    // OpenTelemetry Distributed Tracing: Extract W3C traceparent and baggage
-    let (parent_ctx, baggage) = crate::telemetry::extract_trace_context(&request.headers);
-    if let Some(b) = baggage {
-        crate::telemetry::set_active_baggage(b);
-    }
-    let mut attrs = IndexMap::new();
-    attrs.insert(
-        "worker.id".to_string(),
-        crate::telemetry::AttributeValue::Int(worker_id as i64),
-    );
-    attrs.insert(
-        "request.id".to_string(),
-        crate::telemetry::AttributeValue::String(request.id.clone()),
-    );
-    let root_span_name = match &request.payload {
-        WorkerPayload::Source(_) | WorkerPayload::Precompiled => "HTTP Request".to_string(),
-        WorkerPayload::Call { func_name, .. } => format!("Call {}", func_name),
+    let telemetry_on = crate::telemetry::is_telemetry_enabled();
+    let (trace_id_opt, span_id_opt) = if telemetry_on {
+        // OpenTelemetry Distributed Tracing: Extract W3C traceparent and baggage
+        let (parent_ctx, baggage) = crate::telemetry::extract_trace_context(&request.headers);
+        if let Some(b) = baggage {
+            crate::telemetry::set_active_baggage(b);
+        }
+        let mut attrs = IndexMap::new();
+        attrs.insert(
+            "worker.id".to_string(),
+            crate::telemetry::AttributeValue::Int(worker_id as i64),
+        );
+        attrs.insert(
+            "request.id".to_string(),
+            crate::telemetry::AttributeValue::String(request.id.clone()),
+        );
+        let root_span_name = match &request.payload {
+            WorkerPayload::Source(_) | WorkerPayload::Precompiled => "HTTP Request".to_string(),
+            WorkerPayload::Call { func_name, .. } => format!("Call {}", func_name),
+        };
+        let root_ctx = crate::telemetry::start_span(
+            root_span_name,
+            crate::telemetry::SpanKind::Server,
+            parent_ctx.as_ref(),
+            attrs,
+        );
+        (
+            Some(root_ctx.trace_id.to_hex()),
+            Some(root_ctx.span_id.to_hex()),
+        )
+    } else {
+        (None, None)
     };
-    let root_ctx = crate::telemetry::start_span(
-        root_span_name,
-        crate::telemetry::SpanKind::Server,
-        parent_ctx.as_ref(),
-        attrs,
-    );
-    let trace_id_str = root_ctx.trace_id.to_hex();
-    let span_id_str = root_ctx.span_id.to_hex();
 
     match &request.payload {
         WorkerPayload::Source(source) => {
@@ -915,11 +922,13 @@ fn execute_isolated_request_inner(
                 Ok(t) => t,
                 Err(e) => {
                     let err_msg = e.to_string();
-                    crate::telemetry::counter("rhp.request.total", 1.0);
-                    crate::telemetry::counter("rhp.request.error", 1.0);
-                    crate::telemetry::record_active_span_error(&err_msg);
-                    crate::telemetry::capture_exception("CompilationError", &err_msg, &[], None);
-                    crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
+                    if telemetry_on {
+                        crate::telemetry::counter("rhp.request.total", 1.0);
+                        crate::telemetry::counter("rhp.request.error", 1.0);
+                        crate::telemetry::record_active_span_error(&err_msg);
+                        crate::telemetry::capture_exception("CompilationError", &err_msg, &[], None);
+                        crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
+                    }
 
                     let mut resp = WorkerResponse::error_response(
                         request.id.clone(),
@@ -928,8 +937,8 @@ fn execute_isolated_request_inner(
                         start.elapsed(),
                     );
                     resp.worker_id = worker_id;
-                    resp.trace_id = Some(trace_id_str);
-                    resp.span_id = Some(span_id_str);
+                    resp.trace_id = trace_id_opt;
+                    resp.span_id = span_id_opt;
                     return resp;
                 }
             };
@@ -940,11 +949,13 @@ fn execute_isolated_request_inner(
                     Ok(m) => m,
                     Err(e) => {
                         let err_msg = e.to_string();
-                        crate::telemetry::counter("rhp.request.total", 1.0);
-                        crate::telemetry::counter("rhp.request.error", 1.0);
-                        crate::telemetry::record_active_span_error(&err_msg);
-                        crate::telemetry::capture_exception("CompilationError", &err_msg, &[], None);
-                        crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
+                        if telemetry_on {
+                            crate::telemetry::counter("rhp.request.total", 1.0);
+                            crate::telemetry::counter("rhp.request.error", 1.0);
+                            crate::telemetry::record_active_span_error(&err_msg);
+                            crate::telemetry::capture_exception("CompilationError", &err_msg, &[], None);
+                            crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
+                        }
 
                         let mut resp = WorkerResponse::error_response(
                             request.id.clone(),
@@ -953,8 +964,8 @@ fn execute_isolated_request_inner(
                             start.elapsed(),
                         );
                         resp.worker_id = worker_id;
-                        resp.trace_id = Some(trace_id_str);
-                        resp.span_id = Some(span_id_str);
+                        resp.trace_id = trace_id_opt;
+                        resp.span_id = span_id_opt;
                         return resp;
                     }
                 };
@@ -985,10 +996,10 @@ fn execute_isolated_request_inner(
                 (res, f.stats)
             };
 
-            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, trace_id_str, span_id_str)
+            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, telemetry_on, trace_id_opt, span_id_opt, false)
         }
         WorkerPayload::Precompiled => {
-            let mut vm = state.create_worker_vm();
+            let mut vm = acquire_worker_vm(state);
             inject_request_globals(&mut vm, request);
             setup_request_context(request);
 
@@ -1004,10 +1015,10 @@ fn execute_isolated_request_inner(
                 (res, f.stats)
             };
 
-            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, trace_id_str, span_id_str)
+            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, telemetry_on, trace_id_opt, span_id_opt, true)
         }
         WorkerPayload::Call { func_name, args } => {
-            let mut vm = state.create_worker_vm();
+            let mut vm = acquire_worker_vm(state);
             inject_request_globals(&mut vm, request);
             setup_request_context(request);
 
@@ -1025,9 +1036,37 @@ fn execute_isolated_request_inner(
                 (res, f.stats)
             };
 
-            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, trace_id_str, span_id_str)
+            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, telemetry_on, trace_id_opt, span_id_opt, true)
         }
     }
+}
+
+thread_local! {
+    static WORKER_VM_CACHE: std::cell::RefCell<Option<VM>> = const { std::cell::RefCell::new(None) };
+}
+
+/// Acquire a thread-local persistent [`VM`] matching `state.module` and `state.jit_enabled`,
+/// or construct a new one if none is cached or the module/JIT config changed.
+#[inline]
+fn acquire_worker_vm(state: &EngineState) -> VM {
+    let cached = WORKER_VM_CACHE.with(|cell| cell.borrow_mut().take());
+    if let Some(mut vm) = cached {
+        if Arc::ptr_eq(vm.module_arc(), &state.module) && vm.is_jit_enabled() == state.jit_enabled {
+            state.rehydrate_into(&mut vm);
+            return vm;
+        }
+    }
+    state.create_worker_vm()
+}
+
+/// Reset request-scoped state and return the persistent [`VM`] (with its warm [`JitEngine`])
+/// to the thread-local pool.
+#[inline]
+fn release_worker_vm(mut vm: VM) {
+    vm.reset_for_request();
+    WORKER_VM_CACHE.with(|cell| {
+        *cell.borrow_mut() = Some(vm);
+    });
 }
 
 /// Finalize a worker VM execution: extract response metadata, drop the request arena,
@@ -1039,23 +1078,32 @@ fn finalize_vm_execution(
     request: &WorkerRequest,
     worker_id: usize,
     start: Instant,
-    trace_id_str: String,
-    span_id_str: String,
+    telemetry_on: bool,
+    trace_id_opt: Option<String>,
+    span_id_opt: Option<String>,
+    reuse_vm: bool,
 ) -> WorkerResponse {
     let (status_code, headers) = extract_response_metadata(&run_res);
     let output = vm.output().to_string();
     // Instantaneous O(1) request arena drop and register file flush
     let arena_drop = vm.finish_request();
+    if reuse_vm {
+        release_worker_vm(vm);
+    }
 
-    // Record request latency percentiles & counters in OpenTelemetry metrics
-    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-    crate::telemetry::histogram("rhp.request.duration_ms", elapsed_ms);
-    crate::telemetry::counter("rhp.request.total", 1.0);
+    if telemetry_on {
+        // Record request latency percentiles & counters in OpenTelemetry metrics
+        let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+        crate::telemetry::histogram("rhp.request.duration_ms", elapsed_ms);
+        crate::telemetry::counter("rhp.request.total", 1.0);
+    }
 
     match run_res {
         Ok(val) => {
-            crate::telemetry::counter("rhp.request.success", 1.0);
-            crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::ok()));
+            if telemetry_on {
+                crate::telemetry::counter("rhp.request.success", 1.0);
+                crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::ok()));
+            }
             WorkerResponse {
                 request_id: request.id.clone(),
                 status: WorkerResponseStatus::Success,
@@ -1066,18 +1114,20 @@ fn finalize_vm_execution(
                 worker_id,
                 fiber_stats: Some(stats),
                 arena_drop: Some(arena_drop),
-                trace_id: Some(trace_id_str),
-                span_id: Some(span_id_str),
+                trace_id: trace_id_opt,
+                span_id: span_id_opt,
                 status_code,
                 headers,
             }
         }
         Err(err) => {
             let err_msg = err.to_string();
-            crate::telemetry::counter("rhp.request.error", 1.0);
-            crate::telemetry::record_active_span_error(&err_msg);
-            crate::telemetry::capture_exception("RuntimeError", &err_msg, &[], None);
-            crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
+            if telemetry_on {
+                crate::telemetry::counter("rhp.request.error", 1.0);
+                crate::telemetry::record_active_span_error(&err_msg);
+                crate::telemetry::capture_exception("RuntimeError", &err_msg, &[], None);
+                crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
+            }
 
             WorkerResponse {
                 request_id: request.id.clone(),
@@ -1089,8 +1139,8 @@ fn finalize_vm_execution(
                 worker_id,
                 fiber_stats: Some(stats),
                 arena_drop: Some(arena_drop),
-                trace_id: Some(trace_id_str),
-                span_id: Some(span_id_str),
+                trace_id: trace_id_opt,
+                span_id: span_id_opt,
                 status_code: 500,
                 headers: Vec::new(),
             }
