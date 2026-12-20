@@ -29,7 +29,7 @@ fn print_rhpm_help() {
             "    --port <PORT>, -p <PORT>         Port for web server (defaults to 8080 or next available)\n",
             "    --host <HOST>                    Host interface to bind (defaults to 127.0.0.1)\n",
             "    --watch                          Enable source file watching\n",
-            "    --mode <fork|cluster>            Process execution mode (defaults to 'fork')\n\n",
+            "    --mode <cluster|fork>            Process execution mode (defaults to 'cluster')\n\n",
             "GLOBAL OPTIONS:\n",
             "    --version, -v                    Display version information\n",
             "    --help, -h                       Display this help message\n"

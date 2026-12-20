@@ -154,6 +154,8 @@ impl WorkerPoolBuilder {
 pub enum WorkerPayload {
     /// Source code script evaluated against the parent state.
     Source(String),
+    /// Execute the pre-compiled entry chunk already present in `EngineState.module`.
+    Precompiled,
     /// Direct function or static method invocation with zero parsing overhead.
     Call {
         func_name: String,
@@ -168,7 +170,7 @@ pub enum WorkerPayload {
 pub struct WorkerRequest {
     /// Unique identifier for this request.
     pub id: String,
-    /// Execution payload (script source or direct function call).
+    /// Execution payload (script source, precompiled entry, or direct function call).
     pub payload: WorkerPayload,
     /// Request query (`Request::get`) parameters.
     pub get_params: IndexMap<String, FrozenValue>,
@@ -194,6 +196,22 @@ impl WorkerRequest {
         Self {
             id: format!("req_{}", fastrand_u64()),
             payload: WorkerPayload::Source(source.into()),
+            get_params: IndexMap::new(),
+            post_params: IndexMap::new(),
+            server_vars: IndexMap::new(),
+            cookies: IndexMap::new(),
+            headers: IndexMap::new(),
+            globals: HashMap::new(),
+            session: IndexMap::new(),
+            files: IndexMap::new(),
+        }
+    }
+
+    /// Create a request executing the pre-compiled entry chunk from `EngineState` with zero parsing/lowering overhead.
+    pub fn precompiled() -> Self {
+        Self {
+            id: format!("req_{}", fastrand_u64()),
+            payload: WorkerPayload::Precompiled,
             get_params: IndexMap::new(),
             post_params: IndexMap::new(),
             server_vars: IndexMap::new(),
@@ -877,7 +895,7 @@ fn execute_isolated_request_inner(
         crate::telemetry::AttributeValue::String(request.id.clone()),
     );
     let root_span_name = match &request.payload {
-        WorkerPayload::Source(_) => "HTTP Request".to_string(),
+        WorkerPayload::Source(_) | WorkerPayload::Precompiled => "HTTP Request".to_string(),
         WorkerPayload::Call { func_name, .. } => format!("Call {}", func_name),
     };
     let root_ctx = crate::telemetry::start_span(
@@ -967,60 +985,26 @@ fn execute_isolated_request_inner(
                 (res, f.stats)
             };
 
-            let (status_code, headers) = extract_response_metadata(&run_res);
-            let output = vm.output().to_string();
-            // Instantaneous O(1) request arena drop and register file flush
-            let arena_drop = vm.finish_request();
+            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, trace_id_str, span_id_str)
+        }
+        WorkerPayload::Precompiled => {
+            let mut vm = state.create_worker_vm();
+            inject_request_globals(&mut vm, request);
+            setup_request_context(request);
 
-            // Record request latency percentiles & counters in OpenTelemetry metrics
-            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-            crate::telemetry::histogram("rhp.request.duration_ms", elapsed_ms);
-            crate::telemetry::counter("rhp.request.total", 1.0);
+            let fiber_name = format!("worker_{}_fiber_{}", worker_id, request.id);
+            let (run_res, stats) = {
+                let fiber = Fiber::new(fiber_name);
+                let guard = enter_fiber(fiber);
+                let res = vm.run();
+                let f = match &res {
+                    Ok(val) => guard.finish(val.clone()),
+                    Err(err) => guard.fail(err.to_string()),
+                };
+                (res, f.stats)
+            };
 
-            match run_res {
-                Ok(val) => {
-                    crate::telemetry::counter("rhp.request.success", 1.0);
-                    crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::ok()));
-                    WorkerResponse {
-                        request_id: request.id.clone(),
-                        status: WorkerResponseStatus::Success,
-                        value: FrozenValue::from_php_value(&val),
-                        output,
-                        duration: start.elapsed(),
-                        error: None,
-                        worker_id,
-                        fiber_stats: Some(stats),
-                        arena_drop: Some(arena_drop),
-                        trace_id: Some(trace_id_str),
-                        span_id: Some(span_id_str),
-                        status_code,
-                        headers,
-                    }
-                }
-                Err(err) => {
-                    let err_msg = err.to_string();
-                    crate::telemetry::counter("rhp.request.error", 1.0);
-                    crate::telemetry::record_active_span_error(&err_msg);
-                    crate::telemetry::capture_exception("RuntimeError", &err_msg, &[], None);
-                    crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
-
-                    WorkerResponse {
-                        request_id: request.id.clone(),
-                        status: WorkerResponseStatus::RuntimeError,
-                        value: FrozenValue::Null,
-                        output,
-                        duration: start.elapsed(),
-                        error: Some(err_msg),
-                        worker_id,
-                        fiber_stats: Some(stats),
-                        arena_drop: Some(arena_drop),
-                        trace_id: Some(trace_id_str),
-                        span_id: Some(span_id_str),
-                        status_code: 500,
-                        headers: Vec::new(),
-                    }
-                }
-            }
+            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, trace_id_str, span_id_str)
         }
         WorkerPayload::Call { func_name, args } => {
             let mut vm = state.create_worker_vm();
@@ -1041,58 +1025,74 @@ fn execute_isolated_request_inner(
                 (res, f.stats)
             };
 
-            let (status_code, headers) = extract_response_metadata(&run_res);
-            let output = vm.output().to_string();
-            // Instantaneous O(1) request arena drop and register file flush
-            let arena_drop = vm.finish_request();
+            finalize_vm_execution(vm, run_res, stats, request, worker_id, start, trace_id_str, span_id_str)
+        }
+    }
+}
 
-            let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
-            crate::telemetry::histogram("rhp.request.duration_ms", elapsed_ms);
-            crate::telemetry::counter("rhp.request.total", 1.0);
+/// Finalize a worker VM execution: extract response metadata, drop the request arena,
+/// record telemetry, and build a [`WorkerResponse`].
+fn finalize_vm_execution(
+    mut vm: VM,
+    run_res: Result<PhpValue, crate::vm::error::RuntimeError>,
+    stats: FiberStats,
+    request: &WorkerRequest,
+    worker_id: usize,
+    start: Instant,
+    trace_id_str: String,
+    span_id_str: String,
+) -> WorkerResponse {
+    let (status_code, headers) = extract_response_metadata(&run_res);
+    let output = vm.output().to_string();
+    // Instantaneous O(1) request arena drop and register file flush
+    let arena_drop = vm.finish_request();
 
-            match run_res {
-                Ok(val) => {
-                    crate::telemetry::counter("rhp.request.success", 1.0);
-                    crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::ok()));
-                    WorkerResponse {
-                        request_id: request.id.clone(),
-                        status: WorkerResponseStatus::Success,
-                        value: FrozenValue::from_php_value(&val),
-                        output,
-                        duration: start.elapsed(),
-                        error: None,
-                        worker_id,
-                        fiber_stats: Some(stats),
-                        arena_drop: Some(arena_drop),
-                        trace_id: Some(trace_id_str),
-                        span_id: Some(span_id_str),
-                        status_code,
-                        headers,
-                    }
-                }
-                Err(err) => {
-                    let err_msg = err.to_string();
-                    crate::telemetry::counter("rhp.request.error", 1.0);
-                    crate::telemetry::record_active_span_error(&err_msg);
-                    crate::telemetry::capture_exception("RuntimeError", &err_msg, &[], None);
-                    crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
+    // Record request latency percentiles & counters in OpenTelemetry metrics
+    let elapsed_ms = start.elapsed().as_secs_f64() * 1000.0;
+    crate::telemetry::histogram("rhp.request.duration_ms", elapsed_ms);
+    crate::telemetry::counter("rhp.request.total", 1.0);
 
-                    WorkerResponse {
-                        request_id: request.id.clone(),
-                        status: WorkerResponseStatus::RuntimeError,
-                        value: FrozenValue::Null,
-                        output: vm.output().to_string(),
-                        duration: start.elapsed(),
-                        error: Some(err_msg),
-                        worker_id,
-                        fiber_stats: Some(stats),
-                        arena_drop: Some(arena_drop),
-                        trace_id: Some(trace_id_str),
-                        span_id: Some(span_id_str),
-                        status_code: 500,
-                        headers: Vec::new(),
-                    }
-                }
+    match run_res {
+        Ok(val) => {
+            crate::telemetry::counter("rhp.request.success", 1.0);
+            crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::ok()));
+            WorkerResponse {
+                request_id: request.id.clone(),
+                status: WorkerResponseStatus::Success,
+                value: FrozenValue::from_php_value(&val),
+                output,
+                duration: start.elapsed(),
+                error: None,
+                worker_id,
+                fiber_stats: Some(stats),
+                arena_drop: Some(arena_drop),
+                trace_id: Some(trace_id_str),
+                span_id: Some(span_id_str),
+                status_code,
+                headers,
+            }
+        }
+        Err(err) => {
+            let err_msg = err.to_string();
+            crate::telemetry::counter("rhp.request.error", 1.0);
+            crate::telemetry::record_active_span_error(&err_msg);
+            crate::telemetry::capture_exception("RuntimeError", &err_msg, &[], None);
+            crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(&err_msg)));
+
+            WorkerResponse {
+                request_id: request.id.clone(),
+                status: WorkerResponseStatus::RuntimeError,
+                value: FrozenValue::Null,
+                output,
+                duration: start.elapsed(),
+                error: Some(err_msg),
+                worker_id,
+                fiber_stats: Some(stats),
+                arena_drop: Some(arena_drop),
+                trace_id: Some(trace_id_str),
+                span_id: Some(span_id_str),
+                status_code: 500,
+                headers: Vec::new(),
             }
         }
     }
@@ -1753,5 +1753,34 @@ fn fastrand_u64() -> u64 {
             Ok(_) => return next,
             Err(curr) => state = curr,
         }
+    }
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::vm::parent_process::ParentProcess;
+
+    #[test]
+    fn test_precompiled_request_executes_without_recompilation() {
+        let src = r#"
+$path = Request::server("PATH_INFO") ?? "/";
+if ($path == "/json") {
+    print("{\"ok\":true}");
+} else {
+    print("hello:" + string($path));
+}
+"#;
+        let state = ParentProcess::boot(src).expect("boot should succeed");
+
+        let req1 = WorkerRequest::precompiled().with_server("PATH_INFO", "/json");
+        let resp1 = execute_isolated_request(&state, &req1, 0);
+        assert_eq!(resp1.status, WorkerResponseStatus::Success);
+        assert_eq!(resp1.output(), "{\"ok\":true}");
+
+        let req2 = WorkerRequest::precompiled().with_server("PATH_INFO", "/world");
+        let resp2 = execute_isolated_request(&state, &req2, 0);
+        assert_eq!(resp2.status, WorkerResponseStatus::Success);
+        assert_eq!(resp2.output(), "hello:/world");
     }
 }
