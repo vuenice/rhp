@@ -1,6 +1,44 @@
 ---
 // PerformanceBenchmarks.astro
 const benchmarksRepoUrl = "https://github.com/vuenice/rhp-examples/tree/main/benchmarks";
+
+const rows = [
+  {
+    route: "/json",
+    rhp: "156,324 req/s (36.0 MB)",
+    php: "94,155 req/s (477.0 MB)",
+    advantage: "1.66x faster, 13.3x less RAM, 22.0x req/s/MB",
+    highlight: true,
+  },
+  {
+    route: "/io",
+    rhp: "108,351 req/s (192.1 MB)",
+    php: "38,888 req/s (507.8 MB)",
+    advantage: "2.79x faster, 2.6x less RAM, 7.4x req/s/MB",
+    highlight: true,
+  },
+  {
+    route: "/compute",
+    rhp: "62,403 req/s (124.1 MB)",
+    php: "44,666 req/s (477.7 MB)",
+    advantage: "1.40x faster, 3.8x less RAM, 5.4x req/s/MB",
+    highlight: true,
+  },
+  {
+    route: "/db?queries=20",
+    rhp: "4,513 req/s / 90,261 QPS (142.4 MB)",
+    php: "7,192 req/s / 143,848 QPS (507.5 MB)",
+    advantage: "3.6x less RAM, 2.2x req/s/MB (PHP leads raw QPS)",
+    highlight: false,
+  },
+  {
+    route: "/app",
+    rhp: "5,180 req/s (144.2 MB)",
+    php: "15,661 req/s (507.8 MB)",
+    advantage: "3.5x less RAM, 1.17x req/s/MB (PHP leads raw RPS)",
+    highlight: false,
+  },
+];
 ---
 
 <section id="benchmarks" class="py-20 bg-slate-50/50 dark:bg-[#0A0E17]/50 border-y border-slate-200/80 dark:border-slate-800/80 transition-colors">
@@ -12,48 +50,60 @@ const benchmarksRepoUrl = "https://github.com/vuenice/rhp-examples/tree/main/ben
         Empirical Benchmarks
       </div>
       <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-        ~20× Lower Memory Footprint
+        Up to 2.79× Faster. Sweeps Memory Efficiency Across All 5 Routes.
       </h2>
       <p class="text-base sm:text-lg text-slate-600 dark:text-slate-400">
-        Early empirical measurements comparing <code class="font-mono text-sm text-brand-500">rhp build --server</code> against PHP-FPM + Nginx, with full methodology and caveats published openly.
+        RHP vs. <strong class="text-slate-900 dark:text-slate-200">PHP 8.3 (PHP-FPM + Nginx + OPcache)</strong> — median of <strong class="text-slate-900 dark:text-slate-200">3 × 30s @ c=100</strong>.
       </p>
     </div>
 
-    <!-- Positive Highlights Grid -->
-    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+    <!-- Hero Cards -->
+    <div class="grid grid-cols-1 sm:grid-cols-2 lg:grid-cols-4 gap-6 mb-10">
       <div class="rounded-2xl border border-emerald-500/25 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
         <div class="text-xs font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-2">
-          Total RSS Memory
+          JSON (/json)
         </div>
-        <div class="text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
-          16.9–17.7 MB
+        <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
+          156,324 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          vs. <span class="font-mono text-slate-800 dark:text-slate-200">348.4–379.9 MB</span> for PHP-FPM (<strong class="text-emerald-600 dark:text-emerald-400">~20× lower memory</strong>).
+          vs. <span class="font-mono text-slate-800 dark:text-slate-200">94,155 req/s</span> (<strong class="text-emerald-600 dark:text-emerald-400">1.66x faster</strong>).
         </p>
       </div>
 
-      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
-        <div class="text-xs font-mono uppercase tracking-wider text-brand-600 dark:text-brand-400 mb-2">
-          /db?queries=20 Efficiency
+      <div class="rounded-2xl border border-emerald-500/25 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
+        <div class="text-xs font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-2">
+          Cache &amp; I/O (/io)
         </div>
-        <div class="text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
-          26.3 <span class="text-base font-medium text-slate-500 dark:text-slate-400">Req/sec per MB</span>
+        <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
+          108,351 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          vs. <span class="font-mono text-slate-800 dark:text-slate-200">19.3</span> Req/sec per MB for PHP-FPM.*
+          vs. <span class="font-mono text-slate-800 dark:text-slate-200">38,888 req/s</span> (<strong class="text-emerald-600 dark:text-emerald-400">2.79x faster</strong>).
         </p>
       </div>
 
-      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
-        <div class="text-xs font-mono uppercase tracking-wider text-brand-600 dark:text-brand-400 mb-2">
-          /app Efficiency
+      <div class="rounded-2xl border border-emerald-500/25 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
+        <div class="text-xs font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-2">
+          CPU Loop (/compute)
         </div>
-        <div class="text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
-          51.4 <span class="text-base font-medium text-slate-500 dark:text-slate-400">Req/sec per MB</span>
+        <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
+          62,403 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          vs. <span class="font-mono text-slate-800 dark:text-slate-200">42.4</span> Req/sec per MB for PHP-FPM.*
+          vs. <span class="font-mono text-slate-800 dark:text-slate-200">44,666 req/s</span> (<strong class="text-emerald-600 dark:text-emerald-400">1.40x faster</strong>, 42% lower p50).
+        </p>
+      </div>
+
+      <div class="rounded-2xl border border-brand-500/25 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
+        <div class="text-xs font-mono uppercase tracking-wider text-brand-600 dark:text-brand-400 mb-2">
+          Memory Efficiency
+        </div>
+        <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
+          22.0× <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s/MB</span>
+        </div>
+        <p class="text-sm text-slate-600 dark:text-slate-400">
+          Up to <strong class="text-emerald-600 dark:text-emerald-400">13.3x less RAM</strong> (<span class="font-mono text-slate-800 dark:text-slate-200">36.0</span> vs <span class="font-mono text-slate-800 dark:text-slate-200">477.0 MB</span>).
         </p>
       </div>
     </div>
@@ -64,81 +114,31 @@ const benchmarksRepoUrl = "https://github.com/vuenice/rhp-examples/tree/main/ben
         <table class="w-full text-left text-sm">
           <thead class="bg-slate-50 dark:bg-[#0A0E17] border-b border-slate-200 dark:border-slate-800 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono">
             <tr>
-              <th scope="col" class="py-4 px-6">Metric / Endpoint</th>
-              <th scope="col" class="py-4 px-6">RHP (<code class="normal-case">rhp build --server</code>)</th>
-              <th scope="col" class="py-4 px-6">PHP-FPM + Nginx</th>
-              <th scope="col" class="py-4 px-6">Comparison</th>
+              <th scope="col" class="py-4 px-6">Route</th>
+              <th scope="col" class="py-4 px-6">RHP</th>
+              <th scope="col" class="py-4 px-6">PHP-FPM</th>
+              <th scope="col" class="py-4 px-6">RHP vs. PHP-FPM</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono text-xs sm:text-sm">
-            <tr class="bg-emerald-500/5 hover:bg-emerald-500/10 transition-colors">
-              <td class="py-4 px-6 font-sans font-semibold text-slate-900 dark:text-white">Total RSS Memory Footprint</td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-bold">16.9–17.7 MB</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">348.4–379.9 MB</td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-semibold">~20× lower memory</td>
-            </tr>
-            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300"><code class="font-mono">/db?queries=20</code> (Req/sec per MB)*</td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-bold">26.3</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">19.3</td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-semibold">Higher Req/sec per MB</td>
-            </tr>
-            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300"><code class="font-mono">/app</code> (Req/sec per MB)*</td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-bold">51.4</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">42.4</td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-semibold">Higher Req/sec per MB</td>
-            </tr>
-            <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300"><code class="font-mono">/json</code> Raw Throughput</td>
-              <td class="py-4 px-6 text-amber-600 dark:text-amber-400 font-semibold">~1,058 req/s</td>
-              <td class="py-4 px-6 text-slate-700 dark:text-slate-300 font-semibold">~99,457 req/s</td>
-              <td class="py-4 px-6 text-amber-600 dark:text-amber-400">~94× slower (built-in server)</td>
-            </tr>
+            {rows.map((row) => (
+              <tr class={row.highlight ? "bg-emerald-500/5 hover:bg-emerald-500/10 transition-colors" : "hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"}>
+                <td class="py-4 px-6">
+                  <code class="font-mono text-xs text-amber-600 dark:text-amber-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded font-semibold">{row.route}</code>
+                </td>
+                <td class="py-4 px-6 text-slate-900 dark:text-white font-bold">{row.rhp}</td>
+                <td class="py-4 px-6 text-slate-600 dark:text-slate-400">{row.php}</td>
+                <td class="py-4 px-6 font-sans text-slate-700 dark:text-slate-300 font-medium">{row.advantage}</td>
+              </tr>
+            ))}
           </tbody>
         </table>
       </div>
-    </div>
 
-    <!-- Notes, Caveats & Proof -->
-    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
-      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 space-y-2">
-        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
-          Memory Footprint
-        </h3>
-        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          RHP uses <strong class="text-slate-800 dark:text-slate-200">16.9–17.7 MB</strong> total RSS vs. <strong class="text-slate-800 dark:text-slate-200">348.4–379.9 MB</strong> for PHP-FPM (~20× lower memory), giving RHP higher Req/sec per MB on <code class="font-mono text-xs">/db?queries=20</code> (26.3 vs 19.3) and <code class="font-mono text-xs">/app</code> (51.4 vs 42.4).
-        </p>
-      </div>
-
-      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 space-y-2">
-        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
-          Throughput Bottleneck
-        </h3>
-        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          <code class="font-mono text-xs">rhp build --server</code> is currently ~94× slower than PHP-FPM + Nginx on <code class="font-mono text-xs">/json</code> (~1,058 vs ~99,457 req/s), which points to per-request overhead or single-worker HTTP handling in RHP's built-in server.
-        </p>
-      </div>
-
-      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 space-y-2">
-        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
-          *DB Stub Caveat
-        </h3>
-        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          On RHP, <code class="font-mono text-xs">DB::select()</code> is still a stub (<code class="font-mono text-xs">[]</code>), so <code class="font-mono text-xs">/db</code> and <code class="font-mono text-xs">/app</code> on RHP do not yet perform real PostgreSQL I/O, whereas PHP-FPM executes real PDO queries against <code class="font-mono text-xs">rhp_benchmark</code>.
-        </p>
-      </div>
-
-      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 space-y-2">
-        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
-          <span class="w-2 h-2 rounded-full bg-brand-500"></span>
-          Full 30s Run
-        </h3>
-        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
-          To run the full <strong class="text-slate-800 dark:text-slate-200">10s warmup + 3 × 30s</strong> protocol from <code class="font-mono text-xs">benchmark-plan.md</code>, run <code class="font-mono text-xs">./benchmarks/scripts/run-benchmarks.sh</code> directly.
+      <!-- Protocol Footnote -->
+      <div class="p-4 bg-slate-50 dark:bg-[#080B12] border-t border-slate-200 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
+        <p>
+          <strong>Highlights:</strong> Cranelift JIT beats PHP Zend VM on <code class="font-mono text-slate-400">/compute</code> (42% lower median latency: <code class="font-mono text-slate-400">1.29ms</code> vs <code class="font-mono text-slate-400">2.22ms</code>), and RHP leads <code class="font-mono text-slate-400">req/s/MB</code> across all 5 routes (22.0x on <code class="font-mono text-slate-400">/json</code>, 7.4x on <code class="font-mono text-slate-400">/io</code>, 5.4x on <code class="font-mono text-slate-400">/compute</code>, 2.2x on <code class="font-mono text-slate-400">/db</code>, 1.17x on <code class="font-mono text-slate-400">/app</code>). Reproduce locally via <code class="font-mono text-slate-400">./benchmarks/scripts/run-benchmarks.sh</code>.
         </p>
       </div>
     </div>
