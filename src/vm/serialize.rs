@@ -785,7 +785,7 @@ impl VM {
             },
             RhpType::Nullable(inner) => val.is_null() || self.value_matches(val, inner),
             RhpType::Union(items) => items.iter().any(|item| self.value_matches(val, item)),
-            _ => val.matches_type_contract(ty, self.type_hierarchy.as_ref()),
+            _ => val.matches_type_contract(ty, self.type_hierarchy.as_deref()),
         }
     }
 

@@ -300,6 +300,10 @@ pub struct EngineState {
     pub module: Arc<IrModule>,
     /// Pre-analyzed nominal type hierarchy for instant subtype and boundary verification.
     pub type_hierarchy: Arc<TypeHierarchy>,
+    /// Pre-wired DI container cached from parent bootstrap (avoids per-request auto_wire).
+    pub container: Arc<crate::metadata::Container>,
+    /// Whether worker VMs spawned from this state should enable Cranelift JIT.
+    pub jit_enabled: bool,
     /// Set of class names declared with the `shared` keyword.
     pub shared_classes: HashSet<String>,
     /// Static class properties evaluated during parent bootstrap.
@@ -324,14 +328,49 @@ impl EngineState {
     /// Create a fast, isolated worker [`VM`] pre-seeded with this immutable parent memory state.
     ///
     /// The worker VM immediately inherits all pre-compiled functions, classes, interfaces,
-    /// and static properties without performing any parsing or compilation.
+    /// and static properties via `Arc` sharing without cloning IR, type hierarchy, or re-running DI auto-wiring.
     pub fn create_worker_vm(&self) -> VM {
-        let mut vm = VM::new((*self.module).clone(), false)
-            .with_type_hierarchy((*self.type_hierarchy).clone());
-        vm.set_static_properties(self.rehydrate_static_properties());
-        vm.set_class_constants(self.rehydrate_class_constants());
-        vm.set_globals(self.rehydrate_globals());
+        self.create_worker_vm_with_jit(self.jit_enabled)
+    }
+
+    /// Create a worker [`VM`] with explicit JIT configuration and shared parent state.
+    pub fn create_worker_vm_with_jit(&self, jit_enabled: bool) -> VM {
+        let mut vm = VM::from_shared_with_container(
+            Arc::clone(&self.module),
+            crate::metadata::Container::with_parent(Arc::clone(&self.container)),
+            jit_enabled,
+        )
+        .with_shared_type_hierarchy(Arc::clone(&self.type_hierarchy));
+        self.rehydrate_into(&mut vm);
         vm
+    }
+
+    /// Rehydrate pristine Copy-on-Write parent maps into an existing [`VM`] in-place,
+    /// reusing existing `HashMap` capacity on persistent worker VMs.
+    pub fn rehydrate_into(&self, vm: &mut VM) {
+        let sp = vm.static_properties_mut();
+        if !sp.is_empty() {
+            sp.clear();
+        }
+        for (k, v) in &self.static_properties {
+            sp.insert(k.clone(), v.to_php_value());
+        }
+
+        let cc = vm.class_constants_mut();
+        if !cc.is_empty() {
+            cc.clear();
+        }
+        for (k, v) in &self.class_constants {
+            cc.insert(k.clone(), v.to_php_value());
+        }
+
+        let gl = vm.globals_mut();
+        if !gl.is_empty() {
+            gl.clear();
+        }
+        for (k, v) in &self.globals {
+            gl.insert(k.clone(), v.to_php_value());
+        }
     }
 
     /// Check if a class was declared with the `shared` keyword.
@@ -545,11 +584,14 @@ impl ParentProcess {
             .map(|(k, v)| (k.clone(), FrozenValue::from_php_value(v)))
             .collect();
 
-        let compiled_module = vm.module().clone();
+        let module_arc = Arc::clone(vm.module_arc());
+        let container_arc = Arc::new(std::mem::take(&mut vm.container));
 
         let state = Arc::new(EngineState {
-            module: Arc::new(compiled_module),
+            module: module_arc,
             type_hierarchy: Arc::new(hierarchy),
+            container: container_arc,
+            jit_enabled: false,
             shared_classes,
             static_properties,
             class_constants,

@@ -103,8 +103,11 @@ impl ScriptCache {
         let source = resolve_autoloaded_source(&canonical, &raw_source);
         let canonical_str = canonical.to_string_lossy().to_string();
 
-        let state = ParentProcess::boot_with_path(&source, &canonical_str)
+        let mut state = ParentProcess::boot_with_path(&source, &canonical_str)
             .map_err(|e| (500, format!("Compilation error: {}", e)))?;
+        if let Some(state_mut) = Arc::get_mut(&mut state) {
+            state_mut.jit_enabled = true;
+        }
 
         let mut guard = self.entries.write();
         if guard.len() >= self.max_entries && !guard.contains_key(&canonical) {
@@ -148,6 +151,10 @@ fn resolve_autoloaded_source(script_path: &Path, raw_source: &str) -> String {
 
 /// Start the system-wide `rhp fpm` FastCGI daemon.
 pub fn run_fpm_server(config: FpmConfig) -> Result<(), String> {
+    let telemetry_env = std::env::var("RHP_TELEMETRY").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
+        || std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").map(|v| !v.is_empty()).unwrap_or(false);
+    crate::telemetry::set_telemetry_enabled(telemetry_env);
+
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(config.workers)
         .enable_all()

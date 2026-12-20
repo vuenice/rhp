@@ -218,6 +218,22 @@ impl Container {
         Container::with_parent(Arc::new(self.clone()))
     }
 
+    /// Reset request-local bindings, singletons, and swaps while preserving `parent`.
+    pub fn clear_request_state(&mut self) {
+        if !self.bindings.is_empty() {
+            self.bindings.clear();
+        }
+        if !self.factories.is_empty() {
+            self.factories.clear();
+        }
+        if !self.singletons.is_empty() {
+            self.singletons.clear();
+        }
+        if !self.swaps.is_empty() {
+            self.swaps.clear();
+        }
+    }
+
     /// Bind an interface or abstract name to a concrete implementation class.
     pub fn bind(&mut self, abstract_name: impl Into<String>, concrete_name: impl Into<String>) {
         let clean_abs = Self::clean_name(&abstract_name.into());
