@@ -28,8 +28,7 @@ fn print_rhpm_help() {
             "    --file <PATH>, -f <PATH>         Target script file (defaults to 'index.rhp' or 'app.rhp')\n",
             "    --port <PORT>, -p <PORT>         Port for web server (defaults to 8080 or next available)\n",
             "    --host <HOST>                    Host interface to bind (defaults to 127.0.0.1)\n",
-            "    --watch                          Enable source file watching\n",
-            "    --mode <cluster|fork>            Process execution mode (defaults to 'cluster')\n\n",
+            "    --watch                          Enable source file watching\n\n",
             "GLOBAL OPTIONS:\n",
             "    --version, -v                    Display version information\n",
             "    --help, -h                       Display this help message\n"

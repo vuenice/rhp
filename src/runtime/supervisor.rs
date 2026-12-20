@@ -600,7 +600,7 @@ fn find_available_port(state: &RhpmState, requested_port: Option<u16>) -> u16 {
     port
 }
 
-/// Handle `rhp start {name} [--file="app.rhp"] [--port=PORT] [--host=HOST] [--watch] [--mode=fork|cluster]`
+/// Handle `rhp start {name} [--file="app.rhp"] [--port=PORT] [--host=HOST] [--watch]`
 pub fn handle_start(args: &[String]) {
     let mut name_arg: Option<String> = None;
     let mut file_arg: Option<String> = None;
@@ -625,7 +625,6 @@ pub fn handle_start(args: &[String]) {
                     "    --port <PORT>, -p <PORT>     Port to bind web server (default: 8080 or next available)\n",
                     "    --host <HOST>                Host interface to bind (default: 127.0.0.1)\n",
                     "    --watch                      Enable file watching and auto-restart\n",
-                    "    --mode <cluster|fork>        Execution mode: 'cluster' (default) or 'fork'\n",
                     "    --help, -h                   Show this help message\n"
                 )
             );
