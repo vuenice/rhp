@@ -184,7 +184,9 @@ impl JitEngine {
     /// writing back the modified registers, and returning the exit instruction pointer.
     pub fn execute_loop(&mut self, loop_fn: CompiledLoopFn, regs: &mut [PhpValue]) -> u32 {
         self.native_frame.load_from_registers(regs);
+        crate::jit::runtime::set_current_jit_regs(regs.as_mut_ptr());
         let exit_ip = unsafe { loop_fn(self.native_frame.as_mut_ptr()) };
+        crate::jit::runtime::set_current_jit_regs(std::ptr::null_mut());
         self.native_frame.write_back_to_registers(regs);
         exit_ip
     }

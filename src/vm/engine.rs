@@ -2602,107 +2602,126 @@ impl VM {
                     val_dst,
                     jump_end,
                 } => {
-                    let mut iter_state = match self.frames[frame_idx].iterators.remove(&iter_reg.index()) {
-                        Some(s) => s,
-                        None => {
-                            self.frames[frame_idx].ip = jump_end as usize;
-                            continue;
-                        }
-                    };
+                    let iter_key = iter_reg.index();
+                    let need_key = key_dst.is_some();
 
                     enum IterYield {
                         Next { key: Option<PhpValue>, val: PhpValue },
                         Done,
                     }
 
-                    let yield_result: Result<IterYield, RuntimeError> = match &mut iter_state {
-                        ActiveIterator::List { items, cursor } => {
+                    // Fast path for non-object iterators: mutate cursor in-place without
+                    // removing and re-inserting into the HashMap on every iteration.
+                    let fast_result: Option<IterYield> = match self.frames[frame_idx].iterators.get_mut(&iter_key) {
+                        None => Some(IterYield::Done),
+                        Some(ActiveIterator::List { items, cursor }) => {
                             let b = items.borrow();
                             if *cursor < b.len() {
                                 let val = b[*cursor].clone();
                                 let curr = *cursor;
                                 *cursor += 1;
-                                Ok(IterYield::Next {
-                                    key: Some(PhpValue::Int(curr as i64)),
+                                Some(IterYield::Next {
+                                    key: if need_key { Some(PhpValue::Int(curr as i64)) } else { None },
                                     val,
                                 })
                             } else {
-                                Ok(IterYield::Done)
+                                Some(IterYield::Done)
                             }
                         }
-                        ActiveIterator::Dict { dict, cursor } => {
+                        Some(ActiveIterator::Dict { dict, cursor }) => {
                             let b = dict.borrow();
                             if *cursor < b.len() {
                                 if let Some((k, v)) = b.get_index(*cursor) {
-                                    let key_val = PhpValue::string(k.clone());
+                                    let key_val = if need_key { Some(PhpValue::string(k.clone())) } else { None };
                                     let val_val = v.clone();
                                     *cursor += 1;
-                                    Ok(IterYield::Next {
-                                        key: Some(key_val),
+                                    Some(IterYield::Next {
+                                        key: key_val,
                                         val: val_val,
                                     })
                                 } else {
-                                    Ok(IterYield::Done)
+                                    Some(IterYield::Done)
                                 }
                             } else {
-                                Ok(IterYield::Done)
+                                Some(IterYield::Done)
                             }
                         }
-                        ActiveIterator::Set { items, cursor } => {
+                        Some(ActiveIterator::Set { items, cursor }) => {
                             if *cursor < items.len() {
                                 let val = items[*cursor].clone();
                                 let curr = *cursor;
                                 *cursor += 1;
-                                Ok(IterYield::Next {
-                                    key: Some(PhpValue::Int(curr as i64)),
+                                Some(IterYield::Next {
+                                    key: if need_key { Some(PhpValue::Int(curr as i64)) } else { None },
                                     val,
                                 })
                             } else {
-                                Ok(IterYield::Done)
+                                Some(IterYield::Done)
                             }
                         }
-                        ActiveIterator::Entries { entries, cursor } => {
+                        Some(ActiveIterator::Entries { entries, cursor }) => {
                             if *cursor < entries.len() {
-                                let (k, v) = entries[*cursor].clone();
+                                let (k, v) = &entries[*cursor];
+                                let key_val = if need_key { Some(k.clone()) } else { None };
+                                let val_val = v.clone();
                                 *cursor += 1;
-                                Ok(IterYield::Next {
-                                    key: Some(k),
-                                    val: v,
+                                Some(IterYield::Next {
+                                    key: key_val,
+                                    val: val_val,
                                 })
                             } else {
-                                Ok(IterYield::Done)
+                                Some(IterYield::Done)
                             }
                         }
-                        ActiveIterator::IteratorObject { iterator, started } => {
-                            let iter_obj = iterator.clone();
-                            if !*started {
-                                self.invoke_method_sync(iter_obj.clone(), "rewind", vec![], span)?;
-                                *started = true;
-                            } else {
-                                self.invoke_method_sync(iter_obj.clone(), "next", vec![], span)?;
-                            }
+                        Some(ActiveIterator::IteratorObject { .. }) => None,
+                    };
 
-                            let is_valid = self
-                                .invoke_method_sync(iter_obj.clone(), "valid", vec![], span)?
-                                .to_bool()
-                                .unwrap_or(false);
-                            if is_valid {
-                                let val = self.invoke_method_sync(iter_obj.clone(), "current", vec![], span)?;
-                                let key = if key_dst.is_some() {
-                                    Some(self.invoke_method_sync(iter_obj.clone(), "key", vec![], span)?)
-                                } else {
-                                    None
-                                };
-                                Ok(IterYield::Next { key, val })
-                            } else {
-                                Ok(IterYield::Done)
-                            }
+                    let yield_result: Result<IterYield, RuntimeError> = if let Some(res) = fast_result {
+                        if matches!(res, IterYield::Done) {
+                            self.frames[frame_idx].iterators.remove(&iter_key);
                         }
+                        Ok(res)
+                    } else {
+                        let mut iter_state = self.frames[frame_idx]
+                            .iterators
+                            .remove(&iter_key)
+                            .expect("IteratorObject present");
+                        let res = match &mut iter_state {
+                            ActiveIterator::IteratorObject { iterator, started } => {
+                                let iter_obj = iterator.clone();
+                                if !*started {
+                                    self.invoke_method_sync(iter_obj.clone(), "rewind", vec![], span)?;
+                                    *started = true;
+                                } else {
+                                    self.invoke_method_sync(iter_obj.clone(), "next", vec![], span)?;
+                                }
+
+                                let is_valid = self
+                                    .invoke_method_sync(iter_obj.clone(), "valid", vec![], span)?
+                                    .to_bool()
+                                    .unwrap_or(false);
+                                if is_valid {
+                                    let val = self.invoke_method_sync(iter_obj.clone(), "current", vec![], span)?;
+                                    let key = if need_key {
+                                        Some(self.invoke_method_sync(iter_obj.clone(), "key", vec![], span)?)
+                                    } else {
+                                        None
+                                    };
+                                    Ok(IterYield::Next { key, val })
+                                } else {
+                                    Ok(IterYield::Done)
+                                }
+                            }
+                            _ => unreachable!(),
+                        };
+                        if matches!(res, Ok(IterYield::Next { .. })) {
+                            self.frames[frame_idx].iterators.insert(iter_key, iter_state);
+                        }
+                        res
                     };
 
                     match yield_result? {
                         IterYield::Next { key, val } => {
-                            self.frames[frame_idx].iterators.insert(iter_reg.index(), iter_state);
                             if let Some(k_reg) = key_dst {
                                 if let Some(k) = key {
                                     self.registers[base_reg + k_reg.index()] = k;

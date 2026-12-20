@@ -118,6 +118,14 @@ pub fn start_span(
     parent_ctx: Option<&SpanContext>,
     attributes: IndexMap<String, AttributeValue>,
 ) -> SpanContext {
+    if !crate::telemetry::is_telemetry_enabled() {
+        return SpanContext::new(
+            TraceId([0; 16]),
+            SpanId([0; 8]),
+            crate::telemetry::TraceFlags(0),
+        );
+    }
+
     let mut span = ACTIVE_SPAN_STACK.with(|stack| {
         let stack = stack.borrow();
         if let Some(parent) = parent_ctx {
@@ -148,6 +156,10 @@ pub fn start_span(
 /// End the currently active span (or the specified span), popping it from the active stack,
 /// finalizing its timestamp, and recording it in the global completed spans store.
 pub fn end_active_span(status: Option<SpanStatus>) -> Option<Span> {
+    if !crate::telemetry::is_telemetry_enabled() {
+        return None;
+    }
+
     let mut finished = ACTIVE_SPAN_STACK.with(|stack| {
         let mut stack = stack.borrow_mut();
         stack.pop()
@@ -163,6 +175,10 @@ pub fn end_active_span(status: Option<SpanStatus>) -> Option<Span> {
 
 /// Execute a closure with mutable access to the currently active span.
 pub fn with_active_span<R>(f: impl FnOnce(&mut Span) -> R) -> Option<R> {
+    if !crate::telemetry::is_telemetry_enabled() {
+        return None;
+    }
+
     ACTIVE_SPAN_STACK.with(|stack| {
         let mut stack = stack.borrow_mut();
         stack.last_mut().map(f)
