@@ -2233,13 +2233,53 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                 PhpValue::Dict(d) => {
                     let mut entries: Vec<(String, PhpValue)> = d.borrow().iter().map(|(k, v)| (k.clone(), v.clone())).collect();
                     entries.sort_by(|(_, a), (_, b)| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
-                    let mut out = IndexMap::new();
+                    let mut out = IndexMap::with_capacity(entries.len());
                     for (k, v) in entries {
                         out.insert(k, v);
                     }
                     Ok(PhpValue::dict_from_map(out))
                 }
                 PhpValue::Set(s) => Ok(PhpValue::set_from_hash_set(s.borrow().clone())),
+                PhpValue::List(list) => {
+                    let borrowed = list.borrow();
+                    if borrowed.is_empty() {
+                        return Ok(PhpValue::list(Vec::new()));
+                    }
+                    if matches!(borrowed[0], PhpValue::Int(_)) {
+                        let mut ints: Vec<i64> = Vec::with_capacity(borrowed.len());
+                        let mut all_ints = true;
+                        for item in borrowed.iter() {
+                            if let PhpValue::Int(n) = item {
+                                ints.push(*n);
+                            } else {
+                                all_ints = false;
+                                break;
+                            }
+                        }
+                        if all_ints {
+                            ints.sort_unstable();
+                            return Ok(PhpValue::list(ints.into_iter().map(PhpValue::Int).collect()));
+                        }
+                    } else if matches!(borrowed[0], PhpValue::Float(_)) {
+                        let mut floats: Vec<f64> = Vec::with_capacity(borrowed.len());
+                        let mut all_floats = true;
+                        for item in borrowed.iter() {
+                            if let PhpValue::Float(f) = item {
+                                floats.push(*f);
+                            } else {
+                                all_floats = false;
+                                break;
+                            }
+                        }
+                        if all_floats {
+                            floats.sort_unstable_by(f64::total_cmp);
+                            return Ok(PhpValue::list(floats.into_iter().map(PhpValue::Float).collect()));
+                        }
+                    }
+                    let mut items = borrowed.clone();
+                    items.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
+                    Ok(PhpValue::list(items))
+                }
                 _ => {
                     let mut items = extract_array_elements(target);
                     items.sort_by(|a, b| a.partial_cmp(b).unwrap_or(std::cmp::Ordering::Equal));
@@ -5109,32 +5149,33 @@ fn dispatch_log(method: &str, args: &[PhpValue]) -> FacadeResult {
 
 
 fn dispatch_db(method: &str, args: &[PhpValue]) -> FacadeResult {
-    let span_name = format!("DB::{}", method);
-    let mut attrs = IndexMap::new();
-    attrs.insert(
-        "db.system".to_string(),
-        crate::telemetry::AttributeValue::String("rhp".to_string()),
-    );
-    attrs.insert(
-        "db.operation".to_string(),
-        crate::telemetry::AttributeValue::String(method.to_string()),
-    );
-    crate::telemetry::start_span(
-        span_name,
-        crate::telemetry::SpanKind::Client,
-        None,
-        attrs,
-    );
+    let telemetry_on = crate::telemetry::is_telemetry_enabled();
+    if telemetry_on {
+        let span_name = format!("DB::{}", method);
+        let mut attrs = IndexMap::new();
+        attrs.insert(
+            "db.system".to_string(),
+            crate::telemetry::AttributeValue::String("rhp".to_string()),
+        );
+        attrs.insert(
+            "db.operation".to_string(),
+            crate::telemetry::AttributeValue::String(method.to_string()),
+        );
+        crate::telemetry::start_span(
+            span_name,
+            crate::telemetry::SpanKind::Client,
+            None,
+            attrs,
+        );
+    }
+
+    let in_fiber = crate::vm::fiber::is_current_fiber();
 
     let res = match method {
         "connection" | "connect" => {
-            let mut dsn = args.first().map(|v| v.to_php_string()).unwrap_or_default();
-            if !dsn.to_ascii_lowercase().contains("charset=") {
-                if dsn.is_empty() {
-                    dsn = "charset=utf8mb4".to_string();
-                } else {
-                    dsn.push_str(";charset=utf8mb4");
-                }
+            let dsn = args.first().map(|v| v.to_php_string()).unwrap_or_default();
+            if !dsn.is_empty() {
+                crate::vm::db::set_thread_dsn(dsn.clone());
             }
             let mut obj = VmObject::new("DBConnection");
             obj.set_property("dsn", PhpValue::string(dsn));
@@ -5143,63 +5184,115 @@ fn dispatch_db(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
         "table" => {
             let tbl = get_arg_str(args, 0, "DB::table")?;
-            crate::telemetry::set_active_span_attribute(
-                "db.sql.table",
-                crate::telemetry::AttributeValue::String(tbl.clone()),
-            );
-            record_fiber_io_start(IoKind::DbTable { table: tbl.clone() });
+            if telemetry_on {
+                crate::telemetry::set_active_span_attribute(
+                    "db.sql.table",
+                    crate::telemetry::AttributeValue::String(tbl.clone()),
+                );
+            }
+            if in_fiber {
+                record_fiber_io_start(IoKind::DbTable { table: tbl.clone() });
+            }
             let mut obj = VmObject::new("DBQuery");
             obj.set_property("table", PhpValue::string(tbl));
-            record_fiber_io_finish();
+            if in_fiber {
+                record_fiber_io_finish();
+            }
             Ok(PhpValue::object(obj))
         }
         "raw" => {
             let sql = get_arg_str(args, 0, "DB::raw")?;
-            crate::telemetry::set_active_span_attribute(
-                "db.statement",
-                crate::telemetry::AttributeValue::String(sql.clone()),
-            );
-            record_fiber_io_start(IoKind::DbQuery { sql: sql.clone() });
+            if telemetry_on {
+                crate::telemetry::set_active_span_attribute(
+                    "db.statement",
+                    crate::telemetry::AttributeValue::String(sql.clone()),
+                );
+            }
+            if in_fiber {
+                record_fiber_io_start(IoKind::DbQuery { sql: sql.clone() });
+            }
             let mut obj = VmObject::new("DBRaw");
             obj.set_property("sql", PhpValue::string(sql));
-            record_fiber_io_finish();
+            if in_fiber {
+                record_fiber_io_finish();
+            }
             Ok(PhpValue::object(obj))
         }
         "select" => {
-            record_fiber_io_start(IoKind::DbQuery { sql: "DB::select".to_string() });
-            record_fiber_io_finish();
-            Ok(PhpValue::list(Vec::new()))
+            if in_fiber {
+                record_fiber_io_start(IoKind::DbQuery { sql: "DB::select".to_string() });
+            }
+            let sql = args.first().map(|v| v.to_php_string()).unwrap_or_default();
+            let params = args.get(1).map(extract_array_elements).unwrap_or_default();
+            let out = if let Some(res) = crate::vm::db::try_select(&sql, &params) {
+                res?
+            } else {
+                PhpValue::list(Vec::new())
+            };
+            if in_fiber {
+                record_fiber_io_finish();
+            }
+            Ok(out)
         }
-        "insert" => {
-            record_fiber_io_start(IoKind::DbQuery { sql: "DB::insert".to_string() });
-            record_fiber_io_finish();
-            Ok(PhpValue::Int(1))
+        "selectBatch" => {
+            if in_fiber {
+                record_fiber_io_start(IoKind::DbQuery { sql: "DB::selectBatch".to_string() });
+            }
+            let items = args.first().map(extract_array_elements).unwrap_or_default();
+            let mut queries = Vec::with_capacity(items.len());
+            for item in items {
+                let pair = extract_array_elements(&item);
+                let sql = pair.first().map(|v| v.to_php_string()).unwrap_or_default();
+                let params = pair.get(1).map(extract_array_elements).unwrap_or_default();
+                queries.push((sql, params));
+            }
+            let out = if let Some(res) = crate::vm::db::try_select_batch(&queries) {
+                res?
+            } else {
+                PhpValue::list(vec![PhpValue::list(Vec::new()); queries.len()])
+            };
+            if in_fiber {
+                record_fiber_io_finish();
+            }
+            Ok(out)
         }
-        "update" => {
-            record_fiber_io_start(IoKind::DbQuery { sql: "DB::update".to_string() });
-            record_fiber_io_finish();
-            Ok(PhpValue::Int(1))
-        }
-        "delete" => {
-            record_fiber_io_start(IoKind::DbQuery { sql: "DB::delete".to_string() });
-            record_fiber_io_finish();
-            Ok(PhpValue::Int(1))
+        "insert" | "update" | "delete" | "statement" => {
+            if in_fiber {
+                record_fiber_io_start(IoKind::DbQuery { sql: format!("DB::{}", method) });
+            }
+            let sql = args.first().map(|v| v.to_php_string()).unwrap_or_default();
+            let params = args.get(1).map(extract_array_elements).unwrap_or_default();
+            let out = if let Some(res) = crate::vm::db::try_execute(&sql, &params) {
+                res?
+            } else {
+                PhpValue::Int(1)
+            };
+            if in_fiber {
+                record_fiber_io_finish();
+            }
+            Ok(out)
         }
         "find" => {
             let tbl = get_arg_str(args, 0, "DB::find")?;
             let id = args.get(1).cloned().unwrap_or(PhpValue::Int(1));
-            crate::telemetry::set_active_span_attribute(
-                "db.sql.table",
-                crate::telemetry::AttributeValue::String(tbl.clone()),
-            );
-            record_fiber_io_start(IoKind::DbFind {
-                table: tbl.clone(),
-                id: id.to_php_string(),
-            });
+            if telemetry_on {
+                crate::telemetry::set_active_span_attribute(
+                    "db.sql.table",
+                    crate::telemetry::AttributeValue::String(tbl.clone()),
+                );
+            }
+            if in_fiber {
+                record_fiber_io_start(IoKind::DbFind {
+                    table: tbl.clone(),
+                    id: id.to_php_string(),
+                });
+            }
             let mut record = VmObject::new("ModelRecord");
             record.set_property("id", id);
             record.set_property("table", PhpValue::string(tbl));
-            record_fiber_io_finish();
+            if in_fiber {
+                record_fiber_io_finish();
+            }
             Ok(PhpValue::object(record))
         }
         _ => Err(RuntimeErrorKind::UndefinedFacadeMethod {
@@ -5208,13 +5301,15 @@ fn dispatch_db(method: &str, args: &[PhpValue]) -> FacadeResult {
         }),
     };
 
-    match &res {
-        Ok(_) => {
-            crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::ok()));
-        }
-        Err(e) => {
-            crate::telemetry::record_active_span_error(&format!("{:?}", e));
-            crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(format!("{:?}", e))));
+    if telemetry_on {
+        match &res {
+            Ok(_) => {
+                crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::ok()));
+            }
+            Err(e) => {
+                crate::telemetry::record_active_span_error(&format!("{:?}", e));
+                crate::telemetry::end_active_span(Some(crate::telemetry::SpanStatus::error(format!("{:?}", e))));
+            }
         }
     }
 
@@ -5246,7 +5341,29 @@ fn dispatch_adb(method: &str, args: &[PhpValue]) -> FacadeResult {
             ))))
         }
         "select" => {
+            let sql = args.first().map(|v| v.to_php_string()).unwrap_or_default();
+            let params = args.get(1).map(extract_array_elements).unwrap_or_default();
+            let dsn_opt = crate::vm::db::resolve_dsn();
             let (tx, rx) = std::sync::mpsc::channel();
+            if let Some(dsn) = dsn_opt {
+                if crate::vm::db::detect_backend(&dsn) == crate::vm::db::DbBackend::Postgres {
+                    let frozen_params: Vec<FrozenValue> =
+                        params.iter().map(FrozenValue::from_php_value).collect();
+                    rt.spawn(async move {
+                        match crate::vm::db::async_pg_select(&dsn, &sql, frozen_params).await {
+                            Ok(frozen) => {
+                                let _ = tx.send(Ok(frozen));
+                            }
+                            Err(e) => {
+                                let _ = tx.send(Err(e.to_string()));
+                            }
+                        }
+                    });
+                    return Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
+                        VmFuture::pending(rx),
+                    ))));
+                }
+            }
             rt.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 let list = Vec::new();

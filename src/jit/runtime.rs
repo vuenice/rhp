@@ -135,3 +135,44 @@ impl NativeFrame {
         self.slots.as_mut_ptr()
     }
 }
+
+thread_local! {
+    static CURRENT_JIT_REGS: std::cell::Cell<*mut PhpValue> = const { std::cell::Cell::new(std::ptr::null_mut()) };
+}
+
+/// Set the active VM register base pointer for the current thread's JIT execution.
+#[inline]
+pub fn set_current_jit_regs(ptr: *mut PhpValue) {
+    CURRENT_JIT_REGS.with(|c| c.set(ptr));
+}
+
+/// Runtime helper called from Cranelift-compiled loops to append an integer to a list/array register.
+#[unsafe(no_mangle)]
+pub extern "C" fn rhp_jit_array_push_int(array_reg: u32, val: i64) {
+    let ptr = CURRENT_JIT_REGS.with(|c| c.get());
+    if ptr.is_null() {
+        return;
+    }
+    unsafe {
+        let target = &mut *ptr.add(array_reg as usize);
+        let pv = PhpValue::Int(val);
+        match target {
+            PhpValue::List(_) => {
+                target.ensure_list_mut();
+                if let PhpValue::List(arr) = target {
+                    arr.borrow_mut().push(pv);
+                }
+            }
+            PhpValue::EmptyArray => {
+                *target = PhpValue::promote_empty_append(pv);
+            }
+            PhpValue::Array(_) => {
+                target.ensure_array_mut();
+                if let PhpValue::Array(arr) = target {
+                    arr.borrow_mut().push(pv);
+                }
+            }
+            _ => {}
+        }
+    }
+}

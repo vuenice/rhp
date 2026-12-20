@@ -40,6 +40,8 @@ unicode-segmentation = "1.12"
 flate2 = "1.1.10"
 corosensei = "0.3.4"
 parking_lot = "0.12"
+tokio-postgres = "0.7"
+rusqlite = { version = "0.32", features = ["bundled"] }
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

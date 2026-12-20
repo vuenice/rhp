@@ -16,6 +16,7 @@ pub mod time;
 pub mod duration;
 pub mod crypto;
 pub mod csv;
+pub mod db;
 pub mod decimal;
 pub mod numeric;
 pub mod encoding;

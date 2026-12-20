@@ -73,7 +73,11 @@ impl JitCompiler {
             .finish(settings::Flags::new(flag_builder))
             .map_err(|e| JitError::Target(e.to_string()))?;
 
-        let builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+        let mut builder = JITBuilder::with_isa(isa, cranelift_module::default_libcall_names());
+        builder.symbol(
+            "rhp_jit_array_push_int",
+            crate::jit::runtime::rhp_jit_array_push_int as *const u8,
+        );
         let module = JITModule::new(builder);
 
         Ok(Self {
@@ -98,6 +102,7 @@ impl JitCompiler {
                 | OpCode::Cast { .. }
                 | OpCode::AssertType { .. }
                 | OpCode::AssertContract { .. }
+                | OpCode::ArrayPush { .. }
                 | OpCode::Jump { .. }
                 | OpCode::JumpIfTrue { .. }
                 | OpCode::JumpIfFalse { .. }
@@ -118,11 +123,12 @@ impl JitCompiler {
         true
     }
 
-    /// Helper to store variables back into NativeSlot array and return the exit instruction pointer.
+    /// Helper to store modified scalar variables back into NativeSlot array and return the exit instruction pointer.
     fn emit_exit(
         builder: &mut FunctionBuilder,
         slots_ptr: cranelift_codegen::ir::Value,
         vars: &[Variable],
+        written_regs: &[bool],
         exit_ip: u32,
     ) {
         let slot_size = std::mem::size_of::<NativeSlot>() as i32;
@@ -131,6 +137,9 @@ impl JitCompiler {
 
         let flags = MemFlagsData::trusted();
         for (i, &var) in vars.iter().enumerate() {
+            if !written_regs.get(i).copied().unwrap_or(false) {
+                continue;
+            }
             let val = builder.use_var(var);
             let offset = (i as i32) * slot_size;
             builder.ins().store(flags, val, slots_ptr, offset);
@@ -175,9 +184,44 @@ impl JitCompiler {
             .declare_function(name, Linkage::Export, &ctx.func.signature)
             .map_err(|e| JitError::Module(e.to_string()))?;
 
-        let mut builder = FunctionBuilder::new(&mut ctx.func, &mut self.builder_context);
-
         let num_regs = chunk.num_registers as usize;
+        let mut written_regs = vec![false; num_regs];
+        for ip in header..=backedge {
+            match chunk.instructions[ip] {
+                OpCode::LoadNull { dst }
+                | OpCode::LoadBool { dst, .. }
+                | OpCode::LoadInt { dst, .. }
+                | OpCode::LoadFloat { dst, .. }
+                | OpCode::LoadConst { dst, .. }
+                | OpCode::Move { dst, .. }
+                | OpCode::Unary { dst, .. }
+                | OpCode::Binary { dst, .. }
+                | OpCode::IncDec { dst, .. }
+                | OpCode::Cast { dst, .. } => {
+                    if dst.index() < num_regs {
+                        written_regs[dst.index()] = true;
+                    }
+                }
+                OpCode::Return { .. } => {
+                    if !written_regs.is_empty() {
+                        written_regs[0] = true;
+                    }
+                }
+                _ => {}
+            }
+        }
+
+        let mut push_sig = self.module.make_signature();
+        push_sig.params.push(AbiParam::new(types::I32));
+        push_sig.params.push(AbiParam::new(types::I64));
+        let push_ext_id = self
+            .module
+            .declare_function("rhp_jit_array_push_int", Linkage::Import, &push_sig)
+            .map_err(|e| JitError::Module(e.to_string()))?;
+
+        let mut builder = FunctionBuilder::new(&mut ctx.func, &mut self.builder_context);
+        let push_fn_ref = self.module.declare_func_in_func(push_ext_id, &mut builder.func);
+
         let mut vars = Vec::with_capacity(num_regs);
         for _ in 0..num_regs {
             let var = builder.declare_var(types::I64);
@@ -230,7 +274,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::LoadBool { dst, value } => {
@@ -239,7 +283,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::LoadInt { dst, value } => {
@@ -248,7 +292,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::LoadFloat { dst, bits } => {
@@ -257,7 +301,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::LoadConst { dst, const_id } => {
@@ -271,7 +315,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::Move { dst, src } => {
@@ -280,7 +324,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::IncDec { dst, src, is_inc } => {
@@ -291,7 +335,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::Unary { dst, op: uop, src } => {
@@ -309,7 +353,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::Binary {
@@ -365,7 +409,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::Jump { target } => {
@@ -382,7 +426,7 @@ impl JitCompiler {
                             builder.ins().brif(is_zero, yield_blk, &[], cont_blk, &[]);
 
                             builder.switch_to_block(yield_blk);
-                            Self::emit_exit(&mut builder, slots_ptr, &vars, target);
+                            Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, target);
 
                             builder.switch_to_block(cont_blk);
                             builder.ins().jump(inst_blocks[t - header], &[]);
@@ -390,7 +434,7 @@ impl JitCompiler {
                             builder.ins().jump(inst_blocks[t - header], &[]);
                         }
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, target);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, target);
                     }
                 }
                 OpCode::JumpIfTrue { cond, target } => {
@@ -414,7 +458,7 @@ impl JitCompiler {
                                 builder.ins().brif(is_zero, yield_blk, &[], target_blk, &[]);
 
                                 builder.switch_to_block(yield_blk);
-                                Self::emit_exit(&mut builder, slots_ptr, &vars, target);
+                                Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, target);
                             } else {
                                 builder.ins().brif(is_true, target_blk, &[], next, &[]);
                             }
@@ -434,12 +478,12 @@ impl JitCompiler {
                                 builder.ins().brif(is_zero, yield_blk, &[], target_blk, &[]);
 
                                 builder.switch_to_block(yield_blk);
-                                Self::emit_exit(&mut builder, slots_ptr, &vars, target);
+                                Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, target);
                             } else {
                                 builder.ins().brif(is_true, target_blk, &[], fall_b, &[]);
                             }
                             builder.switch_to_block(fall_b);
-                            Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                            Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                         }
                     } else {
                         // Target is outside the loop
@@ -448,11 +492,11 @@ impl JitCompiler {
                         builder.ins().brif(is_true, out_b, &[], fall_b, &[]);
 
                         builder.switch_to_block(out_b);
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, target);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, target);
 
                         if next_block.is_none() {
                             builder.switch_to_block(fall_b);
-                            Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                            Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                         }
                     }
                 }
@@ -477,7 +521,7 @@ impl JitCompiler {
                                 builder.ins().brif(is_zero, yield_blk, &[], target_blk, &[]);
 
                                 builder.switch_to_block(yield_blk);
-                                Self::emit_exit(&mut builder, slots_ptr, &vars, target);
+                                Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, target);
                             } else {
                                 builder.ins().brif(is_false, target_blk, &[], next, &[]);
                             }
@@ -497,12 +541,12 @@ impl JitCompiler {
                                 builder.ins().brif(is_zero, yield_blk, &[], target_blk, &[]);
 
                                 builder.switch_to_block(yield_blk);
-                                Self::emit_exit(&mut builder, slots_ptr, &vars, target);
+                                Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, target);
                             } else {
                                 builder.ins().brif(is_false, target_blk, &[], fall_b, &[]);
                             }
                             builder.switch_to_block(fall_b);
-                            Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                            Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                         }
                     } else {
                         // Target is outside the loop (common loop exit condition!)
@@ -511,11 +555,11 @@ impl JitCompiler {
                         builder.ins().brif(is_false, out_b, &[], fall_b, &[]);
 
                         builder.switch_to_block(out_b);
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, target);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, target);
 
                         if next_block.is_none() {
                             builder.switch_to_block(fall_b);
-                            Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                            Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                         }
                     }
                 }
@@ -523,7 +567,7 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::Cast { dst, kind, src } => {
@@ -540,7 +584,17 @@ impl JitCompiler {
                     if let Some(next) = next_block {
                         builder.ins().jump(next, &[]);
                     } else {
-                        Self::emit_exit(&mut builder, slots_ptr, &vars, (ip + 1) as u32);
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
+                    }
+                }
+                OpCode::ArrayPush { array, value } => {
+                    let reg_const = builder.ins().iconst(types::I32, array.index() as i64);
+                    let val = builder.use_var(vars[value.index()]);
+                    builder.ins().call(push_fn_ref, &[reg_const, val]);
+                    if let Some(next) = next_block {
+                        builder.ins().jump(next, &[]);
+                    } else {
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
                 OpCode::Return { value } => {
@@ -548,11 +602,11 @@ impl JitCompiler {
                         let ret_val = builder.use_var(vars[r.index()]);
                         builder.def_var(vars[0], ret_val);
                     }
-                    Self::emit_exit(&mut builder, slots_ptr, &vars, 0xFFFF_FFFFu32);
+                    Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, 0xFFFF_FFFFu32);
                 }
                 _ => {
                     // Bail out to VM interpreter at current IP
-                    Self::emit_exit(&mut builder, slots_ptr, &vars, ip as u32);
+                    Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, ip as u32);
                 }
             }
         }
