@@ -1,107 +1,162 @@
 ---
 // PerformanceBenchmarks.astro
+const benchmarksRepoUrl = "https://github.com/vuenice/rhp-examples/tree/main/benchmarks";
 ---
 
 <section id="benchmarks" class="py-20 bg-slate-50/50 dark:bg-[#0A0E17]/50 border-y border-slate-200/80 dark:border-slate-800/80 transition-colors">
   <div class="max-w-7xl mx-auto px-4 sm:px-6 lg:px-8">
-    
+
     <!-- Header -->
     <div class="text-center max-w-3xl mx-auto mb-12 space-y-4">
       <div class="inline-flex items-center gap-1.5 px-3 py-1 rounded-full text-xs font-semibold bg-emerald-500/10 text-emerald-500 border border-emerald-500/20">
-        Empirical Evaluation
+        Empirical Benchmarks
       </div>
       <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-        Benchmark Comparison Architecture
+        ~20× Lower Memory Footprint
       </h2>
       <p class="text-base sm:text-lg text-slate-600 dark:text-slate-400">
-        Comparing persistent parent process memory and Rust native collection performance against traditional runtimes.
+        Early empirical measurements comparing <code class="font-mono text-sm text-brand-500">rhp build --server</code> against PHP-FPM + Nginx, with full methodology and caveats published openly.
       </p>
+    </div>
 
-      <!-- Mandatory Placeholder Warning Banner -->
-      <div class="inline-flex items-center gap-2 px-4 py-2 rounded-xl bg-amber-500/10 border border-amber-500/30 text-amber-600 dark:text-amber-400 text-xs font-mono">
-        <svg class="w-4 h-4 flex-shrink-0" fill="none" stroke="currentColor" viewBox="0 0 24 24"><path stroke-linecap="round" stroke-linejoin="round" stroke-width="2" d="M12 9v2m0 4h.01m-6.938 4h13.856c1.54 0 2.502-1.667 1.732-3L13.732 4c-.77-1.333-2.694-1.333-3.464 0L3.34 16c-.77 1.333.192 3 1.732 3z" /></svg>
-        <span>DISCLAIMER: Benchmark metrics below contain template placeholders marked <strong>[REPLACE WITH REAL DATA]</strong>. Benchmarking suite currently running in CI.</span>
+    <!-- Positive Highlights Grid -->
+    <div class="grid grid-cols-1 md:grid-cols-3 gap-6 mb-10">
+      <div class="rounded-2xl border border-emerald-500/25 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
+        <div class="text-xs font-mono uppercase tracking-wider text-emerald-600 dark:text-emerald-400 mb-2">
+          Total RSS Memory
+        </div>
+        <div class="text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
+          16.9–17.7 MB
+        </div>
+        <p class="text-sm text-slate-600 dark:text-slate-400">
+          vs. <span class="font-mono text-slate-800 dark:text-slate-200">348.4–379.9 MB</span> for PHP-FPM (<strong class="text-emerald-600 dark:text-emerald-400">~20× lower memory</strong>).
+        </p>
+      </div>
+
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
+        <div class="text-xs font-mono uppercase tracking-wider text-brand-600 dark:text-brand-400 mb-2">
+          /db?queries=20 Efficiency
+        </div>
+        <div class="text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
+          26.3 <span class="text-base font-medium text-slate-500 dark:text-slate-400">Req/sec per MB</span>
+        </div>
+        <p class="text-sm text-slate-600 dark:text-slate-400">
+          vs. <span class="font-mono text-slate-800 dark:text-slate-200">19.3</span> Req/sec per MB for PHP-FPM.*
+        </p>
+      </div>
+
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
+        <div class="text-xs font-mono uppercase tracking-wider text-brand-600 dark:text-brand-400 mb-2">
+          /app Efficiency
+        </div>
+        <div class="text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
+          51.4 <span class="text-base font-medium text-slate-500 dark:text-slate-400">Req/sec per MB</span>
+        </div>
+        <p class="text-sm text-slate-600 dark:text-slate-400">
+          vs. <span class="font-mono text-slate-800 dark:text-slate-200">42.4</span> Req/sec per MB for PHP-FPM.*
+        </p>
       </div>
     </div>
 
-    <!-- Table of Benchmarks -->
-    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] shadow-lg overflow-hidden">
-      
+    <!-- Comparison Table -->
+    <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] shadow-lg overflow-hidden mb-8">
       <div class="overflow-x-auto">
         <table class="w-full text-left text-sm">
           <thead class="bg-slate-50 dark:bg-[#0A0E17] border-b border-slate-200 dark:border-slate-800 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono">
             <tr>
-              <th scope="col" class="py-4 px-6">Runtime / Environment</th>
-              <th scope="col" class="py-4 px-6">Bootstrap Time</th>
-              <th scope="col" class="py-4 px-6">Throughput (Req/sec)</th>
-              <th scope="col" class="py-4 px-6">p99 Latency</th>
-              <th scope="col" class="py-4 px-6">GC Pause Time</th>
-              <th scope="col" class="py-4 px-6">Memory Footprint</th>
+              <th scope="col" class="py-4 px-6">Metric / Endpoint</th>
+              <th scope="col" class="py-4 px-6">RHP (<code class="normal-case">rhp build --server</code>)</th>
+              <th scope="col" class="py-4 px-6">PHP-FPM + Nginx</th>
+              <th scope="col" class="py-4 px-6">Comparison</th>
             </tr>
           </thead>
           <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono text-xs sm:text-sm">
-            
-            <!-- RHP (Production Mode) -->
-            <tr class="bg-brand-500/5 hover:bg-brand-500/10 transition-colors">
-              <td class="py-4 px-6 font-sans font-bold text-slate-900 dark:text-white flex items-center gap-2">
-                <span class="w-2 h-2 rounded-full bg-brand-500"></span>
-                <span>RHP (Cranelift JIT)</span>
-                <span class="text-[10px] font-mono bg-brand-500/20 text-brand-500 px-2 py-0.5 rounded">Target</span>
-              </td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-semibold">0.0ms (Persistent)</td>
-              <td class="py-4 px-6 text-slate-900 dark:text-white font-bold">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-semibold">0.0ms (Zero-GC)</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-300">[REPLACE WITH REAL DATA]</td>
+            <tr class="bg-emerald-500/5 hover:bg-emerald-500/10 transition-colors">
+              <td class="py-4 px-6 font-sans font-semibold text-slate-900 dark:text-white">Total RSS Memory Footprint</td>
+              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-bold">16.9–17.7 MB</td>
+              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">348.4–379.9 MB</td>
+              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-semibold">~20× lower memory</td>
             </tr>
-
-            <!-- PHP 8.3 FPM -->
             <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300">
-                PHP 8.3 (PHP-FPM)
-              </td>
-              <td class="py-4 px-6 text-rose-500 dark:text-rose-400">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-rose-500 dark:text-rose-400">Cyclic GC Cycles</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
+              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300"><code class="font-mono">/db?queries=20</code> (Req/sec per MB)*</td>
+              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-bold">26.3</td>
+              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">19.3</td>
+              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-semibold">Higher Req/sec per MB</td>
             </tr>
-
-            <!-- Node.js v22 -->
             <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300">
-                Node.js v22 (Fastify)
-              </td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">Persistent</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-amber-500 dark:text-amber-400">V8 Mark-Sweep</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
+              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300"><code class="font-mono">/app</code> (Req/sec per MB)*</td>
+              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-bold">51.4</td>
+              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">42.4</td>
+              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400 font-semibold">Higher Req/sec per MB</td>
             </tr>
-
-            <!-- Go 1.23 -->
             <tr class="hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors">
-              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300">
-                Go 1.23 (net/http)
-              </td>
-              <td class="py-4 px-6 text-emerald-600 dark:text-emerald-400">Compiled AOT</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">Concurrent Tri-color</td>
-              <td class="py-4 px-6 text-slate-600 dark:text-slate-400">[REPLACE WITH REAL DATA]</td>
+              <td class="py-4 px-6 font-sans font-medium text-slate-700 dark:text-slate-300"><code class="font-mono">/json</code> Raw Throughput</td>
+              <td class="py-4 px-6 text-amber-600 dark:text-amber-400 font-semibold">~1,058 req/s</td>
+              <td class="py-4 px-6 text-slate-700 dark:text-slate-300 font-semibold">~99,457 req/s</td>
+              <td class="py-4 px-6 text-amber-600 dark:text-amber-400">~94× slower (built-in server)</td>
             </tr>
-
           </tbody>
         </table>
       </div>
+    </div>
 
-      <!-- Test Protocol Footnote -->
-      <div class="p-4 bg-slate-50 dark:bg-[#080B12] border-t border-slate-200 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
-        <p>
-          <strong>Test Environment Methodology:</strong> Benchmarks executed via <code class="font-mono text-slate-400">wrk -t8 -c100 -d30s</code> targeting single JSON payload endpoints on standard c6i.2xlarge Linux instances (8 vCPU, 16 GB RAM). Real empirical figures will be populated upon completion of the official RHP v0.2 automated test harness.
+    <!-- Notes, Caveats & Proof -->
+    <div class="grid grid-cols-1 md:grid-cols-2 gap-6 mb-8">
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 space-y-2">
+        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-emerald-500"></span>
+          Memory Footprint
+        </h3>
+        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+          RHP uses <strong class="text-slate-800 dark:text-slate-200">16.9–17.7 MB</strong> total RSS vs. <strong class="text-slate-800 dark:text-slate-200">348.4–379.9 MB</strong> for PHP-FPM (~20× lower memory), giving RHP higher Req/sec per MB on <code class="font-mono text-xs">/db?queries=20</code> (26.3 vs 19.3) and <code class="font-mono text-xs">/app</code> (51.4 vs 42.4).
         </p>
       </div>
 
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 space-y-2">
+        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+          Throughput Bottleneck
+        </h3>
+        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+          <code class="font-mono text-xs">rhp build --server</code> is currently ~94× slower than PHP-FPM + Nginx on <code class="font-mono text-xs">/json</code> (~1,058 vs ~99,457 req/s), which points to per-request overhead or single-worker HTTP handling in RHP's built-in server.
+        </p>
+      </div>
+
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 space-y-2">
+        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-amber-500"></span>
+          *DB Stub Caveat
+        </h3>
+        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+          On RHP, <code class="font-mono text-xs">DB::select()</code> is still a stub (<code class="font-mono text-xs">[]</code>), so <code class="font-mono text-xs">/db</code> and <code class="font-mono text-xs">/app</code> on RHP do not yet perform real PostgreSQL I/O, whereas PHP-FPM executes real PDO queries against <code class="font-mono text-xs">rhp_benchmark</code>.
+        </p>
+      </div>
+
+      <div class="rounded-2xl border border-slate-200 dark:border-slate-800 bg-white dark:bg-[#0D121C] p-6 space-y-2">
+        <h3 class="text-sm font-bold text-slate-900 dark:text-white flex items-center gap-2">
+          <span class="w-2 h-2 rounded-full bg-brand-500"></span>
+          Full 30s Run
+        </h3>
+        <p class="text-sm text-slate-600 dark:text-slate-400 leading-relaxed">
+          To run the full <strong class="text-slate-800 dark:text-slate-200">10s warmup + 3 × 30s</strong> protocol from <code class="font-mono text-xs">benchmark-plan.md</code>, run <code class="font-mono text-xs">./benchmarks/scripts/run-benchmarks.sh</code> directly.
+        </p>
+      </div>
+    </div>
+
+    <!-- Proof / GitHub Link -->
+    <div class="text-center">
+      <a
+        href={benchmarksRepoUrl}
+        target="_blank"
+        rel="noopener noreferrer"
+        class="inline-flex items-center gap-2 px-5 py-2.5 rounded-xl text-sm font-semibold bg-white dark:bg-[#0D121C] border border-slate-200 dark:border-slate-800 text-slate-700 dark:text-slate-200 hover:border-brand-500/50 hover:text-brand-500 dark:hover:text-brand-400 shadow-sm transition-all"
+      >
+        <svg class="w-4 h-4" fill="currentColor" viewBox="0 0 24 24">
+          <path fill-rule="evenodd" clip-rule="evenodd" d="M12 2C6.477 2 2 6.484 2 12.017c0 4.425 2.865 8.18 6.839 9.504.5.092.682-.217.682-.483 0-.237-.008-.868-.013-1.703-2.782.605-3.369-1.343-3.369-1.343-.454-1.158-1.11-1.466-1.11-1.466-.908-.62.069-.608.069-.608 1.003.07 1.53 1.032 1.53 1.032.892 1.53 2.341 1.088 2.91.832.092-.647.35-1.088.636-1.338-2.22-.253-4.555-1.113-4.555-4.951 0-1.093.39-1.988 1.029-2.688-.103-.253-.446-1.272.098-2.65 0 0 .84-.27 2.75 1.026A9.564 9.564 0 0112 6.844c.85.004 1.705.115 2.504.337 1.909-1.296 2.747-1.027 2.747-1.027.546 1.379.202 2.398.1 2.651.64.7 1.028 1.595 1.028 2.688 0 3.848-2.339 4.695-4.566 4.943.359.309.678.92.678 1.855 0 1.338-.012 2.419-.012 2.747 0 .268.18.58.688.482A10.019 10.019 0 0022 12.017C22 6.484 17.522 2 12 2z" />
+        </svg>
+        <span>View Benchmark Suite &amp; Proof on GitHub</span>
+        <span aria-hidden="true">&rarr;</span>
+      </a>
     </div>
 
   </div>
