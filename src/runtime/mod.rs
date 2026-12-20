@@ -17,6 +17,7 @@
 pub mod arena_pool;
 pub mod config;
 pub mod env_store;
+pub mod fpm;
 pub mod ipc;
 pub mod log_pool;
 pub mod manager;
@@ -30,6 +31,7 @@ pub mod worker;
 // Re-export the most used surface area
 pub use arena_pool::{acquire_arena, release_arena, arena_pool_stats, ArenaPoolStats};
 pub use config::RuntimeConfig;
+pub use fpm::{run_fpm_server, FpmConfig};
 pub use ipc::{ipc_channel, IpcReceiver, IpcSender};
 pub use log_pool::{LogBatchSender, LogCollector, LogRingBuffer};
 pub use manager::{Manager, ManagerHandle};

@@ -607,7 +607,7 @@ pub fn handle_start(args: &[String]) {
     let mut port_arg: Option<u16> = None;
     let mut host_arg: String = "127.0.0.1".to_string();
     let mut watch_arg = false;
-    let mut mode_arg = "fork".to_string();
+    let mut mode_arg = "cluster".to_string();
 
     let mut iter = args.iter().peekable();
     while let Some(arg) = iter.next() {
@@ -615,7 +615,7 @@ pub fn handle_start(args: &[String]) {
             println!(
                 concat!(
                     "rhp start <NAME> [OPTIONS]\n\n",
-                    "Starts a new RHP application instance in the background (PM2-style supervisor).\n\n",
+                    "Starts a new RHP application instance in the background (RHPM Swoole-style cluster supervisor).\n\n",
                     "USAGE:\n",
                     "    rhp start my-app\n",
                     "    rhp start my-app --file=\"app.rhp\"\n",
@@ -625,7 +625,7 @@ pub fn handle_start(args: &[String]) {
                     "    --port <PORT>, -p <PORT>     Port to bind web server (default: 8080 or next available)\n",
                     "    --host <HOST>                Host interface to bind (default: 127.0.0.1)\n",
                     "    --watch                      Enable file watching and auto-restart\n",
-                    "    --mode <fork|cluster>        Execution mode: 'fork' (default) or 'cluster'\n",
+                    "    --mode <cluster|fork>        Execution mode: 'cluster' (default) or 'fork'\n",
                     "    --help, -h                   Show this help message\n"
                 )
             );
