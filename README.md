@@ -242,23 +242,29 @@ rhp check --format=json
 
 ---
 
-## How to build / serve?
+## How to build / start?
 
-Compile into production bytecode VM with Cranelift JIT or serve web applications directly:
+Compile into production bytecode VM with Cranelift JIT or start web applications with the built-in RHPM Swoole-style multi-worker runtime:
 
 ```bash
 # Build and execute in Production Mode (Register VM bytecode + JIT)
 rhp build index.rhp
 rhp build examples/todo
 
-# Start the built-in HTTP web server
-rhp serve --port 8080
-
-# Manage web services with the built-in RHPM process supervisor (PM2-style)
+# Start and manage web services with RHPM (multi-worker + Keep-Alive + precompiled state)
 rhp start my-app --file=app.rhp --port=8080
 rhp status
 rhp logs my-app
 rhp stop my-app
+```
+
+### Advanced: Shared Hosting (Behind Nginx / Apache)
+
+For multi-tenant shared hosting without SSH access per app, run a single system-wide FastCGI daemon:
+
+```bash
+# Listen on TCP or Unix socket and route by SCRIPT_FILENAME
+rhp fpm --listen unix:/run/rhp/rhp-fpm.sock
 ```
 
 ---

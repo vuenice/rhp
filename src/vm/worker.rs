@@ -47,7 +47,7 @@ pub enum WorkerModel {
 
     /// Process-level Copy-on-Write model. In-process request execution uses isolated
     /// multi-threaded sandboxes to prevent POSIX fork lock/pipe deadlocks; OS-level
-    /// process isolation is supervised across independent processes by RHPM (`rhpm --mode cluster`).
+    /// process isolation is supervised across independent processes by RHPM (`rhp start`).
     ProcessCow,
 }
 
