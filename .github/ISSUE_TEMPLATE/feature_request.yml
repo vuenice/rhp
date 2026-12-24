@@ -1,0 +1,35 @@
+name: Feature Request / Language Proposal
+description: Propose a new language feature, standard library facade method, or tooling improvement.
+title: "[Feature]: "
+labels: ["enhancement"]
+body:
+  - type: textarea
+    id: summary
+    attributes:
+      label: Summary
+      description: What would you like RHP to support?
+    validations:
+      required: true
+
+  - type: textarea
+    id: motivation
+    attributes:
+      label: Motivation & Use Case
+      description: Why is this needed? How does it improve RHP's type safety, ergonomics, or performance?
+    validations:
+      required: true
+
+  - type: textarea
+    id: example
+    attributes:
+      label: Proposed Syntax / API Example
+      placeholder: |
+        ```php
+        // Proposed usage
+        ```
+
+  - type: textarea
+    id: alternatives
+    attributes:
+      label: Alternatives Considered
+      description: Are there workarounds or alternative designs?

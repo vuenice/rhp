@@ -1,0 +1,8 @@
+blank_issues_enabled: false
+contact_links:
+  - name: Discord Community & Q&A
+    url: https://discord.gg/DdCn4ySEv
+    about: Ask questions, discuss language design, and get help from maintainers.
+  - name: RHP Documentation
+    url: https://vuenice.github.io/rhp/
+    about: Check the language specification, CLI reference, and migration guides.
