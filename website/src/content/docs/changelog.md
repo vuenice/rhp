@@ -9,6 +9,24 @@ order: 2
 
 - Continuous optimizations and performance benchmarks.
 
+## v0.2.2-alpha.1 (December 2026)
+
+The v0.2.2-alpha.1 release focuses on agent-first tooling, server/JIT/database performance, and repository governance:
+
+### Highlights:
+- **Agent-First Compiler & Linter Features:**
+  - Effect annotations (`#pure`, `#effects`) and pure closure verification.
+  - `rhp inspect`, `rhp test`, and `rhp check --fix` workflows.
+  - Canonical `->method()` and Facade lint enforcement, plus `/lint_errors/*.md`, `llms.txt`, and `llms-full.txt` documentation endpoints.
+- **Server, JIT, and Database Performance:**
+  - Precompiled `EngineState`, Arc-shared IR/`TypeHierarchy`, cached DI container, persistent worker VMs, Tokio Keep-Alive, cluster default, and `rhp fpm` FastCGI daemon.
+  - Native PostgreSQL and SQLite drivers with statement caching and pipelining.
+  - Telemetry fast-path and JIT optimizations for `ArrayPush`, `IterNext`, and `Arr::sort`.
+- **Language & Migration Fixes:**
+  - Truthiness and `empty()` semantics alignment; improved `rhp migrate` handling for docblocks/comments in parameter migration and snake_case promoted properties.
+- **Governance & Release Channels:**
+  - Added `LICENSE` (MIT), `CONTRIBUTING.md`, `RELEASE.md`, `SECURITY.md`, `CODE_OF_CONDUCT.md`, GitHub issue/PR templates, and an automated `nightly` release workflow.
+
 ## v0.2.0-alpha.1 (November 2026)
 
 The v0.2.0-alpha.1 release delivers major performance, runtime, and ecosystem additions:
