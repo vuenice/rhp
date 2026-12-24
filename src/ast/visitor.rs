@@ -215,6 +215,11 @@ pub fn walk_stmt<'s, V: AstVisitor<'s> + ?Sized>(visitor: &mut V, stmt: &Stmt<'s
         StmtKind::Defer(s) => {
             visitor.visit_stmt(s);
         }
+        StmtKind::Test { body, .. } => {
+            for s in body {
+                visitor.visit_stmt(s);
+            }
+        }
         StmtKind::Empty => {}
     }
 }

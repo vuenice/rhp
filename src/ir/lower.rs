@@ -552,7 +552,7 @@ impl<'a> IrLowerer<'a> {
 
     fn lower_stmt(&mut self, b: &mut ChunkBuilder, stmt: &Stmt<'_>) -> Result<(), IrError> {
         match &stmt.kind {
-            StmtKind::Empty | StmtKind::StructDecl(_) => Ok(()),
+            StmtKind::Empty | StmtKind::StructDecl(_) | StmtKind::Test { .. } => Ok(()),
 
             StmtKind::Expr(expr) => {
                 self.lower_expr(b, expr, None)?;

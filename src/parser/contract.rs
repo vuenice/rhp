@@ -15,11 +15,13 @@ pub fn is_contract_token(tok: &Token<'_>) -> bool {
             | Token::ContractThrows
             | Token::ContractVar
             | Token::ContractProp
+            | Token::ContractPure
+            | Token::ContractEffects
     )
 }
 
 impl<'s> CombinatorStream<'s> {
-    /// Parse an optional `#param` / `#returns` / `#throws` / `#var` contract block
+    /// Parse an optional `#param` / `#returns` / `#throws` / `#var` / `#pure` / `#effects` contract block
     /// immediately preceding a declaration, enforcing strict adjacency and single-line rules.
     pub fn parse_optional_contract(&mut self) -> Result<Option<Contract<'s>>, ParseError> {
         if !self.peek().map_or(false, |t| is_contract_token(&t.token)) {
@@ -30,6 +32,8 @@ impl<'s> CombinatorStream<'s> {
         let mut seen_returns = false;
         let mut seen_var = false;
         let mut seen_prop = false;
+        let mut seen_pure = false;
+        let mut seen_effects = false;
         let mut seen_fn_directive = false;
 
         while self.peek().map_or(false, |t| is_contract_token(&t.token)) {
@@ -56,6 +60,38 @@ impl<'s> CombinatorStream<'s> {
                 ContractDirectiveKind::Param { .. } | ContractDirectiveKind::Throws { .. } => {
                     seen_fn_directive = true;
                 }
+                ContractDirectiveKind::Pure => {
+                    if seen_pure {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Duplicate `#pure` directive in contract; at most one `#pure` is allowed.".to_string(),
+                            },
+                            dir.span,
+                        ));
+                    }
+                    if seen_effects {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Cannot combine `#pure` and `#effects` in the same contract.".to_string(),
+                            },
+                            dir.span,
+                        ));
+                    }
+                    seen_pure = true;
+                    seen_fn_directive = true;
+                }
+                ContractDirectiveKind::Effects { .. } => {
+                    if seen_pure {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Cannot combine `#effects` and `#pure` in the same contract.".to_string(),
+                            },
+                            dir.span,
+                        ));
+                    }
+                    seen_effects = true;
+                    seen_fn_directive = true;
+                }
                 ContractDirectiveKind::Var { .. } => {
                     if seen_var {
                         return Err(ParseError::new(
@@ -75,7 +111,7 @@ impl<'s> CombinatorStream<'s> {
             if seen_var && seen_fn_directive {
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "Cannot mix `#var` with `#param`, `#returns`, or `#throws` in the same contract.".to_string(),
+                        message: "Cannot mix `#var` with `#param`, `#returns`, `#throws`, `#pure`, or `#effects` in the same contract.".to_string(),
                     },
                     dir.span,
                 ));
@@ -83,7 +119,7 @@ impl<'s> CombinatorStream<'s> {
             if seen_prop && (seen_var || seen_fn_directive) {
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "Cannot mix `#prop` with `#var`, `#param`, `#returns`, or `#throws` in the same contract.".to_string(),
+                        message: "Cannot mix `#prop` with `#var`, `#param`, `#returns`, `#throws`, `#pure`, or `#effects` in the same contract.".to_string(),
                     },
                     dir.span,
                 ));
@@ -246,6 +282,40 @@ impl<'s> CombinatorStream<'s> {
                     (ContractThrowsTarget::Class(ident), s)
                 };
                 (ContractDirectiveKind::Throws { target }, end)
+            }
+            Token::ContractPure => (ContractDirectiveKind::Pure, start_span),
+            Token::ContractEffects => {
+                self.ensure_same_line(dir_line)?;
+                let mut effects = Vec::new();
+                let has_parens = self.check(&Token::OpenParen);
+                if has_parens {
+                    self.advance();
+                }
+                loop {
+                    self.ensure_same_line(dir_line)?;
+                    let ident = self.expect_ident()?;
+                    if ident.span.line != dir_line {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Multi-line `#effects` directive is not allowed.".to_string(),
+                            },
+                            ident.span,
+                        ));
+                    }
+                    effects.push(ident);
+                    if self.check(&Token::Comma) {
+                        self.advance();
+                        continue;
+                    }
+                    break;
+                }
+                let end = if has_parens {
+                    self.ensure_same_line(dir_line)?;
+                    self.expect(Token::CloseParen)?.span
+                } else {
+                    effects.last().map(|e| e.span).unwrap_or(start_span)
+                };
+                (ContractDirectiveKind::Effects { effects }, end)
             }
             _ => unreachable!(),
         };

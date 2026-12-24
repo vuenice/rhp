@@ -319,15 +319,14 @@ impl<'s> CombinatorStream<'s> {
             Token::BacktickString(_) | Token::BacktickBytes(_) => {
                 self.parse_raw_backtick_literal(&spanned)
             }
-            Token::SingleQuotedBytes(_) | Token::DoubleQuotedBytes(_) => {
-                let value = spanned.token.unescape_bytes().map_err(|e| {
-                    ParseError::new(ParseErrorKind::Custom { message: e }, spanned.span)
-                })?;
-                Ok(Expr::new(
-                    ExprKind::Literal(Literal::Bytes {
-                        raw: spanned.token.as_str(),
-                        value,
-                    }),
+            Token::SingleQuotedBytes(_)
+            | Token::DoubleQuotedBytes(_)
+            | Token::UnterminatedSingleQuotedBytes
+            | Token::UnterminatedDoubleQuotedBytes => {
+                Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "The b prefix on a quoted literal is not valid. Write byte(\"...\") or byte('...'), the same quotes as string(\"...\").".to_string(),
+                    },
                     spanned.span,
                 ))
             }
@@ -1323,27 +1322,15 @@ impl<'s> CombinatorStream<'s> {
                 ))
             }
 
-            // `array(...)` is not a constructor. A following `->` is the literal-chain error.
-            // Without `->`, `array(...)` stays an unexpected token. A bare `array` token
-            // still falls through to the type-name string below.
+            // `array(...)` is not a constructor. A bare `array` token still falls
+            // through to the type-name string below.
             Token::TypeArray if self.check(&Token::OpenParen) => {
-                self.advance();
-                let _args = self.parse_call_arguments()?;
-                let close_tok = self.expect(Token::CloseParen)?;
-                if matches!(
-                    self.peek().map(|t| &t.token),
-                    Some(Token::Arrow | Token::NullsafeArrow)
-                ) {
-                    return Err(ParseError::new(
-                        ParseErrorKind::LiteralMethodCallForbidden {
-                            receiver: "array()".to_string(),
-                            hint: "array() is not chainable. Use list(), dict(), set(), or hashMap()."
-                                .to_string(),
-                        },
-                        spanned.span.merge(close_tok.span),
-                    ));
-                }
-                Err(self.unexpected_expression(spanned))
+                Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "array(...) is not valid. Use list([...]), set([...]), dict([...]), or [...].".to_string(),
+                    },
+                    spanned.span,
+                ))
             }
 
             token if token.is_type() => {

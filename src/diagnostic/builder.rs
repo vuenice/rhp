@@ -727,6 +727,10 @@ pub fn type_error_to_code_and_message(kind: &TypeErrorKind) -> (String, String) 
         TypeErrorKind::MixedRequiresNarrowing { .. } => "RHP0236",
         TypeErrorKind::UndefinedMethod { .. } => "RHP0237",
         TypeErrorKind::UndefinedStaticMethod { .. } => "RHP0238",
+        TypeErrorKind::UnknownEffectName { .. } => "RHP0239",
+        TypeErrorKind::EffectNotAllowed { .. } => "RHP0240",
+        TypeErrorKind::PureFunctionCallsImpure { .. } => "RHP0241",
+        TypeErrorKind::ImpureClosureInPureContext { .. } => "RHP0242",
         TypeErrorKind::Custom { .. } => "RHP0100",
     };
 

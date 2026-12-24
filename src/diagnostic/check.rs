@@ -409,3 +409,82 @@ fn adjust_diagnostic_span(
     diag.snippet = lines;
     diag.rendered = Some(super::render::render_human(diag));
 }
+
+/// Apply all `MachineApplicable` suggestion edits from `diagnostics` to disk.
+/// Returns the number of edits applied.
+pub fn apply_machine_applicable_fixes(diagnostics: &[Diagnostic]) -> Result<usize, std::io::Error> {
+    use std::collections::HashMap;
+    use super::{Applicability, DiagnosticEdit};
+
+    let mut edits_by_file: HashMap<&str, Vec<&DiagnosticEdit>> = HashMap::new();
+    for d in diagnostics {
+        for sugg in &d.suggestions {
+            if sugg.applicability == Applicability::MachineApplicable && !sugg.edits.is_empty() {
+                edits_by_file
+                    .entry(d.span.file.as_str())
+                    .or_default()
+                    .extend(sugg.edits.iter());
+            }
+        }
+    }
+
+    let mut applied = 0usize;
+    for (file_path, mut edits) in edits_by_file {
+        let Ok(mut src) = fs::read_to_string(file_path) else {
+            continue;
+        };
+        // Resolve byte offsets (using byte if available, else line/col)
+        let mut resolved: Vec<(usize, usize, &str)> = Vec::new();
+        for e in edits.drain(..) {
+            let start = e.start.byte.unwrap_or_else(|| line_col_to_byte(&src, e.start.line, e.start.col));
+            let end = e.end.byte.unwrap_or_else(|| line_col_to_byte(&src, e.end.line, e.end.col));
+            if start <= end && end <= src.len() {
+                resolved.push((start, end, e.replacement.as_str()));
+            }
+        }
+        // Sort in reverse byte order and skip overlapping edits
+        resolved.sort_by(|a, b| b.0.cmp(&a.0).then_with(|| b.1.cmp(&a.1)));
+        let mut last_start = usize::MAX;
+        let mut file_changed = false;
+        for (start, end, repl) in resolved {
+            if end > last_start {
+                continue;
+            }
+            src.replace_range(start..end, repl);
+            last_start = start;
+            applied += 1;
+            file_changed = true;
+        }
+        if file_changed {
+            fs::write(file_path, src)?;
+        }
+    }
+
+    Ok(applied)
+}
+
+fn line_col_to_byte(src: &str, line: usize, col: usize) -> usize {
+    if line <= 1 {
+        return col.saturating_sub(1).min(src.len());
+    }
+    let mut cur_line = 1usize;
+    let mut idx = 0usize;
+    for (i, ch) in src.char_indices() {
+        if cur_line == line {
+            idx = i;
+            break;
+        }
+        if ch == '\n' {
+            cur_line += 1;
+            if cur_line == line {
+                idx = i + 1;
+                break;
+            }
+        }
+    }
+    if cur_line < line {
+        return src.len();
+    }
+    (idx + col.saturating_sub(1)).min(src.len())
+}
+

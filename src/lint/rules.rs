@@ -224,6 +224,22 @@ pub const ALL_RULES: &[RuleMeta] = &[
         good_example: "return $dict[$key] ?? \"\";",
         bad_example: "return $dict[$key];",
     },
+    RuleMeta {
+        name: "Canonical Method Call",
+        code: "canonical-method-call",
+        category: RuleCategory::Consistency,
+        description: "Always prefer `->method()` on values over legacy global functions. Use `string($val)->method()` when type conversion + copy is needed.",
+        good_example: "$s->lowerCase(); string($name)->lowerCase(); $arr->map($fn);",
+        bad_example: "strtolower($s); array_map($fn, $arr);",
+    },
+    RuleMeta {
+        name: "Canonical Facade Call",
+        code: "canonical-facade-call",
+        category: RuleCategory::Consistency,
+        description: "When an operation is not a member method, prefer the canonical static Facade call (`Json::encode`, `File::read`, `Math::abs`, `Time::now`, `Env::get`).",
+        good_example: "Json::encode($data);",
+        bad_example: "json_encode($data);",
+    },
 ];
 
 /// Look up rule metadata by rule code.
@@ -516,9 +532,27 @@ impl<'a, 's> AstVisitor<'s> for RuleVisitor<'a> {
                     );
                 }
             }
-            ExprKind::Call { callee, .. } => {
+            ExprKind::Call { callee, args } => {
                 if let ExprKind::Ident(ident) = &callee.kind {
                     check_call_name(ident.name, expr.span, self.file_name, &mut self.issues);
+                    if let Some((replacement, code, msg)) =
+                        canonical_call_replacement(ident.name, args, self.source)
+                    {
+                        self.issues.push(
+                            Issue::new(
+                                IssueLevel::Warning,
+                                code,
+                                msg,
+                                self.file_name,
+                                expr.span.line,
+                                expr.span.col,
+                                expr.span.start,
+                                expr.span.end,
+                            )
+                            .with_category(RuleCategory::Consistency)
+                            .with_help(format!("Replace with `{}`.", replacement)),
+                        );
+                    }
                 }
             }
             ExprKind::StaticCall { target, method, args } => {
@@ -544,6 +578,26 @@ impl<'a, 's> AstVisitor<'s> for RuleVisitor<'a> {
                                 self.file_name,
                                 &mut self.issues,
                             );
+                            if t_ident.name == "phpFun" {
+                                if let Some((replacement, code, msg)) =
+                                    canonical_call_replacement(method.name, args, self.source)
+                                {
+                                    self.issues.push(
+                                        Issue::new(
+                                            IssueLevel::Warning,
+                                            code,
+                                            msg,
+                                            self.file_name,
+                                            expr.span.line,
+                                            expr.span.col,
+                                            expr.span.start,
+                                            expr.span.end,
+                                        )
+                                        .with_category(RuleCategory::Consistency)
+                                        .with_help(format!("Replace with `{}`.", replacement)),
+                                    );
+                                }
+                            }
                         }
                     }
                 }
@@ -595,6 +649,273 @@ fn check_call_name(name: &str, span: crate::lexer::span::Span, file_name: &str, 
             .with_note(format!("Found debug symbol `{}`", name))
             .with_help("Remove the debug call or replace it with proper logging."),
         );
+    }
+}
+
+fn format_receiver(expr: &Expr<'_>, source: &str, string_cast_if_complex: bool) -> String {
+    let raw = source.get(expr.span.start..expr.span.end).map(str::trim).unwrap_or("");
+    match &expr.kind {
+        ExprKind::Variable(_) => raw.to_string(),
+        ExprKind::Literal(Literal::String { .. }) => raw.to_string(),
+        ExprKind::Call { callee, .. } => {
+            if matches!(&callee.kind, ExprKind::Ident(id) if id.name == "string") {
+                raw.to_string()
+            } else if string_cast_if_complex {
+                format!("string({})", raw)
+            } else {
+                format!("({})", raw)
+            }
+        }
+        _ if string_cast_if_complex => format!("string({})", raw),
+        _ => format!("({})", raw),
+    }
+}
+
+/// Pillar A canonicalization:
+/// 1. Prefer `->method()` on values (using `string($expr)->method()` when conversion/copy is needed).
+/// 2. Prefer static `Facade::method()` when not a member method.
+fn canonical_call_replacement(
+    name: &str,
+    args: &[crate::ast::expr::Argument<'_>],
+    source: &str,
+) -> Option<(String, &'static str, String)> {
+    let arg_src = |i: usize| -> Option<&str> {
+        args.get(i)
+            .and_then(|a| source.get(a.value.span.start..a.value.span.end))
+            .map(str::trim)
+    };
+    let lower = name.to_ascii_lowercase();
+    match (lower.as_str(), args.len()) {
+        // 1-arg string member methods
+        ("strlen", 1) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            Some((
+                format!("{}->len()", recv),
+                "canonical-method-call",
+                "Prefer `->len()` over `strlen()`. Use `string($x)->len()` if conversion/copy is needed.".to_string(),
+            ))
+        }
+        ("strtolower", 1) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            Some((
+                format!("{}->lowerCase()", recv),
+                "canonical-method-call",
+                "Prefer `->lowerCase()` over `strtolower()`. Use `string($x)->lowerCase()` if conversion/copy is needed.".to_string(),
+            ))
+        }
+        ("strtoupper", 1) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            Some((
+                format!("{}->upperCase()", recv),
+                "canonical-method-call",
+                "Prefer `->upperCase()` over `strtoupper()`. Use `string($x)->upperCase()` if conversion/copy is needed.".to_string(),
+            ))
+        }
+        ("trim", 1) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            Some((
+                format!("{}->trim()", recv),
+                "canonical-method-call",
+                "Prefer `->trim()` over `trim()`.".to_string(),
+            ))
+        }
+        ("ltrim", 1) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            Some((
+                format!("{}->ltrim()", recv),
+                "canonical-method-call",
+                "Prefer `->ltrim()` over `ltrim()`.".to_string(),
+            ))
+        }
+        ("rtrim", 1) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            Some((
+                format!("{}->rtrim()", recv),
+                "canonical-method-call",
+                "Prefer `->rtrim()` over `rtrim()`.".to_string(),
+            ))
+        }
+        // 2-arg & 3-arg string member methods
+        ("explode", 2) => {
+            let sep = arg_src(0)?;
+            let recv = format_receiver(&args[1].value, source, true);
+            Some((
+                format!("{}->split({})", recv, sep),
+                "canonical-method-call",
+                "Prefer `->split()` over `explode()`.".to_string(),
+            ))
+        }
+        ("str_contains", 2) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            let needle = arg_src(1)?;
+            Some((
+                format!("{}->contains({})", recv, needle),
+                "canonical-method-call",
+                "Prefer `->contains()` over `str_contains()`.".to_string(),
+            ))
+        }
+        ("str_starts_with", 2) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            let prefix = arg_src(1)?;
+            Some((
+                format!("{}->startsWith({})", recv, prefix),
+                "canonical-method-call",
+                "Prefer `->startsWith()` over `str_starts_with()`.".to_string(),
+            ))
+        }
+        ("str_ends_with", 2) => {
+            let recv = format_receiver(&args[0].value, source, true);
+            let suffix = arg_src(1)?;
+            Some((
+                format!("{}->endsWith({})", recv, suffix),
+                "canonical-method-call",
+                "Prefer `->endsWith()` over `str_ends_with()`.".to_string(),
+            ))
+        }
+        ("str_replace", 3) => {
+            let search = arg_src(0)?;
+            let repl = arg_src(1)?;
+            let recv = format_receiver(&args[2].value, source, true);
+            Some((
+                format!("{}->replace({}, {})", recv, search, repl),
+                "canonical-method-call",
+                "Prefer `->replace()` over `str_replace()`.".to_string(),
+            ))
+        }
+        // Array / collection member methods
+        ("count", 1) => {
+            let recv = format_receiver(&args[0].value, source, false);
+            Some((
+                format!("{}->len()", recv),
+                "canonical-method-call",
+                "Prefer `->len()` over `count()`.".to_string(),
+            ))
+        }
+        ("implode", 2) => {
+            let sep = arg_src(0)?;
+            let recv = format_receiver(&args[1].value, source, false);
+            Some((
+                format!("{}->join({})", recv, sep),
+                "canonical-method-call",
+                "Prefer `->join()` over `implode()`.".to_string(),
+            ))
+        }
+        ("array_map", 2) => {
+            let cb = arg_src(0)?;
+            let recv = format_receiver(&args[1].value, source, false);
+            Some((
+                format!("{}->map({})", recv, cb),
+                "canonical-method-call",
+                "Prefer `->map()` over `array_map()`.".to_string(),
+            ))
+        }
+        ("array_filter", 2) => {
+            let recv = format_receiver(&args[0].value, source, false);
+            let cb = arg_src(1)?;
+            Some((
+                format!("{}->filter({})", recv, cb),
+                "canonical-method-call",
+                "Prefer `->filter()` over `array_filter()`.".to_string(),
+            ))
+        }
+        ("array_reverse", 1) => {
+            let recv = format_receiver(&args[0].value, source, false);
+            Some((
+                format!("{}->reverse()", recv),
+                "canonical-method-call",
+                "Prefer `->reverse()` over `array_reverse()`.".to_string(),
+            ))
+        }
+        ("array_unique", 1) => {
+            let recv = format_receiver(&args[0].value, source, false);
+            Some((
+                format!("{}->unique()", recv),
+                "canonical-method-call",
+                "Prefer `->unique()` over `array_unique()`.".to_string(),
+            ))
+        }
+        ("array_keys", 1) => {
+            let recv = format_receiver(&args[0].value, source, false);
+            Some((
+                format!("{}->keys()", recv),
+                "canonical-method-call",
+                "Prefer `->keys()` over `array_keys()`.".to_string(),
+            ))
+        }
+        ("array_values", 1) => {
+            let recv = format_receiver(&args[0].value, source, false);
+            Some((
+                format!("{}->values()", recv),
+                "canonical-method-call",
+                "Prefer `->values()` over `array_values()`.".to_string(),
+            ))
+        }
+        ("in_array", 2) => {
+            let needle = arg_src(0)?;
+            let recv = format_receiver(&args[1].value, source, false);
+            Some((
+                format!("{}->contains({})", recv, needle),
+                "canonical-method-call",
+                "Prefer `->contains()` over `in_array()`.".to_string(),
+            ))
+        }
+        // Facade static calls (when not a member method)
+        ("json_encode", 1) => Some((
+            format!("Json::encode({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `Json::encode()` over `json_encode()`.".to_string(),
+        )),
+        ("json_decode", 1) => Some((
+            format!("Json::decode({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `Json::decode()` over `json_decode()`.".to_string(),
+        )),
+        ("file_get_contents", 1) => Some((
+            format!("File::read({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `File::read()` over `file_get_contents()`.".to_string(),
+        )),
+        ("file_put_contents", 2) => Some((
+            format!("File::write({}, {})", arg_src(0)?, arg_src(1)?),
+            "canonical-facade-call",
+            "Prefer `File::write()` over `file_put_contents()`.".to_string(),
+        )),
+        ("file_exists", 1) => Some((
+            format!("File::exists({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `File::exists()` over `file_exists()`.".to_string(),
+        )),
+        ("time", 0) => Some((
+            "Time::now()".to_string(),
+            "canonical-facade-call",
+            "Prefer `Time::now()` over `time()`.".to_string(),
+        )),
+        ("getenv", 1) => Some((
+            format!("Env::get({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `Env::get()` over `getenv()`.".to_string(),
+        )),
+        ("abs", 1) => Some((
+            format!("Math::abs({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `Math::abs()` over `abs()`.".to_string(),
+        )),
+        ("round", 1) => Some((
+            format!("Math::round({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `Math::round()` over `round()`.".to_string(),
+        )),
+        ("floor", 1) => Some((
+            format!("Math::floor({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `Math::floor()` over `floor()`.".to_string(),
+        )),
+        ("ceil", 1) => Some((
+            format!("Math::ceil({})", arg_src(0)?),
+            "canonical-facade-call",
+            "Prefer `Math::ceil()` over `ceil()`.".to_string(),
+        )),
+        _ => None,
     }
 }
 
@@ -1029,6 +1350,36 @@ impl<'a, 's> AstVisitor<'s> for RuleFixVisitor<'a> {
 
     fn visit_expr(&mut self, expr: &Expr<'s>) {
         match &expr.kind {
+            ExprKind::Call { callee, args } => {
+                if let ExprKind::Ident(ident) = &callee.kind {
+                    if let Some((replacement, _, _)) =
+                        canonical_call_replacement(ident.name, args, self.source)
+                    {
+                        self.edits.push(RuleEdit {
+                            start: expr.span.start,
+                            end: expr.span.end,
+                            replacement,
+                        });
+                        return;
+                    }
+                }
+            }
+            ExprKind::StaticCall { target, method, args } => {
+                if let ExprKind::Ident(t_ident) = &target.kind {
+                    if t_ident.name == "phpFun" {
+                        if let Some((replacement, _, _)) =
+                            canonical_call_replacement(method.name, args, self.source)
+                        {
+                            self.edits.push(RuleEdit {
+                                start: expr.span.start,
+                                end: expr.span.end,
+                                replacement,
+                            });
+                            return;
+                        }
+                    }
+                }
+            }
             ExprKind::Assign {
                 op: AssignOp::Assign,
                 target,

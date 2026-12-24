@@ -4241,3 +4241,80 @@ fn test_migrate_parameter_and_property_types_with_docblocks_and_comments() {
     );
 }
 
+#[test]
+fn test_migrate_directory_removes_void_after_phase4_syntax_fixes() {
+    let dir = std::env::temp_dir().join(format!(
+        "rhp_void_phase4_test_{}",
+        std::time::SystemTime::now()
+            .duration_since(std::time::UNIX_EPOCH)
+            .unwrap()
+            .as_nanos()
+    ));
+    fs::create_dir_all(&dir).unwrap();
+    let file_path = dir.join("Demo.php");
+    let src = concat!(
+        "<?php\n",
+        "declare(strict_types=1);\n",
+        "namespace App;\n",
+        "class Demo {\n",
+        "    public function run(array $items): void {\n",
+        "        foreach ($items as $item) {\n",
+        "            $n = (int)$item;\n",
+        "        }\n",
+        "    }\n",
+        "}\n"
+    );
+    fs::write(&file_path, src).unwrap();
+
+    let mut opts = MigrateOptions::default();
+    opts.fix = true;
+    let report = migrate_path(&dir, opts).unwrap();
+    let migrated = fs::read_to_string(dir.join("Demo.rhp")).unwrap();
+    let _ = fs::remove_dir_all(&dir);
+
+    assert!(report.files_modified > 0);
+    assert!(
+        migrated.contains("public function run($items: array) {"),
+        "Expected ': void' to be removed, got:\n{}",
+        migrated
+    );
+    assert!(
+        !migrated.to_ascii_lowercase().contains(": void"),
+        "Unexpected ': void' remained:\n{}",
+        migrated
+    );
+}
+
+#[test]
+fn test_migrate_dot_concatenation_with_angle_brackets_in_comments() {
+    let input = concat!(
+        "<?php\n",
+        "declare(strict_types=1);\n",
+        "/*\n",
+        " * @author Dev <dev@example.com>\n",
+        " * <div>note</div>\n",
+        " */\n",
+        "$finder = PhpCsFixer\\Finder::create()\n",
+        "    ->in([\n",
+        "        __DIR__ . '/src',\n",
+        "        __DIR__ . '/tests',\n",
+        "    ])\n",
+        "    ->exclude([\n",
+        "        'Application/var/',\n",
+        "    ]);\n"
+    );
+    let res = migrate_source(input, ".php-cs-fixer.dist.php");
+    assert_eq!(res.dot_concat_count, 2, "content:\n{}", res.migrated_content);
+    assert!(
+        res.migrated_content.contains("__DIR__ + '/src',"),
+        "Expected '.' to be replaced with '+', got:\n{}",
+        res.migrated_content
+    );
+    assert!(
+        res.migrated_content.contains("__DIR__ + '/tests',"),
+        "Expected '.' to be replaced with '+', got:\n{}",
+        res.migrated_content
+    );
+    assert!(res.target_file_path.is_none(), "Should not be treated as a template");
+}
+
