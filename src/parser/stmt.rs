@@ -39,6 +39,30 @@ impl<'s> CombinatorStream<'s> {
             return Ok(Stmt::new(StmtKind::Block(stmts), start_span.merge(end_span)));
         }
 
+        // 2a. Colocated test block: `test "name" { ... }`
+        if matches!(self.peek().map(|t| &t.token), Some(Token::Ident("test")))
+            && matches!(
+                self.peek_nth(1).map(|t| &t.token),
+                Some(Token::SingleQuotedString(_) | Token::DoubleQuotedString(_))
+            )
+            && matches!(self.peek_nth(2).map(|t| &t.token), Some(Token::OpenBrace))
+        {
+            self.advance(); // consume `test`
+            let name_tok = self.advance().unwrap();
+            let name = match name_tok.token {
+                Token::SingleQuotedString(s) | Token::DoubleQuotedString(s) => {
+                    s.get(1..s.len().saturating_sub(1)).unwrap_or(s).to_string()
+                }
+                _ => unreachable!(),
+            };
+            let body = self.parse_block_statements()?;
+            let end_span = self.current_span();
+            return Ok(Stmt::new(
+                StmtKind::Test { name, body },
+                start_span.merge(end_span),
+            ));
+        }
+
         // 3. Attributes preceding declarations (`#[Route(...)]`)
         if self.check(&Token::AttributeStart) {
             let attributes = self.parse_attributes()?;

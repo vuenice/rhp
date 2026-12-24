@@ -477,7 +477,7 @@ pub enum TypeErrorKind {
     },
 
     #[error(
-        "Type Error: Non-nullable property '{class_name}::${property_name}' of type '{property_type}' must have a default value or be initialized in '__construct()'."
+        "Type Error: Non-nullable property '{class_name}::{property_name}' of type '{property_type}' must have a default value or be initialized in '__construct()'."
     )]
     UninitializedProperty {
         class_name: String,
@@ -502,6 +502,41 @@ pub enum TypeErrorKind {
     UndefinedStaticMethod {
         class_name: String,
         method_name: String,
+    },
+
+    #[error(
+        "Type Error: Unknown effect capability '{effect_name}'. Allowed effects are: io, net, fs, db, env, state, proc."
+    )]
+    UnknownEffectName {
+        effect_name: String,
+    },
+
+    #[error(
+        "Type Error: {caller_kind} '{caller_name}' cannot perform effect '{effect}' via '{target}' because it is not declared in its `#pure` / `#effects` contract."
+    )]
+    EffectNotAllowed {
+        caller_kind: String,
+        caller_name: String,
+        effect: String,
+        target: String,
+    },
+
+    #[error(
+        "Type Error: Pure {caller_kind} '{caller_name}' cannot call '{target}' which has unannotated or impure effects."
+    )]
+    PureFunctionCallsImpure {
+        caller_kind: String,
+        caller_name: String,
+        target: String,
+    },
+
+    #[error(
+        "Type Error: Pure {caller_kind} '{caller_name}' cannot invoke impure closure (detected effects: {closure_effects})."
+    )]
+    ImpureClosureInPureContext {
+        caller_kind: String,
+        caller_name: String,
+        closure_effects: String,
     },
 
     #[error("TypeError: {message}")]

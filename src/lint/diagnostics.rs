@@ -914,6 +914,10 @@ pub fn type_error_to_code(kind: &TypeErrorKind) -> &'static str {
         TypeErrorKind::MixedRequiresNarrowing { .. } => "mixed-requires-narrowing",
         TypeErrorKind::UndefinedMethod { .. } => "undefined-method",
         TypeErrorKind::UndefinedStaticMethod { .. } => "undefined-static-method",
+        TypeErrorKind::UnknownEffectName { .. } => "unknown-effect-name",
+        TypeErrorKind::EffectNotAllowed { .. } => "effect-not-allowed",
+        TypeErrorKind::PureFunctionCallsImpure { .. } => "pure-function-calls-impure",
+        TypeErrorKind::ImpureClosureInPureContext { .. } => "impure-closure-in-pure-context",
         TypeErrorKind::Custom { .. } => "type-error",
     }
 }

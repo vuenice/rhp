@@ -485,7 +485,11 @@ pub fn migrate_source_with_options_and_context(
     // Step 3: Replace dot concatenation (. and .=) with + and +=.
     // Template interpolation is a style lint, not part of PHP migration.
     // Docs and migrate tests keep `"Hello, " . $name` as `"Hello, " + $name`.
-    let (after_dots, d_count) = replace_dot_operators_with_file(&current, file_name);
+    let (after_dots, d_count) = if is_template_file_or_source(source, file_name) {
+        replace_dot_operators_with_file(&current, file_name)
+    } else {
+        replace_dot_operators(&current)
+    };
     dot_concat_count += d_count;
     current = after_dots;
 
@@ -537,8 +541,8 @@ pub fn migrate_source_with_options_and_context(
 
     let is_template_target = file_name.ends_with(".phtml")
         || file_name.ends_with(".blade.php")
-        || (file_name.ends_with(".php") && (is_php_view_template(source, file_name) || is_php_view_template(&current, file_name) || is_template_source(source)))
-        || (file_name.ends_with(".rhp") && !file_name.ends_with(".rade.rhp") && (is_php_view_template(source, file_name) || is_php_view_template(&current, file_name) || is_template_source(source)));
+        || (file_name.ends_with(".php") && (is_php_view_template(source, file_name) || is_template_source(source)))
+        || (file_name.ends_with(".rhp") && !file_name.ends_with(".rade.rhp") && (is_php_view_template(source, file_name) || is_template_source(source)));
     let target_file_path = if is_template_target {
         Some(compute_target_template_path(Path::new(file_name)).display().to_string())
     } else {
@@ -1441,7 +1445,13 @@ pub fn migrate_project_in_stages(
         item.current_content = after_sess;
 
         // Dot concatenation (`.` / `.=` -> `+` / `+=`). Style interpolation stays in the linter.
-        let (after_dots, dot_c) = replace_dot_operators_with_file(&item.current_content, &item.file_name);
+        let is_template_item = item.target_path.is_some()
+            || is_template_file_or_source(&item.original_content, &item.file_name);
+        let (after_dots, dot_c) = if is_template_item {
+            replace_dot_operators_with_file(&item.current_content, &item.file_name)
+        } else {
+            replace_dot_operators(&item.current_content)
+        };
         item.dot_concat_count += dot_c;
         item.current_content = after_dots;
 
@@ -1479,6 +1489,12 @@ pub fn migrate_project_in_stages(
             item.error_reporting_count += rep_c;
             item.current_content = after_rep;
         }
+
+        // Re-run void return removal after all syntax migrations so files that
+        // failed to parse in Phase 3 (e.g. due to declare/foreach/casts) are cleaned up.
+        let (after_void, v_count) = remove_explicit_void_returns(&item.current_content);
+        item.void_return_count += v_count;
+        item.current_content = after_void;
     }
 
     // Phase 7: Stage 5 - Resilient Disk Write & Results Aggregation
@@ -3661,8 +3677,17 @@ pub fn interpolate_adjacent_concat_variables(source: &str, _file_path: &str) -> 
 /// Replace PHP dot concatenation (`.` and `.=`) with `+` and `+=`.
 /// Ignores occurrences in comments and string literals (via mask).
 /// Preserves `...` (ellipsis), `..` (range), and floating point numbers (e.g. `3.14`, `0.5`).
+fn replace_dot_operators(source: &str) -> (String, usize) {
+    let mask = build_code_mask(source);
+    replace_dot_operators_with_mask(source, &mask)
+}
+
 fn replace_dot_operators_with_file(source: &str, file_path: &str) -> (String, usize) {
     let mask = build_code_mask_for_file(source, file_path);
+    replace_dot_operators_with_mask(source, &mask)
+}
+
+fn replace_dot_operators_with_mask(source: &str, mask: &[bool]) -> (String, usize) {
     let bytes = source.as_bytes();
     let n = bytes.len();
     let mut edits: Vec<TextEdit> = Vec::new();
@@ -8890,16 +8915,26 @@ pub fn contains_html_markup(s: &str) -> bool {
                 if is_common_html_tag(tag_name) {
                     return true;
                 }
-                let mut closed = false;
-                while p < n {
-                    if bytes[p] == b'>' {
-                        closed = true;
-                        break;
+                let next_after_name = bytes.get(p).copied();
+                if matches!(next_after_name, Some(b' ' | b'\t' | b'\r' | b'\n' | b'/' | b'>')) {
+                    let mut closed = false;
+                    while p < n {
+                        let b = bytes[p];
+                        if b == b'>' {
+                            let prev = bytes.get(p.wrapping_sub(1)).copied();
+                            if p > 0 && !matches!(prev, Some(b'-' | b'=')) {
+                                closed = true;
+                            }
+                            break;
+                        }
+                        if matches!(b, b';' | b'{' | b'}' | b'\n') {
+                            break;
+                        }
+                        p += 1;
                     }
-                    p += 1;
-                }
-                if closed {
-                    return true;
+                    if closed {
+                        return true;
+                    }
                 }
             }
         }
@@ -9063,9 +9098,21 @@ pub fn is_php_view_template(source: &str, file_name: &str) -> bool {
 
     let blocks = find_php_blocks(source);
 
-    // Case 1: 0 PHP tags -> pure static HTML file
+    // Case 1: 0 PHP tags -> pure static HTML file (ignore C-style /* ... */ docblocks/comments)
     if blocks.is_empty() {
-        return contains_html_markup(trimmed);
+        let mut without_block_comments = String::with_capacity(trimmed.len());
+        let mut rest = trimmed;
+        while let Some(start) = rest.find("/*") {
+            without_block_comments.push_str(&rest[..start]);
+            if let Some(end) = rest[start + 2..].find("*/") {
+                rest = &rest[start + 2 + end + 2..];
+            } else {
+                rest = "";
+                break;
+            }
+        }
+        without_block_comments.push_str(rest);
+        return contains_html_markup(without_block_comments.trim());
     }
 
     // Case 2: Multiple PHP tags (interspersed with template markup or short echo)

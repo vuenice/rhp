@@ -9,12 +9,16 @@
 pub mod builder;
 pub mod check;
 pub mod codes;
+pub mod inspect;
 pub mod render;
+pub mod test_runner;
 
 pub use builder::*;
 pub use check::*;
 pub use codes::*;
+pub use inspect::*;
 pub use render::render_human;
+pub use test_runner::*;
 
 use serde::{Deserialize, Serialize};
 

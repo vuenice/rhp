@@ -665,6 +665,12 @@ pub enum Token<'s> {
     #[token("#prop")]
     ContractProp,
 
+    #[token("#pure")]
+    ContractPure,
+
+    #[token("#effects")]
+    ContractEffects,
+
     #[regex(r"#[a-zA-Z0-9_]*", err_unknown_contract_directive)]
     UnknownContractDirective,
 
@@ -907,6 +913,8 @@ impl<'s> Token<'s> {
             Token::ContractThrows => "#throws",
             Token::ContractVar => "#var",
             Token::ContractProp => "#prop",
+            Token::ContractPure => "#pure",
+            Token::ContractEffects => "#effects",
             Token::UnknownContractDirective => "#...",
             Token::Plus => "+",
             Token::Minus => "-",

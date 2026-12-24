@@ -316,6 +316,10 @@ pub enum ContractDirectiveKind<'s> {
         name: Ident<'s>,
         ty: ContractType<'s>,
     },
+    Pure,
+    Effects {
+        effects: Vec<Ident<'s>>,
+    },
 }
 
 impl<'s> fmt::Display for ContractDirective<'s> {
@@ -326,6 +330,11 @@ impl<'s> fmt::Display for ContractDirective<'s> {
             ContractDirectiveKind::Throws { target } => write!(f, "#throws {}", target),
             ContractDirectiveKind::Var { var, ty } => write!(f, "#var {}: {}", var.name, ty),
             ContractDirectiveKind::Prop { name, ty } => write!(f, "#prop {}: {}", name.name, ty),
+            ContractDirectiveKind::Pure => write!(f, "#pure"),
+            ContractDirectiveKind::Effects { effects } => {
+                let names: Vec<&str> = effects.iter().map(|e| e.name).collect();
+                write!(f, "#effects({})", names.join(", "))
+            }
         }
     }
 }
@@ -387,6 +396,26 @@ impl<'s> Contract<'s> {
                 ContractDirectiveKind::Prop { name, ty } => Some((name, ty, d.span)),
                 _ => None,
             })
+            .collect()
+    }
+
+    pub fn is_pure(&self) -> Option<Span> {
+        self.directives.iter().find_map(|d| match &d.kind {
+            ContractDirectiveKind::Pure => Some(d.span),
+            _ => None,
+        })
+    }
+
+    pub fn effects(&self) -> Vec<(&Ident<'s>, Span)> {
+        self.directives
+            .iter()
+            .filter_map(|d| match &d.kind {
+                ContractDirectiveKind::Effects { effects } => {
+                    Some(effects.iter().map(move |e| (e, d.span)))
+                }
+                _ => None,
+            })
+            .flatten()
             .collect()
     }
 }
@@ -453,6 +482,15 @@ impl<'s> ContractDirective<'s> {
                 "kind": "prop",
                 "name": name.name,
                 "type": ty.to_string(),
+                "span": span_obj,
+            }),
+            ContractDirectiveKind::Pure => serde_json::json!({
+                "kind": "pure",
+                "span": span_obj,
+            }),
+            ContractDirectiveKind::Effects { effects } => serde_json::json!({
+                "kind": "effects",
+                "effects": effects.iter().map(|e| e.name).collect::<Vec<_>>(),
                 "span": span_obj,
             }),
         }

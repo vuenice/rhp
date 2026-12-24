@@ -108,6 +108,75 @@ pub enum ContractThrowsInfo {
     Classes(Vec<(String, Span)>),
 }
 
+/// Owned `#pure` or `#effects(...)` specification on a function or method contract.
+#[derive(Debug, Clone, PartialEq)]
+pub enum ContractEffectsInfo {
+    Pure(Span),
+    Effects(Vec<(String, Span)>),
+}
+
+impl ContractEffectsInfo {
+    /// Returns true if this contract declares `#pure`.
+    pub fn is_pure(&self) -> bool {
+        matches!(self, ContractEffectsInfo::Pure(_))
+    }
+
+    /// Returns the allowed effect names (empty slice for `#pure`).
+    pub fn allowed_effects(&self) -> Vec<&str> {
+        match self {
+            ContractEffectsInfo::Pure(_) => Vec::new(),
+            ContractEffectsInfo::Effects(list) => list.iter().map(|(s, _)| s.as_str()).collect(),
+        }
+    }
+}
+
+/// Returns `true` if `name` is a recognized RHP effect capability name.
+pub fn is_valid_effect_name(name: &str) -> bool {
+    matches!(name, "io" | "net" | "fs" | "db" | "env" | "state" | "proc")
+}
+
+/// Canonical effect names for built-in global functions.
+/// Empty slice means pure.
+pub fn builtin_function_effects(name: &str) -> &'static [&'static str] {
+    match name {
+        // I/O & debugging
+        "print" | "println" | "echo" | "printf" | "vprintf" | "var_dump" | "print_r" | "dd"
+        | "error_log" => &["io"],
+        // Filesystem
+        "file_get_contents" | "file_put_contents" | "fopen" | "fclose" | "fread" | "fwrite"
+        | "file_exists" | "is_file" | "is_dir" | "mkdir" | "rmdir" | "unlink" | "rename"
+        | "copy" | "scandir" | "glob" | "readfile" => &["fs"],
+        // Network / HTTP
+        "curl_init" | "curl_exec" | "curl_setopt" | "curl_close" | "header" | "http_response_code" => {
+            &["net"]
+        }
+        // Environment / non-deterministic time & randomness
+        "getenv" | "putenv" | "time" | "microtime" | "date" | "gmdate" | "strtotime" | "rand"
+        | "mt_rand" | "random_int" | "random_bytes" | "uniqid" => &["env"],
+        // Process execution
+        "exec" | "shell_exec" | "system" | "passthru" | "proc_open" | "sleep" | "usleep" => &["proc"],
+        // State / session / cookie
+        "session_start" | "setcookie" | "setrawcookie" => &["state"],
+        // Everything else in stdlib (math, string, array, json, etc.) is pure
+        _ => &[],
+    }
+}
+
+/// Canonical effect names for built-in facade/static/instance methods.
+pub fn builtin_method_effects(class_name: &str, method_name: &str) -> &'static [&'static str] {
+    let clean = class_name.strip_prefix('\\').unwrap_or(class_name);
+    match clean {
+        "Log" | "Debug" | "Sys" => &["io"],
+        "HTTP" | "AHTTP" | "Http" | "Request" | "Response" => &["net"],
+        "File" => &["fs"],
+        "Db" | "PDO" | "Pg" | "Sqlite" => &["db"],
+        "Env" | "Time" => &["env"],
+        "Session" | "Cookie" => &["state"],
+        "Str" if method_name == "random" || method_name == "uuid" => &["env"],
+        _ => &[],
+    }
+}
+
 /// Owned parameter contract entry.
 #[derive(Debug, Clone, PartialEq)]
 pub struct ContractParamInfo {
@@ -123,6 +192,7 @@ pub struct ContractInfo {
     pub params: Vec<ContractParamInfo>,
     pub returns: Option<(ContractTypeInfo, Span)>,
     pub throws: Option<ContractThrowsInfo>,
+    pub effects: Option<ContractEffectsInfo>,
 }
 
 impl ContractInfo {
@@ -131,6 +201,8 @@ impl ContractInfo {
         let mut returns = None;
         let mut throws_none: Option<Span> = None;
         let mut throws_classes: Vec<(String, Span)> = Vec::new();
+        let mut pure_span: Option<Span> = None;
+        let mut effects_list: Vec<(String, Span)> = Vec::new();
 
         for dir in &contract.directives {
             match &dir.kind {
@@ -154,6 +226,14 @@ impl ContractInfo {
                         throws_classes.push((clean, dir.span));
                     }
                 },
+                ContractDirectiveKind::Pure => {
+                    pure_span = Some(dir.span);
+                }
+                ContractDirectiveKind::Effects { effects } => {
+                    for eff in effects {
+                        effects_list.push((eff.name.to_ascii_lowercase(), eff.span));
+                    }
+                }
                 ContractDirectiveKind::Var { .. } | ContractDirectiveKind::Prop { .. } => {}
             }
         }
@@ -166,11 +246,20 @@ impl ContractInfo {
             None
         };
 
+        let effects = if let Some(s) = pure_span {
+            Some(ContractEffectsInfo::Pure(s))
+        } else if !effects_list.is_empty() {
+            Some(ContractEffectsInfo::Effects(effects_list))
+        } else {
+            None
+        };
+
         Self {
             span: contract.span,
             params,
             returns,
             throws,
+            effects,
         }
     }
 }

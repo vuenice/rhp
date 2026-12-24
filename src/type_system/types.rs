@@ -120,9 +120,12 @@ pub enum RhpType {
     /// Iterable interface/contract (`iterable`).
     Iterable(Box<RhpType>),
     /// Callable type (`callable`, closures, arrow functions).
+    /// `effects == Some([])` denotes a pure closure; `Some([...])` denotes an impure closure with those effects;
+    /// `None` denotes an unannotated `callable` type hint.
     Callable {
         params: Option<Vec<RhpType>>,
         return_type: Option<Box<RhpType>>,
+        effects: Option<Vec<String>>,
     },
     /// Asynchronous future handle (`Future<T>`).
     Future(Box<RhpType>),
@@ -218,6 +221,7 @@ impl RhpType {
                     "callable" => Ok(RhpType::Callable {
                         params: None,
                         return_type: None,
+                        effects: None,
                     }),
                     "self" | "static" => {
                         if let Some(cls) = current_class {
@@ -315,6 +319,7 @@ impl RhpType {
             TypeHintKind::Callable => Ok(RhpType::Callable {
                 params: None,
                 return_type: None,
+                effects: None,
             }),
             TypeHintKind::Array => Ok(RhpType::Array(Box::new(RhpType::Mixed))),
             TypeHintKind::Iterable => Ok(RhpType::Iterable(Box::new(RhpType::Mixed))),
@@ -696,10 +701,12 @@ impl RhpType {
                 RhpType::Callable {
                     params: src_p,
                     return_type: src_r,
+                    effects: src_e,
                 },
                 RhpType::Callable {
                     params: dst_p,
                     return_type: dst_r,
+                    effects: dst_e,
                 },
             ) => {
                 let params_ok = match (src_p, dst_p) {
@@ -718,13 +725,19 @@ impl RhpType {
                     (None, Some(_)) => true,
                     (Some(sr), Some(dr)) => sr.is_assignable_to(dr, hierarchy),
                 };
-                params_ok && ret_ok
+                let effects_ok = match (src_e, dst_e) {
+                    (_, None) => true,
+                    (None, Some(_)) => false,
+                    (Some(se), Some(de)) => se.iter().all(|e| de.contains(e)),
+                };
+                params_ok && ret_ok && effects_ok
             }
             (
                 RhpType::Class(class_name),
                 RhpType::Callable {
                     params: dst_p,
                     return_type: dst_r,
+                    ..
                 },
             ) => {
                 if let Some(h) = hierarchy {
@@ -948,13 +961,21 @@ impl fmt::Display for RhpType {
             RhpType::Callable {
                 params,
                 return_type,
-            } => match (params, return_type) {
-                (Some(ps), Some(ret)) => {
-                    let p_str: Vec<String> = ps.iter().map(|p| p.to_string()).collect();
-                    write!(f, "callable({}): {}", p_str.join(", "), ret)
+                effects,
+            } => {
+                let prefix = match effects {
+                    Some(effs) if effs.is_empty() => "pure ",
+                    Some(_) => "impure ",
+                    None => "",
+                };
+                match (params, return_type) {
+                    (Some(ps), Some(ret)) => {
+                        let p_str: Vec<String> = ps.iter().map(|p| p.to_string()).collect();
+                        write!(f, "{}callable({}): {}", prefix, p_str.join(", "), ret)
+                    }
+                    _ => write!(f, "{}callable", prefix),
                 }
-                _ => write!(f, "callable"),
-            },
+            }
             RhpType::Future(inner) => write!(f, "Future<{}>", inner),
             RhpType::Class(name) => write!(f, "{}", name),
             RhpType::Nullable(inner) => write!(f, "?{}", inner),

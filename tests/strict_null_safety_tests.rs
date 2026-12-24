@@ -237,6 +237,17 @@ fn test_uninitialized_property_rejected() {
         "Expected UninitializedProperty, got: {:?}",
         err
     );
+    let msg = err.to_string();
+    assert!(
+        msg.contains("Account::$email"),
+        "Expected single '$' in property name, got: {}",
+        msg
+    );
+    assert!(
+        !msg.contains("::$$"),
+        "Unexpected double '$$' in property name, got: {}",
+        msg
+    );
 }
 
 #[test]

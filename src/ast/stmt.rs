@@ -158,6 +158,12 @@ pub enum StmtKind<'s> {
     /// Top-level or namespace constant declaration (`const PI = 3.14;`, `const A = 1, B = 2;`).
     Const(Vec<ConstDecl<'s>>),
 
+    /// Colocated test block (`test "name" { ... }`), skipped in normal execution and run by `rhp test`.
+    Test {
+        name: String,
+        body: Vec<Stmt<'s>>,
+    },
+
     /// Empty statement (stray semicolon `;`).
     Empty,
 }

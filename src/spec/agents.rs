@@ -30,7 +30,9 @@ Before writing RHP code, run `rhp spec --agent`.
 - **Named arguments & dicts**: Named calls use string keys with `=>`, e.g. `connect('host' => 'localhost')` (`RHP0206`). Index `dict` with `$d['key']` or `$d->get('key')`, never `$d->key` (`RHP0228`).
 - **Ownership & `shared class`**: No `&` pass-by-reference or `use (&$var)` (`RHP0220`, `RHP0224`). Use `Weak::to($this)` for cyclic links/closures (`RHP0225`, `RHP0226`). On `shared class`, instance properties must be `readonly`, static properties must be `readonly` or concurrency primitives, constructors cannot capture request-scoped services, and direct `new` is forbidden.
 - **Unsupported PHP features**: No `ReflectionClass`/`ReflectionMethod` (only `Reflect::classExists`/`functionExists`), no `ob_start()`, no `curl_*` (use `HTTP::*`/`AHTTP::*`), no dynamic `include`/`require`/`eval`.
-- **Verify**: Run `rhp check --json` and fix issues by diagnostic code (`rhp explain <CODE>`).
+- **Canonical calls (Pillar A)**: Always prefer `->method()` on values (`$s->lowerCase()`, `$arr->map($fn)`). Use `string($name)->lowerCase()` when type conversion + copy is needed. When an operation is not a member method, use the static `Facade::method()` (`Json::encode`, `File::read`, `Math::abs`, `Time::now`, `Env::get`).
+- **Effects & purity (Pillar D)**: Use `#pure` or `#effects(io, net, fs, db, env, state, proc)` on functions/methods. The compiler distinguishes pure closures (`fn($x) => $x + 1`) from impure closures and forbids impure calls/closures inside `#pure` contexts.
+- **Verify (Pillar C)**: Run `rhp inspect --json` to map symbols/contracts, `rhp check --json [--fix]` to check/auto-patch, and `rhp test --json` to run colocated `test "name" {{ ... }}` blocks (`rhp explain <CODE>` for details).
 "#,
         version = version
     )

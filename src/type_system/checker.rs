@@ -94,6 +94,7 @@ struct CallableContext {
     is_constructor: bool,
     throws_contract: Option<crate::type_system::contracts::ContractThrowsInfo>,
     return_contract: Option<crate::type_system::contracts::ContractTypeInfo>,
+    effects_contract: Option<crate::type_system::contracts::ContractEffectsInfo>,
     catch_stack: Vec<Vec<String>>,
 }
 
@@ -114,6 +115,11 @@ impl TypeChecker {
             current_namespace: None,
             use_aliases: HashMap::new(),
         }
+    }
+
+    /// Consume the checker and return the partial or complete [`TypeCheckResult`].
+    pub fn into_result(self) -> TypeCheckResult {
+        self.result
     }
 
     /// Construct a new [`TypeChecker`] pre-seeded with a parent [`TypeHierarchy`].
@@ -2310,6 +2316,71 @@ impl TypeChecker {
             }
         }
 
+        // 4. `#pure` / `#effects` subset: impl_effects ⊆ iface_effects
+        if let Some(ref iface_eff) = iface_c.effects {
+            use crate::type_system::contracts::ContractEffectsInfo;
+            match (iface_eff, &impl_c.effects) {
+                (ContractEffectsInfo::Pure(_iface_e_span), Some(ContractEffectsInfo::Pure(_))) => {}
+                (ContractEffectsInfo::Pure(iface_e_span), Some(ContractEffectsInfo::Effects(impl_effs))) => {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 7: Interface Contract".to_string(),
+                            message: format!(
+                                "Method '{}::{}()' declares `#effects(...)` which violates interface `#pure`",
+                                class_name, child_sig.name
+                            ),
+                        },
+                        impl_effs[0].1,
+                    )
+                    .with_secondary_label(*iface_e_span, "Interface `#pure` declared here"));
+                }
+                (ContractEffectsInfo::Pure(iface_e_span), None) => {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 7: Interface Contract".to_string(),
+                            message: format!(
+                                "Method '{}::{}()' omits `#pure`, which violates interface `#pure`",
+                                class_name, child_sig.name
+                            ),
+                        },
+                        impl_c.span,
+                    )
+                    .with_secondary_label(*iface_e_span, "Interface `#pure` declared here"));
+                }
+                (ContractEffectsInfo::Effects(_), Some(ContractEffectsInfo::Pure(_))) => {}
+                (ContractEffectsInfo::Effects(iface_effs), Some(ContractEffectsInfo::Effects(impl_effs))) => {
+                    for (impl_e, impl_e_span) in impl_effs {
+                        if !iface_effs.iter().any(|(ie, _)| ie == impl_e) {
+                            return Err(TypeError::new(
+                                TypeErrorKind::ContractViolation {
+                                    rule: "Rule 7: Interface Contract".to_string(),
+                                    message: format!(
+                                        "Method '{}::{}()' declares `#effects({})` which is not a subset of interface `#effects`",
+                                        class_name, child_sig.name, impl_e
+                                    ),
+                                },
+                                *impl_e_span,
+                            )
+                            .with_secondary_label(iface_effs[0].1, "Interface `#effects` declared here"));
+                        }
+                    }
+                }
+                (ContractEffectsInfo::Effects(iface_effs), None) => {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: "Rule 7: Interface Contract".to_string(),
+                            message: format!(
+                                "Method '{}::{}()' omits `#effects` / `#pure`, which is not a subset of interface `#effects`",
+                                class_name, child_sig.name
+                            ),
+                        },
+                        impl_c.span,
+                    )
+                    .with_secondary_label(iface_effs[0].1, "Interface `#effects` declared here"));
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -2488,6 +2559,20 @@ impl TypeChecker {
             }
         }
 
+        // Rule 5: Validate `#effects(...)` capability names
+        if let Some(crate::type_system::contracts::ContractEffectsInfo::Effects(ref effs)) = contract.effects {
+            for (eff_name, eff_span) in effs {
+                if !crate::type_system::contracts::is_valid_effect_name(eff_name) {
+                    return Err(TypeError::new(
+                        TypeErrorKind::UnknownEffectName {
+                            effect_name: eff_name.clone(),
+                        },
+                        *eff_span,
+                    ));
+                }
+            }
+        }
+
         Ok(())
     }
 
@@ -2571,6 +2656,399 @@ impl TypeChecker {
         Ok(())
     }
 
+    fn check_effect_allowed(
+        &self,
+        effect: &str,
+        target: &str,
+        span: Span,
+        ctx: Option<&CallableContext>,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::contracts::ContractEffectsInfo;
+        let Some(c) = ctx else {
+            return Ok(());
+        };
+        let Some(ref eff_contract) = c.effects_contract else {
+            return Ok(());
+        };
+        match eff_contract {
+            ContractEffectsInfo::Pure(contract_span) => Err(TypeError::new(
+                TypeErrorKind::EffectNotAllowed {
+                    caller_kind: c.callable_kind.clone(),
+                    caller_name: c.callable_name.clone(),
+                    effect: effect.to_string(),
+                    target: target.to_string(),
+                },
+                span,
+            )
+            .with_secondary_label(*contract_span, "`#pure` contract declared here")),
+            ContractEffectsInfo::Effects(allowed) => {
+                if allowed.iter().any(|(e, _)| e == effect) {
+                    Ok(())
+                } else {
+                    Err(TypeError::new(
+                        TypeErrorKind::EffectNotAllowed {
+                            caller_kind: c.callable_kind.clone(),
+                            caller_name: c.callable_name.clone(),
+                            effect: effect.to_string(),
+                            target: target.to_string(),
+                        },
+                        span,
+                    )
+                    .with_secondary_label(allowed[0].1, "`#effects` contract declared here"))
+                }
+            }
+        }
+    }
+
+    fn check_callee_effects(
+        &self,
+        target_name: &str,
+        callee_effects: Option<&crate::type_system::contracts::ContractEffectsInfo>,
+        span: Span,
+        ctx: Option<&CallableContext>,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::contracts::ContractEffectsInfo;
+        let Some(c) = ctx else {
+            return Ok(());
+        };
+        let Some(ref caller_eff) = c.effects_contract else {
+            return Ok(());
+        };
+        match callee_effects {
+            Some(ContractEffectsInfo::Pure(_)) => Ok(()),
+            Some(ContractEffectsInfo::Effects(effs)) => {
+                for (eff, _) in effs {
+                    self.check_effect_allowed(eff, target_name, span, ctx)?;
+                }
+                Ok(())
+            }
+            None => match caller_eff {
+                ContractEffectsInfo::Pure(contract_span) => Err(TypeError::new(
+                    TypeErrorKind::PureFunctionCallsImpure {
+                        caller_kind: c.callable_kind.clone(),
+                        caller_name: c.callable_name.clone(),
+                        target: target_name.to_string(),
+                    },
+                    span,
+                )
+                .with_secondary_label(*contract_span, "`#pure` contract declared here")),
+                ContractEffectsInfo::Effects(_) => Ok(()),
+            },
+        }
+    }
+
+    fn check_closure_call_effects(
+        &self,
+        closure_effects: &Option<Vec<String>>,
+        span: Span,
+        ctx: Option<&CallableContext>,
+    ) -> Result<(), TypeError> {
+        use crate::type_system::contracts::ContractEffectsInfo;
+        let Some(c) = ctx else {
+            return Ok(());
+        };
+        let Some(ref caller_eff) = c.effects_contract else {
+            return Ok(());
+        };
+        match closure_effects {
+            Some(effs) if effs.is_empty() => Ok(()),
+            Some(effs) => {
+                if let ContractEffectsInfo::Pure(contract_span) = caller_eff {
+                    return Err(TypeError::new(
+                        TypeErrorKind::ImpureClosureInPureContext {
+                            caller_kind: c.callable_kind.clone(),
+                            caller_name: c.callable_name.clone(),
+                            closure_effects: effs.join(", "),
+                        },
+                        span,
+                    )
+                    .with_secondary_label(*contract_span, "`#pure` contract declared here"));
+                }
+                for eff in effs {
+                    self.check_effect_allowed(eff, "closure(...)", span, ctx)?;
+                }
+                Ok(())
+            }
+            None => {
+                if let ContractEffectsInfo::Pure(contract_span) = caller_eff {
+                    return Err(TypeError::new(
+                        TypeErrorKind::PureFunctionCallsImpure {
+                            caller_kind: c.callable_kind.clone(),
+                            caller_name: c.callable_name.clone(),
+                            target: "unannotated callable".to_string(),
+                        },
+                        span,
+                    )
+                    .with_secondary_label(*contract_span, "`#pure` contract declared here"));
+                }
+                Ok(())
+            }
+        }
+    }
+
+    /// Collect detected effects for a closure/arrow-function body so the compiler
+    /// distinguishes pure closures (`Some([])`) from impure closures (`Some([...])`).
+    fn collect_stmts_effects(
+        &self,
+        stmts: &[Stmt<'_>],
+        env: &TypeEnvironment,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
+        for stmt in stmts {
+            self.collect_stmt_effects(stmt, env, out);
+        }
+    }
+
+    fn collect_stmt_effects(
+        &self,
+        stmt: &Stmt<'_>,
+        env: &TypeEnvironment,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
+        match &stmt.kind {
+            StmtKind::Echo(exprs) => {
+                out.insert("io".to_string());
+                for e in exprs {
+                    self.collect_expr_effects(e, env, out);
+                }
+            }
+            StmtKind::Global(_) => {
+                out.insert("state".to_string());
+            }
+            StmtKind::Expr(expr) | StmtKind::Throw(expr) => {
+                self.collect_expr_effects(expr, env, out);
+            }
+            StmtKind::VarDecl { init: Some(e), .. } | StmtKind::Return(Some(e)) => {
+                self.collect_expr_effects(e, env, out);
+            }
+            StmtKind::If {
+                condition,
+                then_branch,
+                elseif_branches,
+                else_branch,
+            } => {
+                self.collect_expr_effects(condition, env, out);
+                self.collect_stmt_effects(then_branch, env, out);
+                for eb in elseif_branches {
+                    self.collect_expr_effects(&eb.condition, env, out);
+                    self.collect_stmt_effects(&eb.body, env, out);
+                }
+                if let Some(eb) = else_branch {
+                    self.collect_stmt_effects(eb, env, out);
+                }
+            }
+            StmtKind::While { condition, body } | StmtKind::DoWhile { body, condition } => {
+                self.collect_expr_effects(condition, env, out);
+                self.collect_stmt_effects(body, env, out);
+            }
+            StmtKind::For {
+                init,
+                condition,
+                update,
+                body,
+            } => {
+                for e in init {
+                    self.collect_expr_effects(e, env, out);
+                }
+                for e in condition {
+                    self.collect_expr_effects(e, env, out);
+                }
+                for e in update {
+                    self.collect_expr_effects(e, env, out);
+                }
+                self.collect_stmt_effects(body, env, out);
+            }
+            StmtKind::Foreach { expr, body, .. } | StmtKind::ForIn { expr, body, .. } => {
+                self.collect_expr_effects(expr, env, out);
+                self.collect_stmt_effects(body, env, out);
+            }
+            StmtKind::Loop { body } => self.collect_stmt_effects(body, env, out),
+            StmtKind::TryCatch {
+                try_block,
+                catches,
+                finally_block,
+            } => {
+                self.collect_stmts_effects(try_block, env, out);
+                for c in catches {
+                    self.collect_stmts_effects(&c.body, env, out);
+                }
+                if let Some(f) = finally_block {
+                    self.collect_stmts_effects(f, env, out);
+                }
+            }
+            StmtKind::Block(stmts) => self.collect_stmts_effects(stmts, env, out),
+            StmtKind::Switch { condition, cases } => {
+                self.collect_expr_effects(condition, env, out);
+                for c in cases {
+                    if let Some(ref val) = c.value {
+                        self.collect_expr_effects(val, env, out);
+                    }
+                    self.collect_stmts_effects(&c.body, env, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
+    fn collect_expr_effects(
+        &self,
+        expr: &Expr<'_>,
+        env: &TypeEnvironment,
+        out: &mut std::collections::BTreeSet<String>,
+    ) {
+        use crate::type_system::contracts::{
+            builtin_function_effects, builtin_method_effects, ContractEffectsInfo,
+        };
+        match &expr.kind {
+            ExprKind::Variable(v) => {
+                if matches!(
+                    v.name,
+                    "$GLOBALS" | "$_GET" | "$_POST" | "$_SESSION" | "$_COOKIE" | "$_REQUEST"
+                ) {
+                    out.insert("state".to_string());
+                } else if matches!(v.name, "$_SERVER" | "$_ENV") {
+                    out.insert("env".to_string());
+                }
+            }
+            ExprKind::Call { callee, args } => {
+                if let ExprKind::Ident(ref fn_ident) = callee.kind {
+                    for eff in builtin_function_effects(fn_ident.name) {
+                        out.insert((*eff).to_string());
+                    }
+                    let resolved = self
+                        .use_aliases
+                        .get(fn_ident.name)
+                        .cloned()
+                        .unwrap_or_else(|| fn_ident.name.to_string());
+                    if let Some(sig) = self
+                        .result
+                        .functions
+                        .get(&resolved)
+                        .or_else(|| self.result.functions.get(fn_ident.name))
+                    {
+                        match sig.contract.as_ref().and_then(|c| c.effects.as_ref()) {
+                            Some(ContractEffectsInfo::Pure(_)) => {}
+                            Some(ContractEffectsInfo::Effects(effs)) => {
+                                for (e, _) in effs {
+                                    out.insert(e.clone());
+                                }
+                            }
+                            None => {
+                                out.insert("impure".to_string());
+                            }
+                        }
+                    }
+                } else if let ExprKind::Variable(ref var) = callee.kind {
+                    if let Some(RhpType::Callable {
+                        effects: Some(effs),
+                        ..
+                    }) = env.get_type(var.name)
+                    {
+                        for e in effs {
+                            out.insert(e);
+                        }
+                    } else if let Some(RhpType::Callable { effects: None, .. }) =
+                        env.get_type(var.name)
+                    {
+                        out.insert("impure".to_string());
+                    }
+                }
+                self.collect_expr_effects(callee, env, out);
+                for a in args {
+                    self.collect_expr_effects(&a.value, env, out);
+                }
+            }
+            ExprKind::StaticCall {
+                target,
+                method,
+                args,
+            } => {
+                if let ExprKind::Ident(ref tid) = target.kind {
+                    let resolved = self.resolve_class_name(tid.name, None);
+                    for eff in builtin_method_effects(&resolved, method.name) {
+                        out.insert((*eff).to_string());
+                    }
+                    if let Some(sig) = self.result.hierarchy.lookup_method(&resolved, method.name) {
+                        match sig.contract.as_ref().and_then(|c| c.effects.as_ref()) {
+                            Some(ContractEffectsInfo::Pure(_)) => {}
+                            Some(ContractEffectsInfo::Effects(effs)) => {
+                                for (e, _) in effs {
+                                    out.insert(e.clone());
+                                }
+                            }
+                            None => {
+                                out.insert("impure".to_string());
+                            }
+                        }
+                    }
+                }
+                for a in args {
+                    self.collect_expr_effects(&a.value, env, out);
+                }
+            }
+            ExprKind::MethodCall { object, method, args, .. } => {
+                self.collect_expr_effects(object, env, out);
+                if let ExprKind::Variable(ref v) = object.kind {
+                    if let Some(RhpType::Class(cls)) = env.get_type(v.name) {
+                        for eff in builtin_method_effects(&cls, method.name) {
+                            out.insert((*eff).to_string());
+                        }
+                        if let Some(sig) = self.result.hierarchy.lookup_method(&cls, method.name) {
+                            match sig.contract.as_ref().and_then(|c| c.effects.as_ref()) {
+                                Some(ContractEffectsInfo::Pure(_)) => {}
+                                Some(ContractEffectsInfo::Effects(effs)) => {
+                                    for (e, _) in effs {
+                                        out.insert(e.clone());
+                                    }
+                                }
+                                None => {
+                                    out.insert("impure".to_string());
+                                }
+                            }
+                        }
+                    }
+                }
+                for a in args {
+                    self.collect_expr_effects(&a.value, env, out);
+                }
+            }
+            ExprKind::Binary { left, right, .. } | ExprKind::Assign { target: left, value: right, .. } => {
+                self.collect_expr_effects(left, env, out);
+                self.collect_expr_effects(right, env, out);
+            }
+            ExprKind::Unary { expr, .. } => self.collect_expr_effects(expr, env, out),
+            ExprKind::Ternary {
+                condition,
+                if_true,
+                if_false,
+            } => {
+                self.collect_expr_effects(condition, env, out);
+                if let Some(t) = if_true {
+                    self.collect_expr_effects(t, env, out);
+                }
+                self.collect_expr_effects(if_false, env, out);
+            }
+            ExprKind::Array(elements) => {
+                for el in elements {
+                    if let Some(ref k) = el.key {
+                        self.collect_expr_effects(k, env, out);
+                    }
+                    self.collect_expr_effects(&el.value, env, out);
+                }
+            }
+            ExprKind::Match { condition, arms } => {
+                self.collect_expr_effects(condition, env, out);
+                for arm in arms {
+                    for c in &arm.patterns {
+                        self.collect_expr_effects(c, env, out);
+                    }
+                    self.collect_expr_effects(&arm.body, env, out);
+                }
+            }
+            _ => {}
+        }
+    }
+
     // =========================================================================
     // PASS 2: Dynamic Type Inference Within Function Bodies & Boundary Checks
     // =========================================================================
@@ -2604,6 +3082,12 @@ impl TypeChecker {
             | StmtKind::InterfaceDecl(_)
             | StmtKind::StructDecl(_)
             | StmtKind::Const(_) => Ok(false),
+
+            StmtKind::Test { body, .. } => {
+                let mut test_env = env.clone();
+                self.check_statements(body, &mut test_env, ctx)?;
+                Ok(false)
+            }
 
             StmtKind::Namespace { name, body } => {
                 let prev_ns = self.current_namespace.clone();
@@ -2646,6 +3130,7 @@ impl TypeChecker {
             }
 
             StmtKind::Global(vars) => {
+                self.check_effect_allowed("state", "global", stmt.span, ctx)?;
                 for v in vars {
                     if env.get_type(v.name).is_none() {
                         let ty = self
@@ -3049,6 +3534,7 @@ impl TypeChecker {
             }
 
             StmtKind::Echo(exprs) => {
+                self.check_effect_allowed("io", "echo", stmt.span, ctx)?;
                 for e in exprs {
                     self.infer_expr(e, env, ctx, None)?;
                 }
@@ -3454,6 +3940,7 @@ impl TypeChecker {
                 is_constructor: enclosing_class.is_some() && func.name.name == "__construct",
                 throws_contract: sig.contract.as_ref().and_then(|c| c.throws.clone()),
                 return_contract: sig.contract.as_ref().and_then(|c| c.returns.as_ref().map(|(t, _)| t.clone())),
+                effects_contract: sig.contract.as_ref().and_then(|c| c.effects.clone()),
                 catch_stack: Vec::new(),
             };
 
@@ -3824,25 +4311,20 @@ impl TypeChecker {
                         _ => false,
                     };
                     if is_bytes_expected {
-                        return Err(TypeError::new(
-                            TypeErrorKind::Custom {
-                                message: "A string literal is not bytes. Use a b-prefixed literal such as b\"...\" or b`...`.".to_string(),
-                            },
-                            expr.span,
-                        ));
-                    }
-                    if let Some(hex) = crate::lexer::token::find_invalid_utf8_escape(raw) {
+                        RhpType::Bytes
+                    } else if let Some(hex) = crate::lexer::token::find_invalid_utf8_escape(raw) {
                         return Err(TypeError::new(
                             TypeErrorKind::Custom {
                                 message: format!(
-                                    "Invalid UTF-8 escape '\\x{}' in string literal. Use a bytes literal b\"...\" instead.",
+                                    "Invalid UTF-8 escape '\\x{}' in string literal. Use byte(\"...\") instead.",
                                     hex
                                 ),
                             },
                             expr.span,
                         ));
+                    } else {
+                        RhpType::String
                     }
-                    RhpType::String
                 }
                 Literal::Bytes { .. } => RhpType::Bytes,
                 Literal::InterpolatedString { parts, .. } => {
@@ -4249,9 +4731,13 @@ impl TypeChecker {
                     inferred_body_ty
                 };
 
+                let mut detected_effects = std::collections::BTreeSet::new();
+                self.collect_expr_effects(body, &fn_env, &mut detected_effects);
+
                 RhpType::Callable {
                     params: Some(param_types),
                     return_type: Some(Box::new(final_ret_ty)),
+                    effects: Some(detected_effects.into_iter().collect()),
                 }
             }
 
@@ -4332,6 +4818,7 @@ impl TypeChecker {
                     is_constructor: false,
                     throws_contract: None,
                     return_contract: None,
+                    effects_contract: ctx.and_then(|c| c.effects_contract.clone()),
                     catch_stack: Vec::new(),
                 };
 
@@ -4341,9 +4828,13 @@ impl TypeChecker {
                     self.infer_closure_return_type(body, &closure_env)
                 });
 
+                let mut detected_effects = std::collections::BTreeSet::new();
+                self.collect_stmts_effects(body, &closure_env, &mut detected_effects);
+
                 RhpType::Callable {
                     params: Some(param_types),
                     return_type: Some(Box::new(inferred_ret)),
+                    effects: Some(detected_effects.into_iter().collect()),
                 }
             }
 
@@ -4700,8 +5191,18 @@ impl TypeChecker {
                             expr.span,
                         )?;
                         self.check_callee_throws(&sig, expr.span, ctx)?;
+                        self.check_callee_effects(
+                            &resolved_fn_name,
+                            sig.contract.as_ref().and_then(|c| c.effects.as_ref()),
+                            expr.span,
+                            ctx,
+                        )?;
                         self.check_call_string_contracts(&resolved_fn_name, &sig, args, env)?;
                         return Ok(self.record_expr_type(expr.span, sig.return_type));
+                    } else {
+                        for eff in crate::type_system::contracts::builtin_function_effects(fn_ident.name) {
+                            self.check_effect_allowed(eff, fn_ident.name, expr.span, ctx)?;
+                        }
                     }
                 }
 
@@ -4715,10 +5216,21 @@ impl TypeChecker {
                     }
                     RhpType::Callable {
                         return_type: Some(r),
+                        effects: closure_effects,
                         ..
                     } => {
+                        self.check_closure_call_effects(&closure_effects, expr.span, ctx)?;
                         let _ = self.infer_arguments(args, env, ctx, None)?;
                         *r
+                    }
+                    RhpType::Callable {
+                        return_type: None,
+                        effects: closure_effects,
+                        ..
+                    } => {
+                        self.check_closure_call_effects(&closure_effects, expr.span, ctx)?;
+                        let _ = self.infer_arguments(args, env, ctx, None)?;
+                        RhpType::Dynamic
                     }
                     RhpType::Class(ref cls_name) => {
                         if let Some(sig) = self
@@ -4733,7 +5245,13 @@ impl TypeChecker {
                                 self.infer_arguments(args, env, ctx, Some(&param_hints))?;
                             let display = format!("{}::__invoke", cls_name);
                             self.verify_call_arguments(&display, &sig, args, &arg_types, expr.span)?;
-                    self.check_callee_throws(&sig, expr.span, ctx)?;
+                            self.check_callee_throws(&sig, expr.span, ctx)?;
+                            self.check_callee_effects(
+                                &display,
+                                sig.contract.as_ref().and_then(|c| c.effects.as_ref()),
+                                expr.span,
+                                ctx,
+                            )?;
                             sig.return_type
                         } else {
                             let _ = self.infer_arguments(args, env, ctx, None)?;
@@ -4782,6 +5300,10 @@ impl TypeChecker {
                     let arg_types = self.infer_arguments(args, env, ctx, None)?;
                     if matches!(resolved_target.as_str(), "phpFun" | "Arr") {
                         check_facade_string_callback(method.name, args, &arg_types)?;
+                    }
+                    for eff in crate::type_system::contracts::builtin_method_effects(&resolved_target, method.name) {
+                        let target_disp = format!("{}::{}", resolved_target, method.name);
+                        self.check_effect_allowed(eff, &target_disp, expr.span, ctx)?;
                     }
                     resolve_facade_static_call(
                         &resolved_target,
@@ -4903,6 +5425,12 @@ impl TypeChecker {
                     let display = format!("{}::{}", resolved_target, method.name);
                     self.verify_call_arguments(&display, &sig, args, &arg_types, expr.span)?;
                     self.check_callee_throws(&sig, expr.span, ctx)?;
+                    self.check_callee_effects(
+                        &display,
+                        sig.contract.as_ref().and_then(|c| c.effects.as_ref()),
+                        expr.span,
+                        ctx,
+                    )?;
                     sig.return_type
                 } else if !matches!(target.kind, ExprKind::Ident(_)) {
                     let _ = self.infer_expr(target, env, ctx, None)?;
@@ -5120,7 +5648,13 @@ impl TypeChecker {
                             self.infer_arguments(args, env, ctx, Some(&param_hints))?;
                         let display = format!("{}::{}", cls_name, method.name);
                         self.verify_call_arguments(&display, &sig, args, &arg_types, expr.span)?;
-                    self.check_callee_throws(&sig, expr.span, ctx)?;
+                        self.check_callee_throws(&sig, expr.span, ctx)?;
+                        self.check_callee_effects(
+                            &display,
+                            sig.contract.as_ref().and_then(|c| c.effects.as_ref()),
+                            expr.span,
+                            ctx,
+                        )?;
                         let final_ty = if *is_nullsafe {
                             sig.return_type.into_nullable()
                         } else {

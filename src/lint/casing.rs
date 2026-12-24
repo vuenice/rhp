@@ -539,7 +539,7 @@ impl<'a> CasingCollector<'a> {
                     self.visit_expr(i);
                 }
             }
-            StmtKind::Block(stmts) => {
+            StmtKind::Block(stmts) | StmtKind::Test { body: stmts, .. } => {
                 for s in stmts {
                     self.visit_stmt(s);
                 }

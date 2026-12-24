@@ -20,7 +20,9 @@ fn print_help() {
             "    build [OPTIONS]                  Execute in Production Mode (e.g. 'rhp build --file=\"server.rhp\"')\n",
             "    migrate [PATH] [OPTIONS]         Migrate PHP code to RHP (supports --stream / --format=ndjson)\n",
             "    lint [PATH] [OPTIONS]            Lint, auto-format, auto-type variables, enforce casing (supports --stream / --format=ndjson)\n",
-            "    check [PATH] [OPTIONS]           Check syntax and type boundary contracts (supports --format=json / --json)\n",
+            "    check [PATH] [OPTIONS]           Check syntax and type boundary contracts (supports --format=json / --json, --fix)\n",
+            "    inspect [PATH] [OPTIONS]         Dump compact JSON symbol, contract, and effect graph (--json, --pretty)\n",
+            "    test [PATH] [OPTIONS]            Run colocated `test \"name\" {{ ... }}` blocks (supports --json)\n",
             "    explain <CODE> [OPTIONS]         Explain a compiler diagnostic code (e.g. 'rhp explain RHP0102')\n",
             "    spec [OPTIONS]                   Display language spec (--agent for compact AI spec, --write-agents for AGENTS.md)\n\n",
             "PROCESS SUPERVISION (RHPM / SWOOLE CLUSTER):\n",
@@ -137,6 +139,12 @@ fn main() {
         "check" => {
             handle_run_check(&args[2..]);
         }
+        "inspect" => {
+            handle_run_inspect(&args[2..]);
+        }
+        "test" => {
+            handle_run_test(&args[2..]);
+        }
         "contracts" => {
             handle_run_contracts(&args[2..]);
         }
@@ -248,6 +256,12 @@ fn main() {
                 }
                 "check" => {
                     handle_run_check(&args[3..]);
+                }
+                "inspect" => {
+                    handle_run_inspect(&args[3..]);
+                }
+                "test" => {
+                    handle_run_test(&args[3..]);
                 }
                 "explain" => {
                     handle_run_explain(&args[3..]);
@@ -387,11 +401,12 @@ fn handle_view_cli(sub_args: &[String]) {
     }
 }
 
-/// Handle `rhp check [PATH] [--format=human|json|json-short] [--max-errors=N]`
+/// Handle `rhp check [PATH] [--format=human|json|json-short] [--max-errors=N] [--fix]`
 fn handle_run_check(sub_args: &[String]) {
     let mut format = DiagnosticFormat::Human;
     let mut max_errors = DEFAULT_MAX_ERRORS_PER_FILE;
     let mut target_path = ".".to_string();
+    let mut apply_fix = false;
 
     let mut iter = sub_args.iter().peekable();
     while let Some(arg) = iter.next() {
@@ -404,6 +419,7 @@ fn handle_run_check(sub_args: &[String]) {
                     "    PATH                         Target file or directory (default: current directory '.')\n",
                     "    --format, --error-format     Output format: 'human' (default), 'json' (NDJSON), or 'json-short'\n",
                     "    --json                       Shorthand for --format=json\n",
+                    "    --fix                        Apply machine-applicable diagnostic edits to disk\n",
                     "    --max-errors <N>             Maximum errors per file before cascading suppression (default: 5)\n",
                     "    --help, -h                   Show this help message\n"
                 )
@@ -411,6 +427,8 @@ fn handle_run_check(sub_args: &[String]) {
             process::exit(0);
         } else if arg == "--json" {
             format = DiagnosticFormat::Json;
+        } else if arg == "--fix" {
+            apply_fix = true;
         } else if let Some(val) = arg.strip_prefix("--format=") {
             if let Some(fmt) = DiagnosticFormat::parse(val) {
                 format = fmt;
@@ -480,7 +498,23 @@ fn handle_run_check(sub_args: &[String]) {
     }));
 
     match res {
-        Ok(Ok(diagnostics)) => {
+        Ok(Ok(mut diagnostics)) => {
+            if apply_fix {
+                match rhp::diagnostic::apply_machine_applicable_fixes(&diagnostics) {
+                    Ok(fixed) if fixed > 0 => {
+                        if matches!(format, DiagnosticFormat::Human) {
+                            eprintln!("Applied {} machine-applicable fix(es).", fixed);
+                        }
+                        if let Ok(rechecked) = check_path(path, max_errors) {
+                            diagnostics = rechecked;
+                        }
+                    }
+                    Ok(_) => {}
+                    Err(e) => {
+                        eprintln!("Failed to apply fixes: {}", e);
+                    }
+                }
+            }
             for d in diagnostics {
                 emitter.emit(d);
             }
@@ -507,6 +541,119 @@ fn handle_run_check(sub_args: &[String]) {
             let d = DiagnosticBuilder::internal_error(target_path, msg);
             emitter.emit(d);
             process::exit(2);
+        }
+    }
+}
+
+/// Handle `rhp inspect [PATH] [--json] [--pretty]`
+fn handle_run_inspect(sub_args: &[String]) {
+    let mut target_path = ".".to_string();
+    let mut pretty = false;
+
+    for arg in sub_args {
+        if arg == "--help" || arg == "-h" {
+            println!(
+                concat!(
+                    "rhp inspect [PATH] [OPTIONS]\n\n",
+                    "Outputs a compact JSON graph of functions, types, contracts (#pure, #effects, #throws), and colocated tests.\n\n",
+                    "OPTIONS:\n",
+                    "    PATH         Target file or directory (default: '.')\n",
+                    "    --json       Emit compact JSON (default)\n",
+                    "    --pretty     Emit pretty-printed JSON\n",
+                    "    --help, -h   Show this help message\n"
+                )
+            );
+            process::exit(0);
+        } else if arg == "--pretty" {
+            pretty = true;
+        } else if arg == "--json" {
+            // default
+        } else if !arg.starts_with('-') {
+            target_path = arg.clone();
+        }
+    }
+
+    match rhp::diagnostic::inspect_path(Path::new(&target_path)) {
+        Ok(report) => {
+            let out = if pretty {
+                serde_json::to_string_pretty(&report)
+            } else {
+                serde_json::to_string(&report)
+            };
+            match out {
+                Ok(s) => println!("{}", s),
+                Err(e) => {
+                    eprintln!("Error serializing inspect output: {}", e);
+                    process::exit(1);
+                }
+            }
+        }
+        Err(e) => {
+            eprintln!("Error inspecting '{}': {}", target_path, e);
+            process::exit(1);
+        }
+    }
+}
+
+/// Handle `rhp test [PATH] [--json]`
+fn handle_run_test(sub_args: &[String]) {
+    let mut target_path = ".".to_string();
+    let mut json_mode = false;
+
+    for arg in sub_args {
+        if arg == "--help" || arg == "-h" {
+            println!(
+                concat!(
+                    "rhp test [PATH] [OPTIONS]\n\n",
+                    "Runs colocated `test \"name\" {{ ... }}` blocks in RHP source files.\n\n",
+                    "OPTIONS:\n",
+                    "    PATH         Target file or directory (default: '.')\n",
+                    "    --json       Emit structured JSON test report\n",
+                    "    --help, -h   Show this help message\n"
+                )
+            );
+            process::exit(0);
+        } else if arg == "--json" || arg == "--format=json" {
+            json_mode = true;
+        } else if !arg.starts_with('-') {
+            target_path = arg.clone();
+        }
+    }
+
+    match rhp::diagnostic::run_tests_path(Path::new(&target_path)) {
+        Ok(report) => {
+            if json_mode {
+                println!("{}", serde_json::to_string(&report).unwrap_or_default());
+            } else {
+                for t in &report.tests {
+                    if t.status == "pass" {
+                        println!("PASS  {} ({}:{}, {}ms)", t.name, t.file, t.line, t.duration_ms);
+                    } else {
+                        println!("FAIL  {} ({}:{}, {}ms)", t.name, t.file, t.line, t.duration_ms);
+                        if let Some(ref err) = t.error {
+                            println!("      {}", err);
+                        }
+                    }
+                }
+                println!(
+                    "\nTests: {} passed, {} failed, {} total ({}ms)",
+                    report.passed, report.failed, report.total, report.duration_ms
+                );
+            }
+            if report.failed > 0 {
+                process::exit(1);
+            }
+        }
+        Err(e) => {
+            if json_mode {
+                println!(
+                    "{}",
+                    serde_json::json!({ "error": e.to_string(), "passed": 0, "failed": 1, "total": 1 })
+                );
+            } else {
+                eprintln!("Error running tests on '{}': {}", target_path, e);
+            }
+            process::exit(1);
         }
     }
 }
