@@ -7,35 +7,45 @@ const rows = [
     route: "/json",
     rhp: "156,324 req/s (36.0 MB)",
     php: "94,155 req/s (477.0 MB)",
-    advantage: "1.66x faster, 13.3x less RAM, 22.0x req/s/MB",
+    node: "67,268 req/s (92.3 MB)",
+    vsPhp: "1.66x faster, 13.3x less RAM, 22.0x req/s/MB",
+    vsNode: "RHP 2.32x faster, 2.57x less RAM, 5.96x req/s/MB",
     highlight: true,
   },
   {
     route: "/io",
     rhp: "108,351 req/s (192.1 MB)",
     php: "38,888 req/s (507.8 MB)",
-    advantage: "2.79x faster, 2.6x less RAM, 7.4x req/s/MB",
+    node: "28,627 req/s (234.5 MB)",
+    vsPhp: "2.79x faster, 2.6x less RAM, 7.4x req/s/MB",
+    vsNode: "RHP 3.79x faster, 1.22x less RAM, 4.62x req/s/MB",
     highlight: true,
   },
   {
     route: "/compute",
     rhp: "62,403 req/s (124.1 MB)",
     php: "44,666 req/s (477.7 MB)",
-    advantage: "1.40x faster, 3.8x less RAM, 5.4x req/s/MB",
+    node: "19,183 req/s (93.8 MB)",
+    vsPhp: "1.40x faster, 3.8x less RAM, 5.4x req/s/MB",
+    vsNode: "RHP 3.25x faster (p50 1.29ms vs 5.08ms); Node 1.32x less RAM",
     highlight: true,
   },
   {
     route: "/db?queries=20",
     rhp: "4,513 req/s / 90,261 QPS (142.4 MB)",
     php: "7,192 req/s / 143,848 QPS (507.5 MB)",
-    advantage: "3.6x less RAM, 2.2x req/s/MB (PHP leads raw QPS)",
+    node: "4,175 req/s / 83,503 QPS (103.0 MB)",
+    vsPhp: "3.6x less RAM, 2.2x req/s/MB (PHP leads raw QPS)",
+    vsNode: "RHP 1.08x faster; Node 1.38x less RAM (1.28x req/s/MB)",
     highlight: false,
   },
   {
     route: "/app",
     rhp: "5,180 req/s (144.2 MB)",
     php: "15,661 req/s (507.8 MB)",
-    advantage: "3.5x less RAM, 1.17x req/s/MB (PHP leads raw RPS)",
+    node: "10,438 req/s (465.2 MB)",
+    vsPhp: "3.5x less RAM, 1.17x req/s/MB (PHP leads raw RPS)",
+    vsNode: "Node 2.01x faster; RHP 3.23x less RAM (1.60x req/s/MB)",
     highlight: false,
   },
 ];
@@ -50,10 +60,10 @@ const rows = [
         Empirical Benchmarks
       </div>
       <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-        Up to 2.79× Faster. Sweeps Memory Efficiency Across All 5 Routes.
+        Up to 2.79× Faster Than PHP. 3.79× Faster Than Node.js.
       </h2>
       <p class="text-base sm:text-lg text-slate-600 dark:text-slate-400">
-        RHP vs. <strong class="text-slate-900 dark:text-slate-200">PHP 8.3 (PHP-FPM + Nginx + OPcache)</strong> — median of <strong class="text-slate-900 dark:text-slate-200">3 × 30s @ c=100</strong>.
+        RHP vs. <strong class="text-slate-900 dark:text-slate-200">PHP 8.3 (PHP-FPM + Nginx + OPcache)</strong> &amp; <strong class="text-slate-900 dark:text-slate-200">Node.js</strong> under <code class="font-mono text-sm">c=100</code> load.
       </p>
     </div>
 
@@ -67,7 +77,7 @@ const rows = [
           156,324 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          vs. <span class="font-mono text-slate-800 dark:text-slate-200">94,155 req/s</span> (<strong class="text-emerald-600 dark:text-emerald-400">1.66x faster</strong>).
+          <strong class="text-emerald-600 dark:text-emerald-400">1.66x</strong> vs PHP-FPM (<span class="font-mono text-xs">94,155</span>) · <strong class="text-emerald-600 dark:text-emerald-400">2.32x</strong> vs Node.js (<span class="font-mono text-xs">67,268</span>).
         </p>
       </div>
 
@@ -79,7 +89,7 @@ const rows = [
           108,351 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          vs. <span class="font-mono text-slate-800 dark:text-slate-200">38,888 req/s</span> (<strong class="text-emerald-600 dark:text-emerald-400">2.79x faster</strong>).
+          <strong class="text-emerald-600 dark:text-emerald-400">2.79x</strong> vs PHP-FPM (<span class="font-mono text-xs">38,888</span>) · <strong class="text-emerald-600 dark:text-emerald-400">3.79x</strong> vs Node.js (<span class="font-mono text-xs">28,627</span>).
         </p>
       </div>
 
@@ -91,19 +101,19 @@ const rows = [
           62,403 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          vs. <span class="font-mono text-slate-800 dark:text-slate-200">44,666 req/s</span> (<strong class="text-emerald-600 dark:text-emerald-400">1.40x faster</strong>, 42% lower p50).
+          <strong class="text-emerald-600 dark:text-emerald-400">1.40x</strong> vs PHP-FPM (<span class="font-mono text-xs">44,666</span>) · <strong class="text-emerald-600 dark:text-emerald-400">3.25x</strong> vs Node.js (<span class="font-mono text-xs">19,183</span>).
         </p>
       </div>
 
       <div class="rounded-2xl border border-brand-500/25 bg-white dark:bg-[#0D121C] p-6 shadow-sm">
         <div class="text-xs font-mono uppercase tracking-wider text-brand-600 dark:text-brand-400 mb-2">
-          Memory Efficiency
+          Memory Efficiency (/json)
         </div>
         <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
-          22.0× <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s/MB</span>
+          36.0 MB <span class="text-sm font-medium text-slate-500 dark:text-slate-400">RSS</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          Up to <strong class="text-emerald-600 dark:text-emerald-400">13.3x less RAM</strong> (<span class="font-mono text-slate-800 dark:text-slate-200">36.0</span> vs <span class="font-mono text-slate-800 dark:text-slate-200">477.0 MB</span>).
+          <strong class="text-emerald-600 dark:text-emerald-400">13.3x</strong> less RAM than PHP-FPM (<span class="font-mono text-xs">477.0 MB</span>) · <strong class="text-emerald-600 dark:text-emerald-400">2.57x</strong> vs Node.js (<span class="font-mono text-xs">92.3 MB</span>).
         </p>
       </div>
     </div>
@@ -114,32 +124,48 @@ const rows = [
         <table class="w-full text-left text-sm">
           <thead class="bg-slate-50 dark:bg-[#0A0E17] border-b border-slate-200 dark:border-slate-800 text-xs uppercase tracking-wider text-slate-500 dark:text-slate-400 font-mono">
             <tr>
-              <th scope="col" class="py-4 px-6">Route</th>
-              <th scope="col" class="py-4 px-6">RHP</th>
-              <th scope="col" class="py-4 px-6">PHP-FPM</th>
-              <th scope="col" class="py-4 px-6">RHP vs. PHP-FPM</th>
+              <th scope="col" class="py-4 px-5">Route</th>
+              <th scope="col" class="py-4 px-5">RHP</th>
+              <th scope="col" class="py-4 px-5">PHP-FPM</th>
+              <th scope="col" class="py-4 px-5">Node.js</th>
+              <th scope="col" class="py-4 px-5">RHP vs. PHP-FPM</th>
+              <th scope="col" class="py-4 px-5">Node vs. RHP</th>
             </tr>
           </thead>
-          <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono text-xs sm:text-sm">
+          <tbody class="divide-y divide-slate-100 dark:divide-slate-800/80 font-mono text-xs">
             {rows.map((row) => (
               <tr class={row.highlight ? "bg-emerald-500/5 hover:bg-emerald-500/10 transition-colors" : "hover:bg-slate-50 dark:hover:bg-slate-800/40 transition-colors"}>
-                <td class="py-4 px-6">
-                  <code class="font-mono text-xs text-amber-600 dark:text-amber-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded font-semibold">{row.route}</code>
+                <td class="py-4 px-5">
+                  <code class="font-mono text-xs text-amber-600 dark:text-amber-400 bg-slate-100 dark:bg-slate-800/80 px-2 py-1 rounded font-semibold whitespace-nowrap">{row.route}</code>
                 </td>
-                <td class="py-4 px-6 text-slate-900 dark:text-white font-bold">{row.rhp}</td>
-                <td class="py-4 px-6 text-slate-600 dark:text-slate-400">{row.php}</td>
-                <td class="py-4 px-6 font-sans text-slate-700 dark:text-slate-300 font-medium">{row.advantage}</td>
+                <td class="py-4 px-5 text-slate-900 dark:text-white font-bold">{row.rhp}</td>
+                <td class="py-4 px-5 text-slate-600 dark:text-slate-400">{row.php}</td>
+                <td class="py-4 px-5 text-slate-600 dark:text-slate-400">{row.node}</td>
+                <td class="py-4 px-5 font-sans text-slate-700 dark:text-slate-300 font-medium">{row.vsPhp}</td>
+                <td class="py-4 px-5 font-sans text-slate-700 dark:text-slate-300 font-medium">{row.vsNode}</td>
               </tr>
             ))}
           </tbody>
         </table>
       </div>
 
-      <!-- Protocol Footnote -->
-      <div class="p-4 bg-slate-50 dark:bg-[#080B12] border-t border-slate-200 dark:border-slate-800/80 text-xs text-slate-500 dark:text-slate-400">
-        <p>
-          <strong>Highlights:</strong> Cranelift JIT beats PHP Zend VM on <code class="font-mono text-slate-400">/compute</code> (42% lower median latency: <code class="font-mono text-slate-400">1.29ms</code> vs <code class="font-mono text-slate-400">2.22ms</code>), and RHP leads <code class="font-mono text-slate-400">req/s/MB</code> across all 5 routes (22.0x on <code class="font-mono text-slate-400">/json</code>, 7.4x on <code class="font-mono text-slate-400">/io</code>, 5.4x on <code class="font-mono text-slate-400">/compute</code>, 2.2x on <code class="font-mono text-slate-400">/db</code>, 1.17x on <code class="font-mono text-slate-400">/app</code>). Reproduce locally via <code class="font-mono text-slate-400">./benchmarks/scripts/run-benchmarks.sh</code>.
-        </p>
+      <!-- Key Takeaways & Methodology Notes -->
+      <div class="p-5 bg-slate-50 dark:bg-[#080B12] border-t border-slate-200 dark:border-slate-800/80 text-xs text-slate-600 dark:text-slate-400 space-y-2">
+        <div class="font-semibold text-slate-800 dark:text-slate-200">Key Takeaways &amp; Methodology Notes</div>
+        <ul class="list-disc pl-5 space-y-1">
+          <li>
+            <strong>Single-process vs. multi-worker:</strong> Node.js (<code class="font-mono">server.mjs</code>) runs as a single event-loop process (1 worker), whereas RHP and PHP-FPM use multiple workers across cores <code class="font-mono">0-7</code>.
+          </li>
+          <li>
+            <strong>Database &amp; <code class="font-mono">/app</code>:</strong> Even on a single event loop, Node.js reaches <strong class="text-slate-800 dark:text-slate-200">83,503 QPS</strong> on <code class="font-mono">/db?queries=20</code> (within 8% of RHP) and <strong class="text-slate-800 dark:text-slate-200">10,438 req/s</strong> on <code class="font-mono">/app</code> (2.01x RHP's throughput).
+          </li>
+          <li>
+            <strong>Session RSS growth on <code class="font-mono">/io</code> &amp; <code class="font-mono">/app</code>:</strong> Because <code class="font-mono">oha</code> does not send cookies, each <code class="font-mono">/io</code> and <code class="font-mono">/app</code> request allocates a new entry in the in-memory <code class="font-mono">sessions</code> Map in <code class="font-mono">server.mjs</code>, causing Node RSS to grow from <code class="font-mono">92.3 MB</code> (<code class="font-mono">/json</code>) to <code class="font-mono">234.5 MB</code> (<code class="font-mono">/io</code>) and <code class="font-mono">465.2 MB</code> (<code class="font-mono">/app</code>).
+          </li>
+          <li>
+            <strong>Duration:</strong> RHP &amp; PHP-FPM used <code class="font-mono">10s</code> warmup + <code class="font-mono">3 × 30s</code> via <code class="font-mono">./benchmarks/scripts/run-benchmarks.sh</code>; the Node.js run used <code class="font-mono">5s</code> warmup + <code class="font-mono">3 × 10s</code> per route.
+          </li>
+        </ul>
       </div>
     </div>
 
