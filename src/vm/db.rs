@@ -25,7 +25,6 @@ use tokio_postgres::types::{ToSql, Type};
 use tokio_postgres::{Client, NoTls, Row, Statement};
 
 use crate::vm::error::RuntimeErrorKind;
-use crate::vm::facade::tokio_runtime;
 use crate::vm::value::PhpValue;
 
 #[derive(Debug, Clone, Copy, PartialEq, Eq)]
@@ -97,10 +96,45 @@ impl PgParam {
     }
 }
 
+#[derive(Debug, Clone, Copy)]
+enum PgColKind {
+    Int2,
+    Int4,
+    Int8,
+    Float4,
+    Float8,
+    Bool,
+    Text,
+    Bytes,
+    Fallback,
+}
+
+impl PgColKind {
+    fn from_type(ty: &Type) -> Self {
+        match *ty {
+            Type::INT2 => Self::Int2,
+            Type::INT4 => Self::Int4,
+            Type::INT8 => Self::Int8,
+            Type::FLOAT4 => Self::Float4,
+            Type::FLOAT8 => Self::Float8,
+            Type::BOOL => Self::Bool,
+            Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME => Self::Text,
+            Type::BYTEA => Self::Bytes,
+            _ => Self::Fallback,
+        }
+    }
+}
+
+struct CachedPgStmt {
+    stmt: Statement,
+    col_names: Vec<String>,
+    col_kinds: Vec<PgColKind>,
+}
+
 struct PgWorkerConn {
     dsn: String,
     client: Client,
-    stmts: HashMap<String, Statement>,
+    stmts: HashMap<String, CachedPgStmt>,
 }
 
 struct SqliteWorkerConn {
@@ -108,10 +142,56 @@ struct SqliteWorkerConn {
     conn: rusqlite::Connection,
 }
 
+type DbJob = Box<dyn FnOnce() + Send>;
+
+struct WorkerDbThread {
+    tx: std::sync::mpsc::Sender<DbJob>,
+}
+
+impl WorkerDbThread {
+    fn new() -> Self {
+        let (tx, rx) = std::sync::mpsc::channel::<DbJob>();
+        let _ = std::thread::Builder::new()
+            .name("rhp-db-worker".to_string())
+            .spawn(move || {
+                while let Ok(job) = rx.recv() {
+                    job();
+                }
+            });
+        Self { tx }
+    }
+
+    fn run<R: Send + 'static>(&self, f: impl FnOnce() -> R + Send + 'static) -> R {
+        let (res_tx, res_rx) = std::sync::mpsc::sync_channel::<R>(1);
+        let _ = self.tx.send(Box::new(move || {
+            let r = f();
+            let _ = res_tx.send(r);
+        }));
+        res_rx.recv().expect("worker DB thread exited unexpectedly")
+    }
+}
+
 thread_local! {
     static THREAD_DSN: RefCell<Option<String>> = const { RefCell::new(None) };
     static PG_CONN: RefCell<Option<PgWorkerConn>> = const { RefCell::new(None) };
     static SQLITE_CONN: RefCell<Option<SqliteWorkerConn>> = const { RefCell::new(None) };
+    static DB_LOCAL_RT: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("Failed to build thread-local DB Tokio runtime");
+    static WORKER_DB_THREAD: WorkerDbThread = WorkerDbThread::new();
+}
+
+/// Run a synchronous PG operation on a thread-local `current_thread` Tokio runtime
+/// (offloading to a persistent worker-local DB thread when called from inside a Tokio `LocalSet`).
+fn with_pg_runtime<R: Send + 'static>(
+    f: impl FnOnce() -> R + Send + 'static,
+) -> R {
+    if tokio::runtime::Handle::try_current().is_ok() {
+        WORKER_DB_THREAD.with(|w| w.run(f))
+    } else {
+        f()
+    }
 }
 
 /// Explicitly set the thread-local default DSN (e.g., via `DB::connection($dsn)`).
@@ -264,63 +344,114 @@ fn itoa_usize(mut n: usize) -> String {
     std::str::from_utf8(&digits[idx..]).unwrap_or("0").to_string()
 }
 
-fn pg_row_to_dict(row: &Row) -> PhpValue {
-    let cols = row.columns();
-    let mut map = IndexMap::with_capacity(cols.len());
-    for (idx, col) in cols.iter().enumerate() {
-        let ty = col.type_();
-        let val = match *ty {
-            Type::INT2 => match row.get::<_, Option<i16>>(idx) {
+enum PgArg {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(String),
+    Bytes(Vec<u8>),
+}
+
+impl PgArg {
+    fn from_php_value(val: &PhpValue) -> Self {
+        match val {
+            PhpValue::Null => Self::Null,
+            PhpValue::Bool(b) => Self::Bool(*b),
+            PhpValue::Int(n) => Self::Int(*n),
+            PhpValue::Float(f) => Self::Float(*f),
+            PhpValue::String(s) => Self::Str(s.to_string()),
+            PhpValue::Bytes(b) => Self::Bytes(b.as_ref().to_vec()),
+            other => Self::Str(other.to_php_string()),
+        }
+    }
+
+    fn into_pg_param(self, expected: Option<&Type>) -> PgParam {
+        match self {
+            Self::Null => PgParam::Null,
+            Self::Bool(b) => PgParam::Bool(b),
+            Self::Int(n) => match expected {
+                Some(t) if *t == Type::INT2 => {
+                    if let Ok(v) = i16::try_from(n) {
+                        PgParam::I16(v)
+                    } else {
+                        PgParam::I64(n)
+                    }
+                }
+                Some(t) if *t == Type::INT4 => {
+                    if let Ok(v) = i32::try_from(n) {
+                        PgParam::I32(v)
+                    } else {
+                        PgParam::I64(n)
+                    }
+                }
+                Some(t) if *t == Type::FLOAT4 => PgParam::F32(n as f32),
+                Some(t) if *t == Type::FLOAT8 => PgParam::F64(n as f64),
+                Some(t) if *t == Type::TEXT || *t == Type::VARCHAR => PgParam::Str(n.to_string()),
+                _ => PgParam::I64(n),
+            },
+            Self::Float(f) => match expected {
+                Some(t) if *t == Type::FLOAT4 => PgParam::F32(f as f32),
+                _ => PgParam::F64(f),
+            },
+            Self::Str(s) => PgParam::Str(s),
+            Self::Bytes(b) => PgParam::Bytes(b),
+        }
+    }
+}
+
+fn pg_row_to_dict_cached(row: &Row, col_names: &[String], col_kinds: &[PgColKind]) -> PhpValue {
+    let mut map = IndexMap::with_capacity(col_names.len());
+    for idx in 0..col_names.len() {
+        let val = match col_kinds[idx] {
+            PgColKind::Int2 => match row.get::<_, Option<i16>>(idx) {
                 Some(v) => PhpValue::Int(v as i64),
                 None => PhpValue::Null,
             },
-            Type::INT4 => match row.get::<_, Option<i32>>(idx) {
+            PgColKind::Int4 => match row.get::<_, Option<i32>>(idx) {
                 Some(v) => PhpValue::Int(v as i64),
                 None => PhpValue::Null,
             },
-            Type::INT8 => match row.get::<_, Option<i64>>(idx) {
+            PgColKind::Int8 => match row.get::<_, Option<i64>>(idx) {
                 Some(v) => PhpValue::Int(v),
                 None => PhpValue::Null,
             },
-            Type::FLOAT4 => match row.get::<_, Option<f32>>(idx) {
+            PgColKind::Float4 => match row.get::<_, Option<f32>>(idx) {
                 Some(v) => PhpValue::Float(v as f64),
                 None => PhpValue::Null,
             },
-            Type::FLOAT8 => match row.get::<_, Option<f64>>(idx) {
+            PgColKind::Float8 => match row.get::<_, Option<f64>>(idx) {
                 Some(v) => PhpValue::Float(v),
                 None => PhpValue::Null,
             },
-            Type::BOOL => match row.get::<_, Option<bool>>(idx) {
+            PgColKind::Bool => match row.get::<_, Option<bool>>(idx) {
                 Some(v) => PhpValue::Bool(v),
                 None => PhpValue::Null,
             },
-            Type::TEXT | Type::VARCHAR | Type::BPCHAR | Type::NAME => {
-                match row.get::<_, Option<String>>(idx) {
-                    Some(v) => PhpValue::string(v),
-                    None => PhpValue::Null,
-                }
-            }
-            Type::BYTEA => match row.get::<_, Option<Vec<u8>>>(idx) {
+            PgColKind::Text => match row.get::<_, Option<String>>(idx) {
+                Some(v) => PhpValue::string(v),
+                None => PhpValue::Null,
+            },
+            PgColKind::Bytes => match row.get::<_, Option<Vec<u8>>>(idx) {
                 Some(v) => PhpValue::bytes(v),
                 None => PhpValue::Null,
             },
-            _ => match row.try_get::<_, Option<String>>(idx) {
+            PgColKind::Fallback => match row.try_get::<_, Option<String>>(idx) {
                 Ok(Some(v)) => PhpValue::string(v),
-                Ok(None) => PhpValue::Null,
-                Err(_) => PhpValue::Null,
+                Ok(None) | Err(_) => PhpValue::Null,
             },
         };
-        map.insert(col.name().to_string(), val);
+        map.insert(col_names[idx].clone(), val);
     }
     PhpValue::dict_from_map(map)
 }
 
-async fn connect_pg(dsn: &str) -> Result<Client, RuntimeErrorKind> {
+async fn connect_pg(dsn: &str, rt_handle: &tokio::runtime::Handle) -> Result<Client, RuntimeErrorKind> {
     let (client, connection) = tokio_postgres::connect(dsn, NoTls)
         .await
         .map_err(|e| db_err(format!("PostgreSQL connection error: {}", e)))?;
 
-    tokio_runtime().spawn(async move {
+    rt_handle.spawn(async move {
         let _ = connection.await;
     });
 
@@ -330,7 +461,7 @@ async fn connect_pg(dsn: &str) -> Result<Client, RuntimeErrorKind> {
 async fn ensure_pg_stmt<'a>(
     conn: &'a mut PgWorkerConn,
     sql: &str,
-) -> Result<&'a Statement, RuntimeErrorKind> {
+) -> Result<&'a CachedPgStmt, RuntimeErrorKind> {
     if !conn.stmts.contains_key(sql) {
         let pg_sql = translate_qmarks_to_pg(sql);
         let stmt = conn
@@ -338,85 +469,133 @@ async fn ensure_pg_stmt<'a>(
             .prepare(&pg_sql)
             .await
             .map_err(|e| db_err(format!("PostgreSQL prepare error: {}", e)))?;
-        conn.stmts.insert(sql.to_string(), stmt);
+        let cols = stmt.columns();
+        let mut col_names = Vec::with_capacity(cols.len());
+        let mut col_kinds = Vec::with_capacity(cols.len());
+        for col in cols {
+            col_names.push(col.name().to_string());
+            col_kinds.push(PgColKind::from_type(col.type_()));
+        }
+        conn.stmts.insert(
+            sql.to_string(),
+            CachedPgStmt {
+                stmt,
+                col_names,
+                col_kinds,
+            },
+        );
     }
     Ok(conn.stmts.get(sql).expect("statement just inserted"))
 }
 
 fn pg_select_sync(dsn: &str, sql: &str, params: &[PhpValue]) -> Result<PhpValue, RuntimeErrorKind> {
-    let rt = tokio_runtime();
-    PG_CONN.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let needs_connect = match borrow.as_ref() {
-            Some(c) => c.dsn != dsn || c.client.is_closed(),
-            None => true,
-        };
-        if needs_connect {
-            let client = rt.block_on(connect_pg(dsn))?;
-            *borrow = Some(PgWorkerConn {
-                dsn: dsn.to_string(),
-                client,
-                stmts: HashMap::with_capacity(32),
-            });
-        }
+    let dsn_owned = dsn.to_string();
+    let sql_owned = sql.to_string();
+    let args: Vec<PgArg> = params.iter().map(PgArg::from_php_value).collect();
 
-        let conn = borrow.as_mut().expect("PG_CONN initialized");
-        let rows = rt.block_on(async {
-            let stmt = ensure_pg_stmt(conn, sql).await?.clone();
-            let param_types = stmt.params();
-            let mut bound: Vec<PgParam> = Vec::with_capacity(params.len());
-            for (idx, val) in params.iter().enumerate() {
-                bound.push(PgParam::from_php_value(val, param_types.get(idx)));
-            }
-            let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
-            conn.client
-                .query(&stmt, &refs)
-                .await
-                .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))
-        })?;
+    let (rows, col_names, col_kinds) = with_pg_runtime(move || {
+        DB_LOCAL_RT.with(|rt| {
+            let rt_handle = rt.handle().clone();
+            PG_CONN.with(|cell| {
+                let mut borrow = cell.borrow_mut();
+                let needs_connect = match borrow.as_ref() {
+                    Some(c) => c.dsn != dsn_owned || c.client.is_closed(),
+                    None => true,
+                };
+                if needs_connect {
+                    let client = rt.block_on(connect_pg(&dsn_owned, &rt_handle))?;
+                    *borrow = Some(PgWorkerConn {
+                        dsn: dsn_owned,
+                        client,
+                        stmts: HashMap::with_capacity(32),
+                    });
+                }
 
-        let mut out = Vec::with_capacity(rows.len());
-        for row in &rows {
-            out.push(pg_row_to_dict(row));
-        }
-        Ok(PhpValue::list(out))
-    })
+                let conn = borrow.as_mut().expect("PG_CONN initialized");
+                rt.block_on(async {
+                    let cached = ensure_pg_stmt(conn, &sql_owned).await?;
+                    let stmt = cached.stmt.clone();
+                    let col_names = cached.col_names.clone();
+                    let col_kinds = cached.col_kinds.clone();
+                    let rows = if args.is_empty() {
+                        conn.client
+                            .query(&stmt, &[])
+                            .await
+                            .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?
+                    } else {
+                        let param_types = stmt.params();
+                        let mut bound: Vec<PgParam> = Vec::with_capacity(args.len());
+                        for (idx, arg) in args.into_iter().enumerate() {
+                            bound.push(arg.into_pg_param(param_types.get(idx)));
+                        }
+                        let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
+                        conn.client
+                            .query(&stmt, &refs)
+                            .await
+                            .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?
+                    };
+                    Ok((rows, col_names, col_kinds))
+                })
+            })
+        })
+    })?;
+
+    let mut out = Vec::with_capacity(rows.len());
+    for row in &rows {
+        out.push(pg_row_to_dict_cached(row, &col_names, &col_kinds));
+    }
+    Ok(PhpValue::list(out))
 }
 
 fn pg_execute_sync(dsn: &str, sql: &str, params: &[PhpValue]) -> Result<PhpValue, RuntimeErrorKind> {
-    let rt = tokio_runtime();
-    PG_CONN.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let needs_connect = match borrow.as_ref() {
-            Some(c) => c.dsn != dsn || c.client.is_closed(),
-            None => true,
-        };
-        if needs_connect {
-            let client = rt.block_on(connect_pg(dsn))?;
-            *borrow = Some(PgWorkerConn {
-                dsn: dsn.to_string(),
-                client,
-                stmts: HashMap::with_capacity(32),
-            });
-        }
+    let dsn_owned = dsn.to_string();
+    let sql_owned = sql.to_string();
+    let args: Vec<PgArg> = params.iter().map(PgArg::from_php_value).collect();
 
-        let conn = borrow.as_mut().expect("PG_CONN initialized");
-        let affected = rt.block_on(async {
-            let stmt = ensure_pg_stmt(conn, sql).await?.clone();
-            let param_types = stmt.params();
-            let mut bound: Vec<PgParam> = Vec::with_capacity(params.len());
-            for (idx, val) in params.iter().enumerate() {
-                bound.push(PgParam::from_php_value(val, param_types.get(idx)));
-            }
-            let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
-            conn.client
-                .execute(&stmt, &refs)
-                .await
-                .map_err(|e| db_err(format!("PostgreSQL execute error: {}", e)))
-        })?;
+    let affected = with_pg_runtime(move || {
+        DB_LOCAL_RT.with(|rt| {
+            let rt_handle = rt.handle().clone();
+            PG_CONN.with(|cell| {
+                let mut borrow = cell.borrow_mut();
+                let needs_connect = match borrow.as_ref() {
+                    Some(c) => c.dsn != dsn_owned || c.client.is_closed(),
+                    None => true,
+                };
+                if needs_connect {
+                    let client = rt.block_on(connect_pg(&dsn_owned, &rt_handle))?;
+                    *borrow = Some(PgWorkerConn {
+                        dsn: dsn_owned,
+                        client,
+                        stmts: HashMap::with_capacity(32),
+                    });
+                }
 
-        Ok(PhpValue::Int(affected as i64))
-    })
+                let conn = borrow.as_mut().expect("PG_CONN initialized");
+                rt.block_on(async {
+                    let stmt = ensure_pg_stmt(conn, &sql_owned).await?.stmt.clone();
+                    if args.is_empty() {
+                        conn.client
+                            .execute(&stmt, &[])
+                            .await
+                            .map_err(|e| db_err(format!("PostgreSQL execute error: {}", e)))
+                    } else {
+                        let param_types = stmt.params();
+                        let mut bound: Vec<PgParam> = Vec::with_capacity(args.len());
+                        for (idx, arg) in args.into_iter().enumerate() {
+                            bound.push(arg.into_pg_param(param_types.get(idx)));
+                        }
+                        let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
+                        conn.client
+                            .execute(&stmt, &refs)
+                            .await
+                            .map_err(|e| db_err(format!("PostgreSQL execute error: {}", e)))
+                    }
+                })
+            })
+        })
+    })?;
+
+    Ok(PhpValue::Int(affected as i64))
 }
 
 /// Pipelined batch `SELECT` over a single persistent PostgreSQL connection.
@@ -428,68 +607,89 @@ fn pg_select_batch_sync(
         return Ok(PhpValue::list(Vec::new()));
     }
 
-    let rt = tokio_runtime();
-    PG_CONN.with(|cell| {
-        let mut borrow = cell.borrow_mut();
-        let needs_connect = match borrow.as_ref() {
-            Some(c) => c.dsn != dsn || c.client.is_closed(),
-            None => true,
-        };
-        if needs_connect {
-            let client = rt.block_on(connect_pg(dsn))?;
-            *borrow = Some(PgWorkerConn {
-                dsn: dsn.to_string(),
-                client,
-                stmts: HashMap::with_capacity(32),
-            });
-        }
+    let dsn_owned = dsn.to_string();
+    let owned_queries: Vec<(String, Vec<PgArg>)> = queries
+        .iter()
+        .map(|(sql, params)| (sql.clone(), params.iter().map(PgArg::from_php_value).collect()))
+        .collect();
 
-        let conn = borrow.as_mut().expect("PG_CONN initialized");
-        let batch_rows = rt.block_on(async {
-            // Prepare all unique statements first (cached after first request).
-            let mut stmts = Vec::with_capacity(queries.len());
-            for (sql, _) in queries {
-                let stmt = ensure_pg_stmt(conn, sql).await?.clone();
-                stmts.push(stmt);
-            }
-
-            // Build all query futures so tokio-postgres pipelines them in one TCP flush.
-            let mut bound_params: Vec<Vec<PgParam>> = Vec::with_capacity(queries.len());
-            for ((_, params), stmt) in queries.iter().zip(stmts.iter()) {
-                let ptypes = stmt.params();
-                let mut row_params = Vec::with_capacity(params.len());
-                for (idx, val) in params.iter().enumerate() {
-                    row_params.push(PgParam::from_php_value(val, ptypes.get(idx)));
+    let batch_results = with_pg_runtime(move || {
+        DB_LOCAL_RT.with(|rt| {
+            let rt_handle = rt.handle().clone();
+            PG_CONN.with(|cell| {
+                let mut borrow = cell.borrow_mut();
+                let needs_connect = match borrow.as_ref() {
+                    Some(c) => c.dsn != dsn_owned || c.client.is_closed(),
+                    None => true,
+                };
+                if needs_connect {
+                    let client = rt.block_on(connect_pg(&dsn_owned, &rt_handle))?;
+                    *borrow = Some(PgWorkerConn {
+                        dsn: dsn_owned,
+                        client,
+                        stmts: HashMap::with_capacity(32),
+                    });
                 }
-                bound_params.push(row_params);
-            }
 
-            let client = &conn.client;
-            let mut futs: Vec<Pin<Box<dyn Future<Output = Result<Vec<Row>, tokio_postgres::Error>> + '_>>> =
-                Vec::with_capacity(queries.len());
-            for (stmt, bparams) in stmts.iter().zip(bound_params.iter()) {
-                let refs: Vec<&(dyn ToSql + Sync)> = bparams.iter().map(|p| p.as_to_sql()).collect();
-                futs.push(Box::pin(async move { client.query(stmt, &refs).await }));
-            }
+                let conn = borrow.as_mut().expect("PG_CONN initialized");
+                rt.block_on(async {
+                    let mut stmts = Vec::with_capacity(owned_queries.len());
+                    let mut schemas = Vec::with_capacity(owned_queries.len());
+                    for (sql, _) in &owned_queries {
+                        let cached = ensure_pg_stmt(conn, sql).await?;
+                        stmts.push(cached.stmt.clone());
+                        schemas.push((cached.col_names.clone(), cached.col_kinds.clone()));
+                    }
 
-            let results = join_all_pinned(futs).await;
-            let mut all_rows = Vec::with_capacity(results.len());
-            for res in results {
-                all_rows.push(res.map_err(|e| db_err(format!("PostgreSQL batch error: {}", e)))?);
-            }
-            Ok::<Vec<Vec<Row>>, RuntimeErrorKind>(all_rows)
-        })?;
+                    let mut bound_params: Vec<Vec<PgParam>> = Vec::with_capacity(owned_queries.len());
+                    for ((_, args), stmt) in owned_queries.into_iter().zip(stmts.iter()) {
+                        let ptypes = stmt.params();
+                        let mut row_params = Vec::with_capacity(args.len());
+                        for (idx, arg) in args.into_iter().enumerate() {
+                            row_params.push(arg.into_pg_param(ptypes.get(idx)));
+                        }
+                        bound_params.push(row_params);
+                    }
 
-        let mut out = Vec::with_capacity(batch_rows.len());
-        for rows in &batch_rows {
-            let mut dict_rows = Vec::with_capacity(rows.len());
-            for row in rows {
-                dict_rows.push(pg_row_to_dict(row));
-            }
-            out.push(PhpValue::list(dict_rows));
+                    let client = &conn.client;
+                    if stmts.len() == 1 {
+                        let refs: Vec<&(dyn ToSql + Sync)> = bound_params[0].iter().map(|p| p.as_to_sql()).collect();
+                        let rows = client
+                            .query(&stmts[0], &refs)
+                            .await
+                            .map_err(|e| db_err(format!("PostgreSQL batch error: {}", e)))?;
+                        let (col_names, col_kinds) = schemas.into_iter().next().unwrap();
+                        return Ok(vec![(rows, col_names, col_kinds)]);
+                    }
+
+                    let mut futs: Vec<Pin<Box<dyn Future<Output = Result<Vec<Row>, tokio_postgres::Error>> + '_>>> =
+                        Vec::with_capacity(stmts.len());
+                    for (stmt, bparams) in stmts.iter().zip(bound_params.iter()) {
+                        let refs: Vec<&(dyn ToSql + Sync)> = bparams.iter().map(|p| p.as_to_sql()).collect();
+                        futs.push(Box::pin(async move { client.query(stmt, &refs).await }));
+                    }
+
+                    let results = join_all_pinned(futs).await;
+                    let mut all_rows = Vec::with_capacity(results.len());
+                    for (res, (col_names, col_kinds)) in results.into_iter().zip(schemas.into_iter()) {
+                        let rows = res.map_err(|e| db_err(format!("PostgreSQL batch error: {}", e)))?;
+                        all_rows.push((rows, col_names, col_kinds));
+                    }
+                    Ok::<Vec<(Vec<Row>, Vec<String>, Vec<PgColKind>)>, RuntimeErrorKind>(all_rows)
+                })
+            })
+        })
+    })?;
+
+    let mut out = Vec::with_capacity(batch_results.len());
+    for (rows, col_names, col_kinds) in &batch_results {
+        let mut dict_rows = Vec::with_capacity(rows.len());
+        for row in rows {
+            dict_rows.push(pg_row_to_dict_cached(row, col_names, col_kinds));
         }
-        Ok(PhpValue::list(out))
-    })
+        out.push(PhpValue::list(dict_rows));
+    }
+    Ok(PhpValue::list(out))
 }
 
 async fn join_all_pinned<T>(
@@ -682,7 +882,8 @@ pub async fn async_pg_select(
     sql: &str,
     params: Vec<crate::vm::FrozenValue>,
 ) -> Result<crate::vm::FrozenValue, RuntimeErrorKind> {
-    let client = connect_pg(dsn).await?;
+    let rt_handle = tokio::runtime::Handle::current();
+    let client = connect_pg(dsn, &rt_handle).await?;
     let pg_sql = translate_qmarks_to_pg(sql);
     let stmt = client
         .prepare(&pg_sql)
@@ -704,9 +905,12 @@ pub async fn async_pg_select(
         .query(&stmt, &refs)
         .await
         .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?;
+    let cols = stmt.columns();
+    let col_names: Vec<String> = cols.iter().map(|c| c.name().to_string()).collect();
+    let col_kinds: Vec<PgColKind> = cols.iter().map(|c| PgColKind::from_type(c.type_())).collect();
     let mut out = Vec::with_capacity(rows.len());
     for row in &rows {
-        out.push(pg_row_to_dict(row));
+        out.push(pg_row_to_dict_cached(row, &col_names, &col_kinds));
     }
     Ok(crate::vm::FrozenValue::from_php_value(&PhpValue::list(out)))
 }

@@ -9,6 +9,9 @@ use rhp::diagnostic::{
 use rhp::lint::lint_path;
 use rhp::vm::RunMode;
 
+#[global_allocator]
+static GLOBAL: mimalloc::MiMalloc = mimalloc::MiMalloc;
+
 fn print_help() {
     println!(
         concat!(
@@ -1457,6 +1460,77 @@ fn start_server(script_path: &str, host: &str, port: u16, mode: Option<RunMode>)
         .map(|n| n.get())
         .unwrap_or(4);
 
+    let title = match mode {
+        Some(RunMode::Dev { .. }) => "🚀 RHP Development Server (Dev Mode)",
+        Some(RunMode::Build { .. }) => "🚀 RHP Production Server (Build Mode + JIT)",
+        None => "🚀 RHP High-Performance Web Server",
+    };
+
+    let script_arc: std::sync::Arc<str> = std::sync::Arc::from(script_path);
+    let host_arc: std::sync::Arc<str> = std::sync::Arc::from(host);
+    let parent_dir = Path::new(script_path).parent().unwrap_or(Path::new("."));
+    let static_files = std::sync::Arc::new(build_static_file_index(parent_dir));
+
+    println!("=======================================================================");
+    println!("{}", title);
+    println!("📡 Listening on: http://{}", addr);
+    println!("📂 Serving application: {}", script_arc);
+    println!("⚙️  Workers: {} threads (Thread-Per-Core SO_REUSEPORT + LocalSet + Precompiled State)", workers);
+    println!("⚡ Reactive UI: HTMX + Alpine.js");
+    println!("⌨️  Press Ctrl+C to terminate the server.");
+    println!("=======================================================================");
+
+    // Try thread-per-core SO_REUSEPORT listeners first (eliminates cross-thread accept/spawn_blocking hops).
+    if let Ok(first_listener) = bind_reuseport_std_listener(&addr) {
+        let mut handles = Vec::with_capacity(workers.saturating_sub(1));
+        for worker_id in 1..workers {
+            let listener_res = bind_reuseport_std_listener(&addr);
+            let script = std::sync::Arc::clone(&script_arc);
+            let host_ref = std::sync::Arc::clone(&host_arc);
+            let provider = state_provider.clone();
+            let static_idx = std::sync::Arc::clone(&static_files);
+            let addr_clone = addr.clone();
+            let handle = std::thread::Builder::new()
+                .name(format!("rhp-worker-{}", worker_id))
+                .spawn(move || {
+                    let std_listener = match listener_res {
+                        Ok(l) => l,
+                        Err(e) => {
+                            eprintln!("Worker {} failed to bind {}: {}", worker_id, addr_clone, e);
+                            return;
+                        }
+                    };
+                    run_worker_localset(
+                        std_listener,
+                        script,
+                        host_ref,
+                        port,
+                        provider,
+                        static_idx,
+                        worker_id,
+                    );
+                });
+            if let Ok(h) = handle {
+                handles.push(h);
+            }
+        }
+
+        run_worker_localset(
+            first_listener,
+            script_arc,
+            host_arc,
+            port,
+            state_provider,
+            static_files,
+            0,
+        );
+        for h in handles {
+            let _ = h.join();
+        }
+        return;
+    }
+
+    // Fallback for platforms without SO_REUSEPORT
     let rt = match tokio::runtime::Builder::new_multi_thread()
         .worker_threads(workers)
         .enable_all()
@@ -1468,15 +1542,6 @@ fn start_server(script_path: &str, host: &str, port: u16, mode: Option<RunMode>)
             process::exit(1);
         }
     };
-
-    let title = match mode {
-        Some(RunMode::Dev { .. }) => "🚀 RHP Development Server (Dev Mode)",
-        Some(RunMode::Build { .. }) => "🚀 RHP Production Server (Build Mode + JIT)",
-        None => "🚀 RHP High-Performance Web Server",
-    };
-
-    let script_arc: std::sync::Arc<str> = std::sync::Arc::from(script_path);
-    let host_arc: std::sync::Arc<str> = std::sync::Arc::from(host);
     let next_worker_id = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
 
     rt.block_on(async move {
@@ -1488,14 +1553,49 @@ fn start_server(script_path: &str, host: &str, port: u16, mode: Option<RunMode>)
             }
         };
 
-        println!("=======================================================================");
-        println!("{}", title);
-        println!("📡 Listening on: http://{}", addr);
-        println!("📂 Serving application: {}", script_arc);
-        println!("⚙️  Workers: {} threads (HTTP/1.1 Keep-Alive + Precompiled State)", workers);
-        println!("⚡ Reactive UI: HTMX + Alpine.js");
-        println!("⌨️  Press Ctrl+C to terminate the server.");
-        println!("=======================================================================");
+        loop {
+            let (stream, _) = match listener.accept().await {
+                Ok(conn) => conn,
+                Err(_) => continue,
+            };
+            let _ = stream.set_nodelay(true);
+
+            let script = std::sync::Arc::clone(&script_arc);
+            let host_ref = std::sync::Arc::clone(&host_arc);
+            let provider = state_provider.clone();
+            let static_idx = std::sync::Arc::clone(&static_files);
+            let worker_id = next_worker_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % workers;
+
+            tokio::spawn(async move {
+                serve_http_connection_async(stream, script, host_ref, port, provider, static_idx, worker_id).await;
+            });
+        }
+    });
+}
+
+fn run_worker_localset(
+    std_listener: std::net::TcpListener,
+    script_arc: std::sync::Arc<str>,
+    host_arc: std::sync::Arc<str>,
+    port: u16,
+    state_provider: ServerStateProvider,
+    static_files: std::sync::Arc<std::collections::HashSet<String>>,
+    worker_id: usize,
+) {
+    let rt = tokio::runtime::Builder::new_current_thread()
+        .enable_all()
+        .build()
+        .expect("Failed to build worker Tokio current_thread runtime");
+    let local = tokio::task::LocalSet::new();
+
+    local.block_on(&rt, async move {
+        let listener = match tokio::net::TcpListener::from_std(std_listener) {
+            Ok(l) => l,
+            Err(e) => {
+                eprintln!("Worker {} failed to adopt listener: {}", worker_id, e);
+                return;
+            }
+        };
 
         loop {
             let (stream, _) = match listener.accept().await {
@@ -1507,13 +1607,154 @@ fn start_server(script_path: &str, host: &str, port: u16, mode: Option<RunMode>)
             let script = std::sync::Arc::clone(&script_arc);
             let host_ref = std::sync::Arc::clone(&host_arc);
             let provider = state_provider.clone();
-            let worker_id = next_worker_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % workers;
+            let static_idx = std::sync::Arc::clone(&static_files);
 
-            tokio::spawn(async move {
-                serve_http_connection_async(stream, script, host_ref, port, provider, worker_id).await;
+            tokio::task::spawn_local(async move {
+                serve_http_connection_async(stream, script, host_ref, port, provider, static_idx, worker_id).await;
             });
         }
     });
+}
+
+fn build_static_file_index(root: &Path) -> std::collections::HashSet<String> {
+    fn walk(base: &Path, dir: &Path, depth: usize, out: &mut std::collections::HashSet<String>) {
+        if depth > 4 {
+            return;
+        }
+        let Ok(entries) = std::fs::read_dir(dir) else {
+            return;
+        };
+        for entry in entries.flatten() {
+            let path = entry.path();
+            let name = entry.file_name();
+            let name_str = name.to_string_lossy();
+            if name_str.starts_with('.') || name_str == "target" || name_str == "node_modules" {
+                continue;
+            }
+            if path.is_dir() {
+                walk(base, &path, depth + 1, out);
+            } else if path.is_file() && !name_str.ends_with(".rhp") {
+                if let Ok(rel) = path.strip_prefix(base) {
+                    out.insert(rel.to_string_lossy().replace('\\', "/"));
+                }
+            }
+        }
+    }
+    let mut set = std::collections::HashSet::new();
+    walk(root, root, 0, &mut set);
+    set
+}
+
+#[cfg(unix)]
+fn bind_reuseport_std_listener(addr: &str) -> std::io::Result<std::net::TcpListener> {
+    use std::net::ToSocketAddrs;
+    use std::os::unix::io::FromRawFd;
+
+    let sock_addr = addr
+        .to_socket_addrs()?
+        .next()
+        .ok_or_else(|| std::io::Error::new(std::io::ErrorKind::InvalidInput, "Invalid bind address"))?;
+
+    let domain = match sock_addr {
+        std::net::SocketAddr::V4(_) => libc::AF_INET,
+        std::net::SocketAddr::V6(_) => libc::AF_INET6,
+    };
+
+    unsafe {
+        let fd = libc::socket(domain, libc::SOCK_STREAM, 0);
+        if fd < 0 {
+            return Err(std::io::Error::last_os_error());
+        }
+
+        let opt: libc::c_int = 1;
+        if libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_REUSEADDR,
+            &opt as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        ) != 0
+        {
+            let err = std::io::Error::last_os_error();
+            libc::close(fd);
+            return Err(err);
+        }
+
+        if libc::setsockopt(
+            fd,
+            libc::SOL_SOCKET,
+            libc::SO_REUSEPORT,
+            &opt as *const _ as *const libc::c_void,
+            std::mem::size_of::<libc::c_int>() as libc::socklen_t,
+        ) != 0
+        {
+            let err = std::io::Error::last_os_error();
+            libc::close(fd);
+            return Err(err);
+        }
+
+        let bind_res = match sock_addr {
+            std::net::SocketAddr::V4(v4) => {
+                let raw = libc::sockaddr_in {
+                    sin_family: libc::AF_INET as libc::sa_family_t,
+                    sin_port: v4.port().to_be(),
+                    sin_addr: libc::in_addr {
+                        s_addr: u32::from_ne_bytes(v4.ip().octets()),
+                    },
+                    sin_zero: [0; 8],
+                    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+                    sin_len: std::mem::size_of::<libc::sockaddr_in>() as u8,
+                };
+                libc::bind(
+                    fd,
+                    &raw as *const libc::sockaddr_in as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_in>() as libc::socklen_t,
+                )
+            }
+            std::net::SocketAddr::V6(v6) => {
+                let raw = libc::sockaddr_in6 {
+                    sin6_family: libc::AF_INET6 as libc::sa_family_t,
+                    sin6_port: v6.port().to_be(),
+                    sin6_flowinfo: v6.flowinfo(),
+                    sin6_addr: libc::in6_addr {
+                        s6_addr: v6.ip().octets(),
+                    },
+                    sin6_scope_id: v6.scope_id(),
+                    #[cfg(any(target_os = "macos", target_os = "freebsd", target_os = "openbsd", target_os = "netbsd"))]
+                    sin6_len: std::mem::size_of::<libc::sockaddr_in6>() as u8,
+                };
+                libc::bind(
+                    fd,
+                    &raw as *const libc::sockaddr_in6 as *const libc::sockaddr,
+                    std::mem::size_of::<libc::sockaddr_in6>() as libc::socklen_t,
+                )
+            }
+        };
+
+        if bind_res != 0 {
+            let err = std::io::Error::last_os_error();
+            libc::close(fd);
+            return Err(err);
+        }
+
+        if libc::listen(fd, 1024) != 0 {
+            let err = std::io::Error::last_os_error();
+            libc::close(fd);
+            return Err(err);
+        }
+
+        let listener = std::net::TcpListener::from_raw_fd(fd);
+        listener.set_nonblocking(true)?;
+        Ok(listener)
+    }
+}
+
+#[cfg(not(unix))]
+fn bind_reuseport_std_listener(_addr: &str) -> std::io::Result<std::net::TcpListener> {
+    Err(std::io::Error::new(
+        std::io::ErrorKind::Unsupported,
+        "SO_REUSEPORT is only supported on Unix",
+    ))
 }
 
 /// Handle `rhp serve [PATH] [--port PORT] [--host HOST]`
@@ -1653,47 +1894,6 @@ fn handle_fpm(sub_args: &[String]) {
     }
 }
 
-fn url_decode(input: &str) -> String {
-    let mut out = String::with_capacity(input.len());
-    let bytes = input.as_bytes();
-    let mut i = 0;
-    while i < bytes.len() {
-        if bytes[i] == b'%' && i + 2 < bytes.len() {
-            if let Ok(byte) = u8::from_str_radix(std::str::from_utf8(&bytes[i + 1..i + 3]).unwrap_or(""), 16) {
-                out.push(byte as char);
-                i += 3;
-                continue;
-            }
-        }
-        if bytes[i] == b'+' {
-            out.push(' ');
-        } else {
-            out.push(bytes[i] as char);
-        }
-        i += 1;
-    }
-    out
-}
-
-fn parse_query_or_form(query: &str) -> indexmap::IndexMap<String, rhp::FrozenValue> {
-    let mut map = indexmap::IndexMap::new();
-    if query.is_empty() {
-        return map;
-    }
-    for pair in query.split('&') {
-        if pair.is_empty() {
-            continue;
-        }
-        let mut parts = pair.splitn(2, '=');
-        let raw_k = parts.next().unwrap_or("");
-        let raw_v = parts.next().unwrap_or("");
-        let k = url_decode(raw_k);
-        let v = url_decode(raw_v);
-        map.insert(k, rhp::FrozenValue::String(v));
-    }
-    map
-}
-
 /// If vendor/autoload.rhp exists, automatically prepend it so package classes/functions are loaded.
 fn resolve_autoloaded_source(script_path: &Path, raw_source: &str) -> String {
     if raw_source.contains("vendor/autoload") {
@@ -1713,77 +1913,137 @@ fn resolve_autoloaded_source(script_path: &Path, raw_source: &str) -> String {
     raw_source.to_string()
 }
 
+#[inline]
+fn find_http_header_end(buf: &[u8]) -> Option<(usize, usize)> {
+    let mut i = 0;
+    while i + 1 < buf.len() {
+        if buf[i] == b'\n' && buf[i + 1] == b'\n' {
+            return Some((i, 2));
+        }
+        if i + 3 < buf.len()
+            && buf[i] == b'\r'
+            && buf[i + 1] == b'\n'
+            && buf[i + 2] == b'\r'
+            && buf[i + 3] == b'\n'
+        {
+            return Some((i, 4));
+        }
+        i += 1;
+    }
+    None
+}
+
 async fn serve_http_connection_async(
-    stream: tokio::net::TcpStream,
+    mut stream: tokio::net::TcpStream,
     script_path: std::sync::Arc<str>,
     host: std::sync::Arc<str>,
     port: u16,
     state_provider: ServerStateProvider,
+    static_files: std::sync::Arc<std::collections::HashSet<String>>,
     worker_id: usize,
 ) {
-    use std::fmt::Write as _;
-    use tokio::io::{AsyncBufReadExt, AsyncReadExt, AsyncWriteExt, BufReader};
+    use std::io::Write as _;
+    use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
-    let mut reader = BufReader::with_capacity(8192, stream);
-    let mut req_line = String::with_capacity(256);
-    let mut line = String::with_capacity(256);
-    let mut raw_headers: Vec<(String, String)> = Vec::with_capacity(16);
-    let mut http_resp = String::with_capacity(4096);
-    let port_str = port.to_string();
+    let mut read_buf: Vec<u8> = Vec::with_capacity(8192);
+    let mut tmp = [0u8; 4096];
+    let mut resp_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut port_itoa = [0u8; 8];
+    let port_str = {
+        let mut n = port;
+        let mut idx = port_itoa.len();
+        if n == 0 {
+            idx -= 1;
+            port_itoa[idx] = b'0';
+        } else {
+            while n > 0 {
+                idx -= 1;
+                port_itoa[idx] = b'0' + (n % 10) as u8;
+                n /= 10;
+            }
+        }
+        std::str::from_utf8(&port_itoa[idx..]).unwrap_or("8080")
+    };
+    let is_dev_mode = matches!(state_provider, ServerStateProvider::Dev { .. });
+    let parent_dir = Path::new(script_path.as_ref()).parent().unwrap_or(Path::new("."));
 
     loop {
-        req_line.clear();
-        match reader.read_line(&mut req_line).await {
-            Ok(0) | Err(_) => return,
-            Ok(_) => {}
-        }
+        // Read until we have the full HTTP header block
+        let (header_end, sep_len) = loop {
+            if let Some(found) = find_http_header_end(&read_buf) {
+                break found;
+            }
+            match stream.read(&mut tmp).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => {
+                    read_buf.extend_from_slice(&tmp[..n]);
+                    if read_buf.len() > 64 * 1024 {
+                        return;
+                    }
+                }
+            }
+        };
 
-        let mut parts = req_line.split_whitespace();
-        let method_raw = match parts.next() {
+        let body_start = header_end + sep_len;
+        let header_str = match std::str::from_utf8(&read_buf[..header_end]) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+
+        // Parse request line + headers zero-copy from header_str
+        let mut lines = header_str.split('\n');
+        let req_line = match lines.next() {
+            Some(l) => l.trim_end_matches('\r'),
+            None => return,
+        };
+        let mut parts = req_line.split_ascii_whitespace();
+        let _method = match parts.next() {
             Some(m) => m,
             None => return,
         };
-        let uri_raw = match parts.next() {
+        let _full_uri = match parts.next() {
             Some(u) => u,
             None => return,
         };
         let http_version = parts.next().unwrap_or("HTTP/1.1");
         let is_http_1_0 = http_version.eq_ignore_ascii_case("HTTP/1.0");
 
-        let method = method_raw.to_ascii_uppercase();
-        let full_uri = uri_raw.to_string();
-
-        raw_headers.clear();
         let mut content_length: usize = 0;
-        let mut is_htmx = false;
         let mut conn_close = false;
         let mut conn_keep_alive = false;
+        let mut is_ws_upgrade = false;
+        let mut ws_key: Option<&str> = None;
 
-        loop {
-            line.clear();
-            match reader.read_line(&mut line).await {
-                Ok(0) | Err(_) => break,
-                Ok(_) => {}
+        // Store header ranges temporarily so we don't hold borrow on read_buf if we need to read body
+        let mut header_ranges: Vec<((usize, usize), (usize, usize))> = Vec::with_capacity(16);
+        let base_ptr = header_str.as_ptr() as usize;
+
+        for raw_line in lines {
+            let trimmed = raw_line.trim_end_matches('\r').trim();
+            if trimmed.is_empty() {
+                continue;
             }
-            if line == "\r\n" || line == "\n" {
-                break;
-            }
-            let trimmed = line.trim();
             if let Some((k, v)) = trimmed.split_once(':') {
                 let key = k.trim();
                 let val = v.trim();
                 if key.eq_ignore_ascii_case("content-length") {
                     content_length = val.parse().unwrap_or(0);
-                } else if key.eq_ignore_ascii_case("hx-request") && val.eq_ignore_ascii_case("true") {
-                    is_htmx = true;
                 } else if key.eq_ignore_ascii_case("connection") {
                     if val.eq_ignore_ascii_case("close") {
                         conn_close = true;
                     } else if val.eq_ignore_ascii_case("keep-alive") {
                         conn_keep_alive = true;
                     }
+                } else if key.eq_ignore_ascii_case("upgrade") && val.eq_ignore_ascii_case("websocket") {
+                    is_ws_upgrade = true;
+                } else if key.eq_ignore_ascii_case("sec-websocket-key") {
+                    ws_key = Some(val);
                 }
-                raw_headers.push((key.to_string(), val.to_string()));
+                let ks = key.as_ptr() as usize - base_ptr;
+                let ke = ks + key.len();
+                let vs = val.as_ptr() as usize - base_ptr;
+                let ve = vs + val.len();
+                header_ranges.push(((ks, ke), (vs, ve)));
             }
         }
 
@@ -1794,62 +2054,80 @@ async fn serve_http_connection_async(
         };
         let conn_header_val = if keep_alive { "keep-alive" } else { "close" };
 
-        // RFC 6455 WebSocket Upgrade Pipeline:
-        if let Some(sec_ws_key) = rhp::is_websocket_upgrade(&raw_headers) {
-            let accept_key = rhp::compute_sec_websocket_accept(&sec_ws_key);
-            let upgrade_resp = rhp::build_upgrade_response(&accept_key);
-            let mut tokio_stream = reader.into_inner();
-            let _ = tokio_stream.write_all(upgrade_resp.as_bytes()).await;
-            let _ = tokio_stream.flush().await;
+        // RFC 6455 WebSocket Upgrade Pipeline
+        if is_ws_upgrade {
+            if let Some(sec_ws_key) = ws_key {
+                let accept_key = rhp::compute_sec_websocket_accept(sec_ws_key);
+                let upgrade_resp = rhp::build_upgrade_response(&accept_key);
+                let _ = stream.write_all(upgrade_resp.as_bytes()).await;
+                let _ = stream.flush().await;
 
-            if let Ok(mut std_stream) = tokio_stream.into_std() {
-                let _ = std_stream.set_nonblocking(false);
-                let conn_id = rhp::next_connection_id();
-                let hub = rhp::get_websocket_hub();
-                if let Ok(cloned) = std_stream.try_clone() {
-                    let sender = std::sync::Arc::new(rhp::QueuedWebSocketSender::new(conn_id, cloned));
-                    hub.register(conn_id, sender);
+                if let Ok(mut std_stream) = stream.into_std() {
+                    let _ = std_stream.set_nonblocking(false);
+                    let conn_id = rhp::next_connection_id();
+                    let hub = rhp::get_websocket_hub();
+                    if let Ok(cloned) = std_stream.try_clone() {
+                        let sender = std::sync::Arc::new(rhp::QueuedWebSocketSender::new(conn_id, cloned));
+                        hub.register(conn_id, sender);
+                    }
+                    let script_owned = script_path.to_string();
+                    let _ = tokio::task::spawn_blocking(move || {
+                        handle_main_websocket_session(&mut std_stream, conn_id, &script_owned);
+                        hub.unregister(conn_id);
+                    })
+                    .await;
                 }
-                let script_owned = script_path.to_string();
-                let _ = tokio::task::spawn_blocking(move || {
-                    handle_main_websocket_session(&mut std_stream, conn_id, &script_owned);
-                    hub.unregister(conn_id);
-                })
-                .await;
-            }
-            return;
-        }
-
-        let body_str = if content_length > 0 {
-            let mut body_bytes = vec![0u8; content_length];
-            if reader.read_exact(&mut body_bytes).await.is_err() {
                 return;
             }
-            String::from_utf8_lossy(&body_bytes).into_owned()
-        } else {
-            String::new()
-        };
+        }
 
-        let (path, query_str) = match full_uri.split_once('?') {
-            Some((p, q)) => (p.to_string(), q.to_string()),
-            None => (full_uri.clone(), String::new()),
-        };
-
-        // Static file serving: if requested path is a file in the same directory (e.g. index.html or todos.json)
-        let parent_dir = Path::new(script_path.as_ref()).parent().unwrap_or(Path::new("."));
-        let static_candidate = if path == "/" || path.is_empty() {
-            None
-        } else {
-            let clean_path = path.trim_start_matches('/');
-            let file_path = parent_dir.join(clean_path);
-            if file_path.is_file() && !clean_path.ends_with(".rhp") {
-                Some(file_path)
-            } else {
-                None
+        let total_len = body_start + content_length;
+        while read_buf.len() < total_len {
+            let need = total_len - read_buf.len();
+            let read_n = need.min(tmp.len());
+            match stream.read(&mut tmp[..read_n]).await {
+                Ok(0) | Err(_) => return,
+                Ok(n) => read_buf.extend_from_slice(&tmp[..n]),
             }
+        }
+
+        // Re-borrow slices from read_buf now that read_buf won't reallocate for this request
+        let header_str = match std::str::from_utf8(&read_buf[..header_end]) {
+            Ok(s) => s,
+            Err(_) => return,
+        };
+        let mut parts = header_str
+            .split('\n')
+            .next()
+            .unwrap_or("")
+            .trim_end_matches('\r')
+            .split_ascii_whitespace();
+        let method = parts.next().unwrap_or("GET");
+        let full_uri = parts.next().unwrap_or("/");
+        let (path, query_str) = match full_uri.split_once('?') {
+            Some((p, q)) => (p, q),
+            None => (full_uri, ""),
         };
 
-        if let Some(static_file) = static_candidate {
+        let mut header_slices: Vec<(&str, &str)> = Vec::with_capacity(header_ranges.len());
+        for &((ks, ke), (vs, ve)) in &header_ranges {
+            header_slices.push((&header_str[ks..ke], &header_str[vs..ve]));
+        }
+
+        // Static file serving: O(1) in-memory lookup (zero stat() syscalls in production/build mode)
+        let clean_path = path.trim_start_matches('/');
+        let is_static = if path == "/" || path.is_empty() || clean_path.ends_with(".rhp") {
+            false
+        } else if static_files.contains(clean_path) {
+            true
+        } else if is_dev_mode {
+            parent_dir.join(clean_path).is_file()
+        } else {
+            false
+        };
+
+        if is_static {
+            let static_file = parent_dir.join(clean_path);
             if let Ok(contents) = tokio::fs::read(&static_file).await {
                 let mime = match static_file.extension().and_then(|e| e.to_str()) {
                     Some("json") => "application/json; charset=utf-8",
@@ -1859,189 +2137,87 @@ async fn serve_http_connection_async(
                     _ => "application/octet-stream",
                 };
 
-                http_resp.clear();
+                resp_buf.clear();
                 let _ = write!(
-                    http_resp,
+                    resp_buf,
                     "HTTP/1.1 200 OK\r\nContent-Type: {}\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n",
                     mime,
                     contents.len(),
                     conn_header_val
                 );
-                let writer = reader.get_mut();
-                if writer.write_all(http_resp.as_bytes()).await.is_err()
-                    || writer.write_all(&contents).await.is_err()
-                    || writer.flush().await.is_err()
-                {
+                resp_buf.extend_from_slice(&contents);
+                if stream.write_all(&resp_buf).await.is_err() {
                     return;
                 }
                 if !keep_alive {
                     return;
                 }
+                read_buf.drain(..total_len);
                 continue;
             }
         }
 
-        let get_params = parse_query_or_form(&query_str);
-        let mut post_params = if body_str.is_empty() {
-            indexmap::IndexMap::new()
-        } else {
-            parse_query_or_form(&body_str)
+        let body_bytes = &read_buf[body_start..total_len];
+        let fast_req = rhp::FastHttpRequest {
+            method,
+            full_uri,
+            path,
+            query_str,
+            host: host.as_ref(),
+            port_str,
+            headers: &header_slices,
+            body: body_bytes,
         };
-
-        // If body is JSON, parse keys into post_params as well
-        if !body_str.is_empty() {
-            if let Ok(rhp::PhpValue::Dict(d)) = rhp::parse_json_value(&body_str) {
-                for (k, v) in d.borrow().iter() {
-                    post_params.insert(k.clone(), rhp::FrozenValue::from_php_value(v));
-                }
-            }
-        }
-
-        let mut req = rhp::WorkerRequest::precompiled();
-        req = req
-            .with_server("REQUEST_METHOD", &method)
-            .with_server("REQUEST_URI", &full_uri)
-            .with_server("PATH_INFO", &path)
-            .with_server("QUERY_STRING", &query_str)
-            .with_server("SERVER_PORT", &port_str)
-            .with_server("SERVER_NAME", host.as_ref());
-
-        if is_htmx {
-            req = req.with_server("HTTP_HX_REQUEST", "true");
-        }
-
-        for (k, v) in &raw_headers {
-            req = req.with_header(k.clone(), v.clone());
-
-            let upper_k = k.to_ascii_uppercase().replace('-', "_");
-            if upper_k == "CONTENT_TYPE" {
-                req = req.with_server("CONTENT_TYPE", v.clone());
-            } else if upper_k == "CONTENT_LENGTH" {
-                req = req.with_server("CONTENT_LENGTH", v.clone());
-            } else {
-                let cgi_name = format!("HTTP_{}", upper_k);
-                req = req.with_server(cgi_name, v.clone());
-            }
-            req = req.with_server(k.clone(), v.clone());
-
-            if k.eq_ignore_ascii_case("cookie") {
-                for cookie_pair in v.split(';') {
-                    let pair = cookie_pair.trim();
-                    if let Some((c_name, c_val)) = pair.split_once('=') {
-                        let c_name = c_name.trim();
-                        let c_val = c_val.trim();
-                        if !c_name.is_empty() {
-                            let decoded_val = url_decode(c_val);
-                            req = req.with_cookie(c_name, decoded_val);
-                        }
-                    }
-                }
-            }
-        }
-
-        for (k, v) in get_params {
-            req = req.with_get(k, v);
-        }
-        for (k, v) in post_params {
-            req = req.with_post(k, v);
-        }
 
         let state = state_provider.get_state();
-        let resp = match tokio::task::spawn_blocking(move || {
-            rhp::execute_isolated_request(&state, &req, worker_id)
-        })
-        .await
-        {
-            Ok(r) => r,
-            Err(_) => return,
-        };
+        let resp = rhp::execute_http_request(&state, &fast_req, worker_id);
 
-        let (status_code, status_reason, body_content, headers) =
-            if resp.status == rhp::WorkerResponseStatus::Success {
-                let val = resp.to_php_value();
-                let content = if let rhp::PhpValue::Object(ref o) = val {
-                    if o.borrow().class_name == "Response" {
-                        o.borrow()
-                            .get_property("content")
-                            .map(|v| v.to_php_string())
-                            .unwrap_or_default()
-                    } else {
-                        let out = resp.output();
-                        if !out.is_empty() {
-                            out.to_string()
-                        } else if val != rhp::PhpValue::Null {
-                            val.to_php_string()
-                        } else {
-                            String::new()
-                        }
-                    }
+        resp_buf.clear();
+        if resp.is_success {
+            let status_reason = rhp::http_status_reason(resp.status_code);
+            let _ = write!(resp_buf, "HTTP/1.1 {} {}\r\n", resp.status_code, status_reason);
+            let mut has_content_type = false;
+            for (k, v) in &resp.headers {
+                if k.eq_ignore_ascii_case("content-type") {
+                    has_content_type = true;
+                }
+                let _ = write!(resp_buf, "{}: {}\r\n", k, v);
+            }
+            if !has_content_type {
+                let trimmed = resp.body.trim_start();
+                let ct = if trimmed.starts_with('{') || trimmed.starts_with('[') {
+                    "application/json; charset=utf-8"
                 } else {
-                    let out = resp.output();
-                    if !out.is_empty() {
-                        out.to_string()
-                    } else if val != rhp::PhpValue::Null {
-                        val.to_php_string()
-                    } else {
-                        String::new()
-                    }
+                    "text/html; charset=utf-8"
                 };
-
-                (
-                    resp.status_code,
-                    rhp::http_status_reason(resp.status_code),
-                    content,
-                    resp.headers,
-                )
-            } else {
-                let err_msg = resp
-                    .error
-                    .unwrap_or_else(|| "Unknown runtime error".to_string());
-                let err_body = format!("<h1>500 Server Error</h1><pre>{}</pre>", err_msg);
-                (
-                    500,
-                    "Internal Server Error",
-                    err_body,
-                    vec![(
-                        "Content-Type".to_string(),
-                        "text/html; charset=utf-8".to_string(),
-                    )],
-                )
-            };
-
-        let has_content_type = headers
-            .iter()
-            .any(|(k, _)| k.eq_ignore_ascii_case("content-type"));
-
-        let default_content_type =
-            if body_content.trim_start().starts_with('{') || body_content.trim_start().starts_with('[') {
-                "application/json; charset=utf-8"
-            } else {
-                "text/html; charset=utf-8"
-            };
-
-        http_resp.clear();
-        let _ = write!(http_resp, "HTTP/1.1 {} {}\r\n", status_code, status_reason);
-        for (k, v) in &headers {
-            let _ = write!(http_resp, "{}: {}\r\n", k, v);
+                let _ = write!(resp_buf, "Content-Type: {}\r\n", ct);
+            }
+            let _ = write!(
+                resp_buf,
+                "Content-Length: {}\r\nConnection: {}\r\n\r\n",
+                resp.body.len(),
+                conn_header_val
+            );
+            resp_buf.extend_from_slice(resp.body.as_bytes());
+        } else {
+            let err_msg = resp.error.as_deref().unwrap_or("Unknown runtime error");
+            let err_body = format!("<h1>500 Server Error</h1><pre>{}</pre>", err_msg);
+            let _ = write!(
+                resp_buf,
+                "HTTP/1.1 500 Internal Server Error\r\nContent-Type: text/html; charset=utf-8\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n{}",
+                err_body.len(),
+                conn_header_val,
+                err_body
+            );
         }
-        if !has_content_type {
-            let _ = write!(http_resp, "Content-Type: {}\r\n", default_content_type);
-        }
-        let _ = write!(
-            http_resp,
-            "Content-Length: {}\r\nConnection: {}\r\n\r\n{}",
-            body_content.len(),
-            conn_header_val,
-            body_content
-        );
 
-        let writer = reader.get_mut();
-        if writer.write_all(http_resp.as_bytes()).await.is_err() || writer.flush().await.is_err() {
+        if stream.write_all(&resp_buf).await.is_err() {
             return;
         }
         if !keep_alive {
             return;
         }
+        read_buf.drain(..total_len);
     }
 }
 

@@ -42,6 +42,7 @@ corosensei = "0.3.4"
 parking_lot = "0.12"
 tokio-postgres = "0.7"
 rusqlite = { version = "0.32", features = ["bundled"] }
+mimalloc = "0.1"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"

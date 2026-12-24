@@ -64,7 +64,7 @@ pub use facade::{
     extract_map_elements, flatten_elements, get_recorded_logs, get_runtime_closure_macro,
     has_runtime_closure_macro, has_tier2_plugin, init_cookie_data, init_request_params, init_session_data,
     parse_json_value, php_value_is_empty, register_runtime_closure_macro, register_tier2_plugin, register_tier2_plugin_handler,
-    set_exit_hook, clear_stat_cache, stat_cache_cleared_count, get_disk_space, DiskSpaceMetric, FacadeResult, LogRecord, PluginFacade, Tier2PluginHandler,
+    set_exit_hook, clear_stat_cache, stat_cache_cleared_count, get_disk_space, DiskSpaceMetric, FacadeResult, FastHttpRequest, LogRecord, PluginFacade, Tier2PluginHandler,
     get_active_request_id, set_active_request_id,
 };
 pub use log::{LogHandler, LogLevel, LogRegistry, StdoutLogHandler, TestLogHandler};
@@ -98,9 +98,9 @@ pub use rust_loader::{
 };
 pub use value::{FutureState, PhpValue, SharedValue, StrictEq, VmClosure, VmFuture, VmObject, VmSharedObject};
 pub use worker::{
-    deserialize_response, execute_isolated_request, serialize_response, WorkerError, WorkerHandle,
-    WorkerModel, WorkerPayload, WorkerPool, WorkerPoolBuilder, WorkerPoolConfig, WorkerPoolStats,
-    WorkerRequest, WorkerResponse, WorkerResponseStatus,
+    deserialize_response, execute_http_request, execute_isolated_request, serialize_response, FastHttpResponse,
+    WorkerError, WorkerHandle, WorkerModel, WorkerPayload, WorkerPool, WorkerPoolBuilder,
+    WorkerPoolConfig, WorkerPoolStats, WorkerRequest, WorkerResponse, WorkerResponseStatus,
 };
 
 /// Type alias matching the architecture specification sketch (`Result<Value, RuntimeError>`).
