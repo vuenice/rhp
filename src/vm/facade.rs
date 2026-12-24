@@ -221,6 +221,264 @@ pub struct ActiveResponseState {
     pub content: Option<String>,
 }
 
+/// Zero-copy borrowed HTTP request metadata passed from the async HTTP loop.
+pub struct FastHttpRequest<'a> {
+    pub method: &'a str,
+    pub full_uri: &'a str,
+    pub path: &'a str,
+    pub query_str: &'a str,
+    pub host: &'a str,
+    pub port_str: &'a str,
+    pub headers: &'a [(&'a str, &'a str)],
+    pub body: &'a [u8],
+}
+
+struct FastHttpMeta {
+    active: bool,
+    method: String,
+    full_uri: String,
+    path: String,
+    query_str: String,
+    host: String,
+    port_str: String,
+    header_buf: String,
+    header_ranges: Vec<((usize, usize), (usize, usize))>,
+    body: Vec<u8>,
+    params_parsed: bool,
+    headers_populated: bool,
+    cookies_parsed: bool,
+    server_populated: bool,
+}
+
+impl FastHttpMeta {
+    const fn new() -> Self {
+        Self {
+            active: false,
+            method: String::new(),
+            full_uri: String::new(),
+            path: String::new(),
+            query_str: String::new(),
+            host: String::new(),
+            port_str: String::new(),
+            header_buf: String::new(),
+            header_ranges: Vec::new(),
+            body: Vec::new(),
+            params_parsed: false,
+            headers_populated: false,
+            cookies_parsed: false,
+            server_populated: false,
+        }
+    }
+
+    #[inline]
+    fn header_iter(&self) -> impl Iterator<Item = (&str, &str)> {
+        self.header_ranges.iter().map(|&((ks, ke), (vs, ve))| {
+            (&self.header_buf[ks..ke], &self.header_buf[vs..ve])
+        })
+    }
+}
+
+thread_local! {
+    static FAST_HTTP_META: RefCell<FastHttpMeta> = const { RefCell::new(FastHttpMeta::new()) };
+}
+
+/// Initialize the fast-path HTTP request context without eagerly allocating maps or parsing query/cookies/body.
+pub fn init_fast_http_context(raw: &FastHttpRequest<'_>) {
+    REQUEST_PARAMS.with(|cell| cell.borrow_mut().clear());
+    REQUEST_TYPE_FORMATS.with(|cell| cell.borrow_mut().clear());
+    COOKIE_DATA.with(|cell| cell.borrow_mut().clear());
+    SESSION_DATA.with(|cell| cell.borrow_mut().clear());
+    REQUEST_FILES.with(|cell| cell.borrow_mut().clear());
+    REQUEST_HEADERS.with(|cell| cell.borrow_mut().clear());
+    REQUEST_SERVER.with(|cell| cell.borrow_mut().clear());
+    crate::pkg::opaque_handle::clear_request_handles();
+    clear_response_context();
+
+    FAST_HTTP_META.with(|cell| {
+        let mut meta = cell.borrow_mut();
+        meta.active = true;
+        meta.method.clear();
+        meta.method.push_str(raw.method);
+        meta.full_uri.clear();
+        meta.full_uri.push_str(raw.full_uri);
+        meta.path.clear();
+        meta.path.push_str(raw.path);
+        meta.query_str.clear();
+        meta.query_str.push_str(raw.query_str);
+        meta.host.clear();
+        meta.host.push_str(raw.host);
+        meta.port_str.clear();
+        meta.port_str.push_str(raw.port_str);
+        meta.header_buf.clear();
+        meta.header_ranges.clear();
+        for &(k, v) in raw.headers {
+            let ks = meta.header_buf.len();
+            meta.header_buf.push_str(k);
+            let ke = meta.header_buf.len();
+            let vs = meta.header_buf.len();
+            meta.header_buf.push_str(v);
+            let ve = meta.header_buf.len();
+            meta.header_ranges.push(((ks, ke), (vs, ve)));
+        }
+        meta.body.clear();
+        meta.body.extend_from_slice(raw.body);
+        meta.params_parsed = false;
+        meta.headers_populated = false;
+        meta.cookies_parsed = false;
+        meta.server_populated = false;
+    });
+}
+
+/// Deactivate fast HTTP lazy context (used by legacy WorkerRequest setup/cleanup).
+pub fn deactivate_fast_http_context() {
+    FAST_HTTP_META.with(|cell| {
+        cell.borrow_mut().active = false;
+    });
+}
+
+fn fast_url_decode(raw: &str) -> String {
+    let bytes = raw.as_bytes();
+    let mut out = Vec::with_capacity(bytes.len());
+    let mut i = 0;
+    while i < bytes.len() {
+        match bytes[i] {
+            b'+' => {
+                out.push(b' ');
+                i += 1;
+            }
+            b'%' if i + 2 < bytes.len() => {
+                if let (Some(h), Some(l)) = (
+                    (bytes[i + 1] as char).to_digit(16),
+                    (bytes[i + 2] as char).to_digit(16),
+                ) {
+                    out.push(((h << 4) | l) as u8);
+                    i += 3;
+                } else {
+                    out.push(b'%');
+                    i += 1;
+                }
+            }
+            b => {
+                out.push(b);
+                i += 1;
+            }
+        }
+    }
+    String::from_utf8_lossy(&out).into_owned()
+}
+
+fn parse_urlencoded_into(raw: &str, map: &mut IndexMap<String, PhpValue>) {
+    for pair in raw.split('&') {
+        if pair.is_empty() {
+            continue;
+        }
+        let (k, v) = match pair.split_once('=') {
+            Some((k, v)) => (k, v),
+            None => (pair, ""),
+        };
+        let key = fast_url_decode(k);
+        if !key.is_empty() {
+            map.insert(key, PhpValue::string(fast_url_decode(v)));
+        }
+    }
+}
+
+fn ensure_fast_params_parsed() {
+    FAST_HTTP_META.with(|cell| {
+        let mut meta = cell.borrow_mut();
+        if !meta.active || meta.params_parsed {
+            return;
+        }
+        meta.params_parsed = true;
+        REQUEST_PARAMS.with(|p_cell| {
+            let mut map = p_cell.borrow_mut();
+            if !meta.query_str.is_empty() {
+                parse_urlencoded_into(&meta.query_str, &mut map);
+            }
+            if !meta.body.is_empty() {
+                let body_str = String::from_utf8_lossy(&meta.body);
+                parse_urlencoded_into(&body_str, &mut map);
+                if let Ok(PhpValue::Dict(d)) = parse_json_value(&body_str) {
+                    for (k, v) in d.borrow().iter() {
+                        map.insert(k.clone(), PhpValue::string(v.to_php_string()));
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn ensure_fast_headers_populated() {
+    FAST_HTTP_META.with(|cell| {
+        let mut meta = cell.borrow_mut();
+        if !meta.active || meta.headers_populated {
+            return;
+        }
+        meta.headers_populated = true;
+        REQUEST_HEADERS.with(|h_cell| {
+            let mut map = h_cell.borrow_mut();
+            for (k, v) in meta.header_iter() {
+                map.insert(k.to_string(), v.to_string());
+            }
+        });
+    });
+}
+
+fn ensure_fast_cookies_parsed() {
+    FAST_HTTP_META.with(|cell| {
+        let mut meta = cell.borrow_mut();
+        if !meta.active || meta.cookies_parsed {
+            return;
+        }
+        meta.cookies_parsed = true;
+        COOKIE_DATA.with(|c_cell| {
+            let mut map = c_cell.borrow_mut();
+            for (k, v) in meta.header_iter() {
+                if k.eq_ignore_ascii_case("cookie") {
+                    for cookie_pair in v.split(';') {
+                        let pair = cookie_pair.trim();
+                        if let Some((c_name, c_val)) = pair.split_once('=') {
+                            let c_name = c_name.trim();
+                            let c_val = c_val.trim();
+                            if !c_name.is_empty() {
+                                map.insert(c_name.to_string(), PhpValue::string(fast_url_decode(c_val)));
+                            }
+                        }
+                    }
+                }
+            }
+        });
+    });
+}
+
+fn ensure_fast_server_populated() {
+    FAST_HTTP_META.with(|cell| {
+        let mut meta = cell.borrow_mut();
+        if !meta.active || meta.server_populated {
+            return;
+        }
+        meta.server_populated = true;
+        REQUEST_SERVER.with(|s_cell| {
+            let mut map = s_cell.borrow_mut();
+            map.insert("REQUEST_METHOD".to_string(), meta.method.clone());
+            map.insert("REQUEST_URI".to_string(), meta.full_uri.clone());
+            map.insert("PATH_INFO".to_string(), meta.path.clone());
+            map.insert("QUERY_STRING".to_string(), meta.query_str.clone());
+            map.insert("SERVER_PORT".to_string(), meta.port_str.clone());
+            map.insert("SERVER_NAME".to_string(), meta.host.clone());
+            for (k, v) in meta.header_iter() {
+                let upper_k = k.to_ascii_uppercase().replace('-', "_");
+                if upper_k == "CONTENT_TYPE" || upper_k == "CONTENT_LENGTH" {
+                    map.insert(upper_k, v.to_string());
+                } else {
+                    map.insert(format!("HTTP_{}", upper_k), v.to_string());
+                }
+                map.insert(k.to_string(), v.to_string());
+            }
+        });
+    });
+}
+
 /// Initialize or replace current request HTTP headers.
 pub fn init_request_headers(headers: impl IntoIterator<Item = (String, String)>) {
     REQUEST_HEADERS.with(|cell| {
@@ -357,6 +615,7 @@ pub fn init_session_data(data: impl IntoIterator<Item = (String, PhpValue)>) {
 
 /// Clear request, cookie, session, uploaded files, and response state (for request cleanup and test isolation).
 pub fn clear_request_context() {
+    deactivate_fast_http_context();
     REQUEST_PARAMS.with(|cell| cell.borrow_mut().clear());
     REQUEST_TYPE_FORMATS.with(|cell| cell.borrow_mut().clear());
     COOKIE_DATA.with(|cell| cell.borrow_mut().clear());
@@ -371,12 +630,11 @@ pub fn clear_request_context() {
 /// Reset active HTTP response state to clean defaults.
 pub fn clear_response_context() {
     ACTIVE_RESPONSE.with(|cell| {
-        *cell.borrow_mut() = ActiveResponseState {
-            status: 200,
-            headers: IndexMap::new(),
-            cookies: Vec::new(),
-            content: None,
-        };
+        let mut state = cell.borrow_mut();
+        state.status = 200;
+        state.headers.clear();
+        state.cookies.clear();
+        state.content = None;
     });
 }
 
@@ -6078,6 +6336,7 @@ fn dispatch_session(method: &str, args: &[PhpValue]) -> FacadeResult {
 // =========================================================================
 
 fn dispatch_cookie(method: &str, args: &[PhpValue]) -> FacadeResult {
+    ensure_fast_cookies_parsed();
     match method {
         "get" => {
             if args.is_empty() {
@@ -6213,6 +6472,7 @@ fn cast_request_value(val: &PhpValue, target_type: &str) -> PhpValue {
 fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
     match method {
         "get" | "input" => {
+            ensure_fast_params_parsed();
             if args.is_empty() {
                 return REQUEST_PARAMS.with(|cell| {
                     Ok(PhpValue::dict_from_map(cell.borrow().clone()))
@@ -6225,6 +6485,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "query" => {
+            ensure_fast_params_parsed();
             if args.is_empty() {
                 return REQUEST_PARAMS.with(|cell| {
                     Ok(PhpValue::dict_from_map(cell.borrow().clone()))
@@ -6242,6 +6503,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "body" | "post" => {
+            ensure_fast_params_parsed();
             if args.is_empty() {
                 return REQUEST_PARAMS.with(|cell| {
                     Ok(PhpValue::dict_from_map(cell.borrow().clone()))
@@ -6259,11 +6521,13 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "all" => {
+            ensure_fast_params_parsed();
             REQUEST_PARAMS.with(|cell| {
                 Ok(PhpValue::dict_from_map(cell.borrow().clone()))
             })
         }
         "only" => {
+            ensure_fast_params_parsed();
             let mut requested_keys: Vec<String> = Vec::new();
             if let Some(first) = args.first() {
                 match first {
@@ -6296,6 +6560,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "format" => {
+            ensure_fast_params_parsed();
             let format_arg = args.first().ok_or_else(|| {
                 RuntimeErrorKind::Custom {
                     message: "Request::format expects an array or dict mapping parameter names to types".to_string(),
@@ -6329,6 +6594,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "has" => {
+            ensure_fast_params_parsed();
             let key = get_arg_str(args, 0, "Request::has")?;
             REQUEST_PARAMS.with(|cell| {
                 let map = cell.borrow();
@@ -6394,6 +6660,20 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
         "header" => {
             let key = get_arg_str(args, 0, "Request::header")?;
             let default_val = args.get(1).cloned().unwrap_or(PhpValue::Null);
+            if let Some(found) = FAST_HTTP_META.with(|cell| {
+                let meta = cell.borrow();
+                if !meta.active {
+                    return None;
+                }
+                for (k, v) in meta.header_iter() {
+                    if k.eq_ignore_ascii_case(&key) {
+                        return Some(Ok(PhpValue::string(v)));
+                    }
+                }
+                Some(Ok(default_val.clone()))
+            }) {
+                return found;
+            }
             REQUEST_HEADERS.with(|cell| {
                 let map = cell.borrow();
                 for (k, v) in map.iter() {
@@ -6405,6 +6685,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "headers" => {
+            ensure_fast_headers_populated();
             REQUEST_HEADERS.with(|cell| {
                 let mut map = IndexMap::new();
                 for (k, v) in cell.borrow().iter() {
@@ -6415,6 +6696,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
         "server" => {
             if args.is_empty() {
+                ensure_fast_server_populated();
                 return REQUEST_SERVER.with(|cell| {
                     let mut map = IndexMap::new();
                     for (k, v) in cell.borrow().iter() {
@@ -6425,6 +6707,32 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             let key = get_arg_str(args, 0, "Request::server")?;
             let default_val = args.get(1).cloned().unwrap_or(PhpValue::Null);
+            if let Some(val) = FAST_HTTP_META.with(|cell| {
+                let meta = cell.borrow();
+                if !meta.active {
+                    return None;
+                }
+                if key.eq_ignore_ascii_case("REQUEST_METHOD") {
+                    return Some(Some(meta.method.clone()));
+                } else if key.eq_ignore_ascii_case("REQUEST_URI") {
+                    return Some(Some(meta.full_uri.clone()));
+                } else if key.eq_ignore_ascii_case("PATH_INFO") {
+                    return Some(Some(meta.path.clone()));
+                } else if key.eq_ignore_ascii_case("QUERY_STRING") {
+                    return Some(Some(meta.query_str.clone()));
+                } else if key.eq_ignore_ascii_case("SERVER_PORT") {
+                    return Some(Some(meta.port_str.clone()));
+                } else if key.eq_ignore_ascii_case("SERVER_NAME") {
+                    return Some(Some(meta.host.clone()));
+                }
+                None
+            }) {
+                return Ok(match val {
+                    Some(s) => PhpValue::string(s),
+                    None => default_val,
+                });
+            }
+            ensure_fast_server_populated();
             REQUEST_SERVER.with(|cell| {
                 let map = cell.borrow();
                 for (k, v) in map.iter() {
@@ -6448,6 +6756,22 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             dispatch_session("has", args)
         }
         "bearerToken" => {
+            if let Some(res) = FAST_HTTP_META.with(|cell| {
+                let meta = cell.borrow();
+                if !meta.active {
+                    return None;
+                }
+                for (k, v) in meta.header_iter() {
+                    if k.eq_ignore_ascii_case("authorization") {
+                        if let Some(token) = v.strip_prefix("Bearer ") {
+                            return Some(Ok(PhpValue::string(token.trim())));
+                        }
+                    }
+                }
+                Some(Ok(PhpValue::Null))
+            }) {
+                return res;
+            }
             REQUEST_HEADERS.with(|cell| {
                 let map = cell.borrow();
                 for (k, v) in map.iter() {
@@ -6461,6 +6785,16 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "method" => {
+            if let Some(m) = FAST_HTTP_META.with(|cell| {
+                let meta = cell.borrow();
+                if meta.active {
+                    Some(meta.method.clone())
+                } else {
+                    None
+                }
+            }) {
+                return Ok(PhpValue::string(m));
+            }
             REQUEST_SERVER.with(|cell| {
                 let map = cell.borrow();
                 if let Some(m) = map.get("REQUEST_METHOD") {
@@ -6476,6 +6810,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "ip" => {
+            ensure_fast_server_populated();
             REQUEST_SERVER.with(|cell| {
                 let map = cell.borrow();
                 if let Some(ip) = map.get("REMOTE_ADDR") {
@@ -6491,6 +6826,20 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             })
         }
         "host" => {
+            if let Some(h) = FAST_HTTP_META.with(|cell| {
+                let meta = cell.borrow();
+                if !meta.active {
+                    return None;
+                }
+                for (k, v) in meta.header_iter() {
+                    if k.eq_ignore_ascii_case("host") {
+                        return Some(v.to_string());
+                    }
+                }
+                Some(meta.host.clone())
+            }) {
+                return Ok(PhpValue::string(h));
+            }
             REQUEST_SERVER.with(|cell| {
                 let map = cell.borrow();
                 if let Some(host) = map.get("HTTP_HOST") {
@@ -8816,8 +9165,31 @@ fn expect_json_bool(key: &str, value: &PhpValue) -> Result<bool, RuntimeErrorKin
     }
 }
 
+#[inline]
+fn push_json_i64(out: &mut String, n: i64) {
+    let mut buf = [0u8; 20];
+    let mut idx = buf.len();
+    let neg = n < 0;
+    let mut v = if neg { n.wrapping_neg() as u64 } else { n as u64 };
+    if v == 0 {
+        out.push('0');
+        return;
+    }
+    while v > 0 {
+        idx -= 1;
+        buf[idx] = b'0' + (v % 10) as u8;
+        v /= 10;
+    }
+    if neg {
+        idx -= 1;
+        buf[idx] = b'-';
+    }
+    // SAFETY: buf[idx..] contains only ASCII '-' and '0'..='9'.
+    out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[idx..]) });
+}
+
 fn write_json_text(val: &PhpValue, options: &JsonEncodeOptions, level: usize) -> Result<String, String> {
-    let mut out = String::new();
+    let mut out = String::with_capacity(256);
     write_json_value(&mut out, val, options, level)?;
     Ok(out)
 }
@@ -8828,53 +9200,73 @@ fn write_json_value(
     options: &JsonEncodeOptions,
     level: usize,
 ) -> Result<(), String> {
+    use std::fmt::Write as _;
     match val {
         PhpValue::Null => out.push_str("null"),
         PhpValue::Bool(b) => out.push_str(if *b { "true" } else { "false" }),
-        PhpValue::Int(n) => out.push_str(&n.to_string()),
+        PhpValue::Int(n) => push_json_i64(out, *n),
         PhpValue::Float(fl) => {
             if !fl.is_finite() {
                 return Err("Json::encode() cannot encode a non-finite float".to_string());
             }
-            let mut text = fl.to_string();
-            if options.preserve_zero_fraction
-                && !text.contains('.')
-                && !text.contains('e')
-                && !text.contains('E')
-            {
-                text.push_str(".0");
+            let start = out.len();
+            let _ = write!(out, "{}", fl);
+            if options.preserve_zero_fraction {
+                let written = &out[start..];
+                if !written.contains('.') && !written.contains('e') && !written.contains('E') {
+                    out.push_str(".0");
+                }
             }
-            out.push_str(&text);
         }
         PhpValue::String(s) => write_json_string(out, s, options),
-        PhpValue::Rune(c) => write_json_string(out, &c.to_string(), options),
+        PhpValue::Rune(c) => {
+            let mut buf = [0u8; 4];
+            write_json_string(out, c.encode_utf8(&mut buf), options);
+        }
         PhpValue::EmptyArray => {
             enter_json_depth(level, options)?;
             out.push_str(if options.force_object { "{}" } else { "[]" });
         }
         PhpValue::Array(items) | PhpValue::List(items) => {
-            let cloned = items.borrow().clone();
-            write_json_list(out, &cloned, options, level)?;
+            let guard = items.borrow();
+            write_json_list(out, &guard, options, level)?;
         }
         PhpValue::Set(items) => {
-            let cloned: Vec<PhpValue> = items.borrow().iter().cloned().collect();
-            write_json_list(out, &cloned, options, level)?;
+            let guard = items.borrow();
+            enter_json_depth(level, options)?;
+            if options.force_object {
+                write_json_object_iter(
+                    out,
+                    guard.iter().enumerate().map(|(i, v)| (std::borrow::Cow::Owned(i.to_string()), v)),
+                    guard.is_empty(),
+                    options,
+                    level,
+                )?;
+            } else {
+                write_json_seq_iter(out, guard.iter(), guard.is_empty(), options, level)?;
+            }
         }
         PhpValue::Dict(map) => {
-            let pairs: Vec<(String, PhpValue)> = map
-                .borrow()
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            write_json_object(out, &pairs, options, level)?;
+            let guard = map.borrow();
+            enter_json_depth(level, options)?;
+            write_json_object_iter(
+                out,
+                guard.iter().map(|(k, v)| (std::borrow::Cow::Borrowed(k.as_str()), v)),
+                guard.is_empty(),
+                options,
+                level,
+            )?;
         }
         PhpValue::HashMap(map) => {
-            let pairs: Vec<(String, PhpValue)> = map
-                .borrow()
-                .iter()
-                .map(|(k, v)| (k.to_php_string(), v.clone()))
-                .collect();
-            write_json_object(out, &pairs, options, level)?;
+            let guard = map.borrow();
+            enter_json_depth(level, options)?;
+            write_json_object_iter(
+                out,
+                guard.iter().map(|(k, v)| (std::borrow::Cow::Owned(k.to_php_string()), v)),
+                guard.is_empty(),
+                options,
+                level,
+            )?;
         }
         PhpValue::Object(obj) => {
             let borrowed = obj.borrow();
@@ -8886,13 +9278,14 @@ fn write_json_value(
                     return Ok(());
                 }
             }
-            let pairs: Vec<(String, PhpValue)> = borrowed
-                .properties
-                .iter()
-                .map(|(k, v)| (k.clone(), v.clone()))
-                .collect();
-            drop(borrowed);
-            write_json_object(out, &pairs, options, level)?;
+            enter_json_depth(level, options)?;
+            write_json_object_iter(
+                out,
+                borrowed.properties.iter().map(|(k, v)| (std::borrow::Cow::Borrowed(k.as_str()), v)),
+                borrowed.properties.is_empty(),
+                options,
+                level,
+            )?;
         }
         other => {
             return Err(format!("Json::encode() cannot encode {}", other.type_name()));
@@ -8917,19 +9310,30 @@ fn write_json_list(
 ) -> Result<(), String> {
     enter_json_depth(level, options)?;
     if options.force_object {
-        let pairs: Vec<(String, PhpValue)> = items
-            .iter()
-            .enumerate()
-            .map(|(i, v)| (i.to_string(), v.clone()))
-            .collect();
-        return write_json_object_body(out, &pairs, options, level);
+        return write_json_object_iter(
+            out,
+            items.iter().enumerate().map(|(i, v)| (std::borrow::Cow::Owned(i.to_string()), v)),
+            items.is_empty(),
+            options,
+            level,
+        );
     }
-    if items.is_empty() {
+    write_json_seq_iter(out, items.iter(), items.is_empty(), options, level)
+}
+
+fn write_json_seq_iter<'a>(
+    out: &mut String,
+    iter: impl Iterator<Item = &'a PhpValue>,
+    is_empty: bool,
+    options: &JsonEncodeOptions,
+    level: usize,
+) -> Result<(), String> {
+    if is_empty {
         out.push_str("[]");
         return Ok(());
     }
     out.push('[');
-    for (i, item) in items.iter().enumerate() {
+    for (i, item) in iter.enumerate() {
         if i > 0 {
             out.push(',');
         }
@@ -8947,28 +9351,19 @@ fn write_json_list(
     Ok(())
 }
 
-fn write_json_object(
+fn write_json_object_iter<'a>(
     out: &mut String,
-    pairs: &[(String, PhpValue)],
+    iter: impl Iterator<Item = (std::borrow::Cow<'a, str>, &'a PhpValue)>,
+    is_empty: bool,
     options: &JsonEncodeOptions,
     level: usize,
 ) -> Result<(), String> {
-    enter_json_depth(level, options)?;
-    write_json_object_body(out, pairs, options, level)
-}
-
-fn write_json_object_body(
-    out: &mut String,
-    pairs: &[(String, PhpValue)],
-    options: &JsonEncodeOptions,
-    level: usize,
-) -> Result<(), String> {
-    if pairs.is_empty() {
+    if is_empty {
         out.push_str("{}");
         return Ok(());
     }
     out.push('{');
-    for (i, (key, value)) in pairs.iter().enumerate() {
+    for (i, (key, value)) in iter.enumerate() {
         if i > 0 {
             out.push(',');
         }
@@ -8976,7 +9371,7 @@ fn write_json_object_body(
             out.push('\n');
             push_json_indent(out, level + 1);
         }
-        write_json_string(out, key, options);
+        write_json_string(out, &key, options);
         out.push(':');
         if options.pretty {
             out.push(' ');
@@ -9005,25 +9400,50 @@ fn write_json_string(out: &mut String, raw: &str, options: &JsonEncodeOptions) {
         }
     }
     out.push('"');
-    for ch in raw.chars() {
-        match ch {
-            '\\' => out.push_str("\\\\"),
-            '"' if options.html => out.push_str("\\u0022"),
-            '"' => out.push_str("\\\""),
-            '\n' => out.push_str("\\n"),
-            '\r' => out.push_str("\\r"),
-            '\t' => out.push_str("\\t"),
-            '\u{0008}' => out.push_str("\\b"),
-            '\u{000c}' => out.push_str("\\f"),
-            '<' if options.html => out.push_str("\\u003C"),
-            '>' if options.html => out.push_str("\\u003E"),
-            '&' if options.html => out.push_str("\\u0026"),
-            '\'' if options.html => out.push_str("\\u0027"),
-            c if (c as u32) < 0x20 => {
-                out.push_str(&format!("\\u{:04X}", c as u32));
+    let bytes = raw.as_bytes();
+    let mut last = 0;
+    let html = options.html;
+    for (i, &b) in bytes.iter().enumerate() {
+        let esc = match b {
+            b'\\' => "\\\\",
+            b'"' => if html { "\\u0022" } else { "\\\"" },
+            b'\n' => "\\n",
+            b'\r' => "\\r",
+            b'\t' => "\\t",
+            0x08 => "\\b",
+            0x0c => "\\f",
+            b'<' if html => "\\u003C",
+            b'>' if html => "\\u003E",
+            b'&' if html => "\\u0026",
+            b'\'' if html => "\\u0027",
+            0x00..=0x1f => {
+                if i > last {
+                    out.push_str(&raw[last..i]);
+                }
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                let u_seq = [
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    HEX[(b >> 4) as usize],
+                    HEX[(b & 0x0f) as usize],
+                ];
+                // SAFETY: u_seq is pure ASCII.
+                out.push_str(unsafe { std::str::from_utf8_unchecked(&u_seq) });
+                last = i + 1;
+                continue;
             }
-            c => out.push(c),
+            _ => continue,
+        };
+        if i > last {
+            out.push_str(&raw[last..i]);
         }
+        out.push_str(esc);
+        last = i + 1;
+    }
+    if last < bytes.len() {
+        out.push_str(&raw[last..]);
     }
     out.push('"');
 }
@@ -10889,5 +11309,24 @@ mod tests {
         let err = write_json_text(&PhpValue::float(f64::NAN), &JsonEncodeOptions::default(), 0)
             .expect_err("nan");
         assert!(err.contains("non-finite"), "{err}");
+    }
+
+    #[test]
+    fn test_json_encode_zero_clone_paths() {
+        let mut map = IndexMap::new();
+        map.insert("id".to_string(), PhpValue::Int(-42));
+        map.insert("zero".to_string(), PhpValue::Int(0));
+        map.insert("ratio".to_string(), PhpValue::float(2.0));
+        map.insert("items".to_string(), PhpValue::list(vec![PhpValue::string("a\nb\x07"), PhpValue::Bool(true)]));
+        let dict = PhpValue::dict_from_map(map);
+
+        let mut opts = JsonEncodeOptions::default();
+        opts.preserve_zero_fraction = true;
+        let out = write_json_text(&dict, &opts, 0).expect("encode");
+        assert_eq!(out, r#"{"id":-42,"zero":0,"ratio":2.0,"items":["a\nb\u0007",true]}"#);
+
+        opts.html = true;
+        let html_out = write_json_text(&PhpValue::string("<a&'b\">"), &opts, 0).expect("html encode");
+        assert_eq!(html_out, r#""\u003Ca\u0026\u0027b\u0022\u003E""#);
     }
 }

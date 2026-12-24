@@ -874,6 +874,119 @@ pub fn execute_isolated_request(
     }
 }
 
+/// Lightweight HTTP response returned by [`execute_http_request`] without `FrozenValue` round-trips.
+pub struct FastHttpResponse {
+    pub is_success: bool,
+    pub status_code: u16,
+    pub headers: Vec<(String, String)>,
+    pub body: String,
+    pub error: Option<String>,
+}
+
+/// Execute a precompiled HTTP request directly on the worker thread with panic containment,
+/// zero `WorkerRequest`/`FrozenValue` allocations, and lazy request superglobals.
+pub fn execute_http_request(
+    state: &EngineState,
+    raw: &crate::vm::facade::FastHttpRequest<'_>,
+    worker_id: usize,
+) -> FastHttpResponse {
+    let run_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+        let telemetry_on = crate::telemetry::is_telemetry_enabled();
+        let start = if telemetry_on { Some(Instant::now()) } else { None };
+
+        let mut vm = acquire_worker_vm(state);
+        crate::vm::facade::init_fast_http_context(raw);
+
+        let run_res = if telemetry_on {
+            let fiber = Fiber::new(format!("worker_{}_http", worker_id));
+            let guard = enter_fiber(fiber);
+            let res = vm.run();
+            match &res {
+                Ok(val) => {
+                    guard.finish(val.clone());
+                }
+                Err(err) => {
+                    guard.fail(err.to_string());
+                }
+            }
+            res
+        } else {
+            vm.run()
+        };
+
+        let (status_code, headers) = extract_response_metadata(&run_res);
+        let body = if let Ok(PhpValue::Object(ref o)) = run_res {
+            let b = o.borrow();
+            if b.class_name == "Response" {
+                b.get_property("content")
+                    .map(|v| v.to_php_string())
+                    .unwrap_or_default()
+            } else {
+                let out = vm.output();
+                if !out.is_empty() {
+                    out.to_string()
+                } else {
+                    PhpValue::Object(o.clone()).to_php_string()
+                }
+            }
+        } else {
+            let out = vm.output();
+            if !out.is_empty() {
+                out.to_string()
+            } else if let Ok(ref val) = run_res {
+                if *val != PhpValue::Null {
+                    val.to_php_string()
+                } else {
+                    String::new()
+                }
+            } else {
+                String::new()
+            }
+        };
+
+        let _ = vm.finish_request();
+        release_worker_vm(vm);
+
+        if let Some(s) = start {
+            crate::telemetry::histogram("rhp.request.duration_ms", s.elapsed().as_secs_f64() * 1000.0);
+            crate::telemetry::counter("rhp.request.total", 1.0);
+            if run_res.is_ok() {
+                crate::telemetry::counter("rhp.request.success", 1.0);
+            } else {
+                crate::telemetry::counter("rhp.request.error", 1.0);
+            }
+        }
+
+        match run_res {
+            Ok(_) => FastHttpResponse {
+                is_success: true,
+                status_code,
+                headers,
+                body,
+                error: None,
+            },
+            Err(e) => FastHttpResponse {
+                is_success: false,
+                status_code: 500,
+                headers: vec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
+                body: String::new(),
+                error: Some(e.to_string()),
+            },
+        }
+    }));
+
+    match run_outcome {
+        Ok(resp) => resp,
+        Err(panic_payload) => FastHttpResponse {
+            is_success: false,
+            status_code: 500,
+            headers: vec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
+            body: String::new(),
+            error: Some(extract_panic_message(&panic_payload)),
+        },
+    }
+}
+
 fn execute_isolated_request_inner(
     state: &EngineState,
     request: &WorkerRequest,
@@ -1208,6 +1321,7 @@ fn inject_request_globals(vm: &mut VM, request: &WorkerRequest) {
 /// Setup Request, Cookie, and Session facade context for the incoming request.
 /// All request values are converted to string values by default!
 fn setup_request_context(request: &WorkerRequest) {
+    crate::vm::facade::deactivate_fast_http_context();
     let mut req_params = IndexMap::new();
     for (k, v) in &request.get_params {
         req_params.insert(k.clone(), PhpValue::string(v.to_php_value().to_php_string()));
@@ -1832,5 +1946,51 @@ if ($path == "/json") {
         let resp2 = execute_isolated_request(&state, &req2, 0);
         assert_eq!(resp2.status, WorkerResponseStatus::Success);
         assert_eq!(resp2.output(), "hello:/world");
+    }
+
+    #[test]
+    fn test_fast_http_request_lazy_context() {
+        let src = r#"
+$path = Request::server("PATH_INFO") ?? "/";
+if ($path == "/json") {
+    print("{\"ok\":true}");
+} else {
+    $q = Request::query("queries") ?? "0";
+    $m = Request::method();
+    $h = Request::header("X-Test") ?? "";
+    $c = Cookie::get("sid") ?? "";
+    print(string($m) + ":" + string($q) + ":" + string($h) + ":" + string($c));
+}
+"#;
+        let state = ParentProcess::boot(src).expect("boot should succeed");
+
+        let fast1 = crate::vm::facade::FastHttpRequest {
+            method: "GET",
+            full_uri: "/json",
+            path: "/json",
+            query_str: "",
+            host: "127.0.0.1",
+            port_str: "8080",
+            headers: &[],
+            body: b"",
+        };
+        let r1 = execute_http_request(&state, &fast1, 0);
+        assert!(r1.is_success);
+        assert_eq!(r1.body, "{\"ok\":true}");
+
+        let hdrs = [("X-Test", "abc"), ("Cookie", "sid=xyz42")];
+        let fast2 = crate::vm::facade::FastHttpRequest {
+            method: "POST",
+            full_uri: "/db?queries=20",
+            path: "/db",
+            query_str: "queries=20",
+            host: "127.0.0.1",
+            port_str: "8080",
+            headers: &hdrs,
+            body: b"",
+        };
+        let r2 = execute_http_request(&state, &fast2, 0);
+        assert!(r2.is_success);
+        assert_eq!(r2.body, "POST:20:abc:xyz42");
     }
 }
