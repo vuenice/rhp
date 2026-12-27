@@ -1530,19 +1530,53 @@ fn start_server(script_path: &str, host: &str, port: u16, mode: Option<RunMode>)
         return;
     }
 
-    // Fallback for platforms without SO_REUSEPORT
-    let rt = match tokio::runtime::Builder::new_multi_thread()
-        .worker_threads(workers)
+    // Fallback for platforms without SO_REUSEPORT: accept on a single runtime and
+    // dispatch accepted streams round-robin to per-worker LocalSet threads.
+    let mut worker_txs = Vec::with_capacity(workers);
+    let mut handles = Vec::with_capacity(workers);
+    for worker_id in 0..workers {
+        let (tx, mut rx) = tokio::sync::mpsc::unbounded_channel::<tokio::net::TcpStream>();
+        worker_txs.push(tx);
+        let script = std::sync::Arc::clone(&script_arc);
+        let host_ref = std::sync::Arc::clone(&host_arc);
+        let provider = state_provider.clone();
+        let static_idx = std::sync::Arc::clone(&static_files);
+        let handle = std::thread::Builder::new()
+            .name(format!("rhp-worker-{}", worker_id))
+            .spawn(move || {
+                let rt = tokio::runtime::Builder::new_current_thread()
+                    .enable_all()
+                    .build()
+                    .expect("Failed to build worker Tokio current_thread runtime");
+                let local = tokio::task::LocalSet::new();
+                local.block_on(&rt, async move {
+                    while let Some(stream) = rx.recv().await {
+                        let s = std::sync::Arc::clone(&script);
+                        let h = std::sync::Arc::clone(&host_ref);
+                        let p = provider.clone();
+                        let st = std::sync::Arc::clone(&static_idx);
+                        tokio::task::spawn_local(async move {
+                            serve_http_connection_async(stream, s, h, port, p, st, worker_id).await;
+                        });
+                    }
+                });
+            });
+        if let Ok(h) = handle {
+            handles.push(h);
+        }
+    }
+
+    let rt = match tokio::runtime::Builder::new_current_thread()
         .enable_all()
         .build()
     {
         Ok(r) => r,
         Err(e) => {
-            eprintln!("Error initializing multi-threaded runtime: {}", e);
+            eprintln!("Error initializing accept runtime: {}", e);
             process::exit(1);
         }
     };
-    let next_worker_id = std::sync::Arc::new(std::sync::atomic::AtomicUsize::new(0));
+    let mut next_worker_id = 0usize;
 
     rt.block_on(async move {
         let listener = match tokio::net::TcpListener::bind(&addr).await {
@@ -1559,16 +1593,9 @@ fn start_server(script_path: &str, host: &str, port: u16, mode: Option<RunMode>)
                 Err(_) => continue,
             };
             let _ = stream.set_nodelay(true);
-
-            let script = std::sync::Arc::clone(&script_arc);
-            let host_ref = std::sync::Arc::clone(&host_arc);
-            let provider = state_provider.clone();
-            let static_idx = std::sync::Arc::clone(&static_files);
-            let worker_id = next_worker_id.fetch_add(1, std::sync::atomic::Ordering::Relaxed) % workers;
-
-            tokio::spawn(async move {
-                serve_http_connection_async(stream, script, host_ref, port, provider, static_idx, worker_id).await;
-            });
+            let idx = next_worker_id % worker_txs.len();
+            next_worker_id = next_worker_id.wrapping_add(1);
+            let _ = worker_txs[idx].send(stream);
         }
     });
 }
@@ -2170,7 +2197,7 @@ async fn serve_http_connection_async(
         };
 
         let state = state_provider.get_state();
-        let resp = rhp::execute_http_request(&state, &fast_req, worker_id);
+        let resp = rhp::execute_http_request_async(state, &fast_req, worker_id).await;
 
         resp_buf.clear();
         if resp.is_success {

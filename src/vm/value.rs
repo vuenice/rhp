@@ -683,12 +683,30 @@ pub struct VmFuture {
     pub value: Option<PhpValue>,
     pub error: Option<String>,
     pub(crate) receiver: Option<Arc<Mutex<std::sync::mpsc::Receiver<Result<FrozenValue, String>>>>>,
+    /// Optional Tokio Notify woken when the background sender pushes a result into `receiver`.
+    pub(crate) notify: Option<Arc<tokio::sync::Notify>>,
     /// Set by `cancel()`. Later `wait()` returns the cancellation error.
     pub cancelled: bool,
     /// Closure for `Future::defer`. The engine runs it on `wait()` or at shutdown.
     pub lazy: Option<VmClosure>,
     /// Present when this handle is a `timeout()` wrapper around `inner`.
     pub timeout: Option<FutureTimeout>,
+}
+
+/// Sender half for a [`VmFuture`] that wakes both blocking `mpsc` waiters and
+/// non-blocking `corosensei` fibers via `tokio::sync::Notify`.
+#[derive(Clone)]
+pub struct FutureSender {
+    tx: std::sync::mpsc::Sender<Result<FrozenValue, String>>,
+    notify: Arc<tokio::sync::Notify>,
+}
+
+impl FutureSender {
+    /// Send the resolved or rejected result and wake any awaiting fiber.
+    pub fn send(self, res: Result<FrozenValue, String>) {
+        let _ = self.tx.send(res);
+        self.notify.notify_waiters();
+    }
 }
 
 impl VmFuture {
@@ -698,6 +716,7 @@ impl VmFuture {
             value: Some(val),
             error: None,
             receiver: None,
+            notify: None,
             cancelled: false,
             lazy: None,
             timeout: None,
@@ -710,6 +729,7 @@ impl VmFuture {
             value: None,
             error: Some(err.into()),
             receiver: None,
+            notify: None,
             cancelled: false,
             lazy: None,
             timeout: None,
@@ -722,10 +742,29 @@ impl VmFuture {
             value: None,
             error: None,
             receiver: Some(Arc::new(Mutex::new(receiver))),
+            notify: None,
             cancelled: false,
             lazy: None,
             timeout: None,
         }
+    }
+
+    /// Create a pending [`VmFuture`] paired with a [`FutureSender`] that supports
+    /// non-blocking suspension inside `corosensei` fibers.
+    pub fn pending_channel() -> (Self, FutureSender) {
+        let (tx, rx) = std::sync::mpsc::channel();
+        let notify = Arc::new(tokio::sync::Notify::new());
+        let fut = Self {
+            is_completed: false,
+            value: None,
+            error: None,
+            receiver: Some(Arc::new(Mutex::new(rx))),
+            notify: Some(Arc::clone(&notify)),
+            cancelled: false,
+            lazy: None,
+            timeout: None,
+        };
+        (fut, FutureSender { tx, notify })
     }
 
     /// Lazy future. The closure runs on the calling fiber when `wait()` is used.
@@ -735,6 +774,7 @@ impl VmFuture {
             value: None,
             error: None,
             receiver: None,
+            notify: None,
             cancelled: false,
             lazy: Some(closure),
             timeout: None,
@@ -748,6 +788,7 @@ impl VmFuture {
             value: None,
             error: None,
             receiver: None,
+            notify: None,
             cancelled: false,
             lazy: None,
             timeout: Some(FutureTimeout {

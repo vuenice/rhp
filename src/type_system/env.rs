@@ -920,7 +920,7 @@ pub fn resolve_facade_static_call(
         "ADB" => match method {
             "table" => Ok(RhpType::Class("ADBQuery".to_string())),
             "find" => Ok(RhpType::Future(Box::new(RhpType::Class("ModelRecord".to_string())))),
-            "select" | "query" => Ok(RhpType::Future(Box::new(RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Mixed)))))),
+            "select" | "selectBatch" | "query" => Ok(RhpType::Future(Box::new(RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Mixed)))))),
             "insert" | "update" | "delete" => Ok(RhpType::Future(Box::new(RhpType::Int))),
             _ => Ok(RhpType::Future(Box::new(RhpType::Mixed))),
         },

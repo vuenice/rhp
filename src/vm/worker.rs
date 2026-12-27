@@ -855,6 +855,8 @@ pub fn execute_isolated_request(
     match run_outcome {
         Ok(resp) => resp,
         Err(panic_payload) => {
+            crate::vm::facade::clear_request_context();
+            crate::pkg::opaque_handle::clear_request_handles();
             let panic_msg = extract_panic_message(&panic_payload);
             crate::telemetry::counter("rhp.request.total", 1.0);
             crate::telemetry::counter("rhp.request.error", 1.0);
@@ -891,98 +893,172 @@ pub fn execute_http_request(
     worker_id: usize,
 ) -> FastHttpResponse {
     let run_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
-        let telemetry_on = crate::telemetry::is_telemetry_enabled();
-        let start = if telemetry_on { Some(Instant::now()) } else { None };
-
-        let mut vm = acquire_worker_vm(state);
         crate::vm::facade::init_fast_http_context(raw);
-
-        let run_res = if telemetry_on {
-            let fiber = Fiber::new(format!("worker_{}_http", worker_id));
-            let guard = enter_fiber(fiber);
-            let res = vm.run();
-            match &res {
-                Ok(val) => {
-                    guard.finish(val.clone());
-                }
-                Err(err) => {
-                    guard.fail(err.to_string());
-                }
-            }
-            res
-        } else {
-            vm.run()
-        };
-
-        let (status_code, headers) = extract_response_metadata(&run_res);
-        let body = if let Ok(PhpValue::Object(ref o)) = run_res {
-            let b = o.borrow();
-            if b.class_name == "Response" {
-                b.get_property("content")
-                    .map(|v| v.to_php_string())
-                    .unwrap_or_default()
-            } else {
-                let out = vm.output();
-                if !out.is_empty() {
-                    out.to_string()
-                } else {
-                    PhpValue::Object(o.clone()).to_php_string()
-                }
-            }
-        } else {
-            let out = vm.output();
-            if !out.is_empty() {
-                out.to_string()
-            } else if let Ok(ref val) = run_res {
-                if *val != PhpValue::Null {
-                    val.to_php_string()
-                } else {
-                    String::new()
-                }
-            } else {
-                String::new()
-            }
-        };
-
-        let _ = vm.finish_request();
-        release_worker_vm(vm);
-
-        if let Some(s) = start {
-            crate::telemetry::histogram("rhp.request.duration_ms", s.elapsed().as_secs_f64() * 1000.0);
-            crate::telemetry::counter("rhp.request.total", 1.0);
-            if run_res.is_ok() {
-                crate::telemetry::counter("rhp.request.success", 1.0);
-            } else {
-                crate::telemetry::counter("rhp.request.error", 1.0);
-            }
-        }
-
-        match run_res {
-            Ok(_) => FastHttpResponse {
-                is_success: true,
-                status_code,
-                headers,
-                body,
-                error: None,
-            },
-            Err(e) => FastHttpResponse {
-                is_success: false,
-                status_code: 500,
-                headers: vec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
-                body: String::new(),
-                error: Some(e.to_string()),
-            },
-        }
+        execute_http_request_body(state, worker_id)
     }));
 
     match run_outcome {
         Ok(resp) => resp,
-        Err(panic_payload) => FastHttpResponse {
+        Err(panic_payload) => {
+            crate::vm::facade::clear_request_context();
+            crate::pkg::opaque_handle::clear_request_handles();
+            FastHttpResponse {
+                is_success: false,
+                status_code: 500,
+                headers: vec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
+                body: String::new(),
+                error: Some(extract_panic_message(&panic_payload)),
+            }
+        }
+    }
+}
+
+/// Execute a precompiled HTTP request inside a `corosensei` stackful fiber on the
+/// worker's Tokio `LocalSet`, suspending cleanly whenever `await` / `Future::*`
+/// waits on `ADB::*`, `AFile::*`, `AHTTP::*`, or `Future::sleep`.
+pub async fn execute_http_request_async(
+    state: Arc<EngineState>,
+    raw: &crate::vm::facade::FastHttpRequest<'_>,
+    worker_id: usize,
+) -> FastHttpResponse {
+    use corosensei::{Coroutine, CoroutineResult};
+
+    let mut ctx = crate::vm::facade::FiberRequestContext::new();
+    {
+        struct SwapGuard<'a>(&'a mut crate::vm::facade::FiberRequestContext);
+        impl Drop for SwapGuard<'_> {
+            fn drop(&mut self) {
+                crate::vm::facade::swap_fiber_request_context(self.0);
+            }
+        }
+        crate::vm::facade::swap_fiber_request_context(&mut ctx);
+        let _guard = SwapGuard(&mut ctx);
+        crate::vm::facade::init_fast_http_context(raw);
+    }
+
+    let stack = acquire_worker_stack();
+    let mut coroutine = Coroutine::with_stack(
+        stack,
+        move |yielder: &crate::vm::fiber::HttpFiberYielder, _initial| {
+            let _yielder_guard = crate::vm::fiber::CoroYielderGuard::enter(yielder);
+            let run_outcome = std::panic::catch_unwind(std::panic::AssertUnwindSafe(|| {
+                execute_http_request_body(&state, worker_id)
+            }));
+            match run_outcome {
+                Ok(resp) => resp,
+                Err(panic_payload) => FastHttpResponse {
+                    is_success: false,
+                    status_code: 500,
+                    headers: vec![(
+                        "Content-Type".to_string(),
+                        "text/html; charset=utf-8".to_string(),
+                    )],
+                    body: String::new(),
+                    error: Some(extract_panic_message(&panic_payload)),
+                },
+            }
+        },
+    );
+
+    let mut resume_val: crate::vm::fiber::FiberResumeValue = Box::new(());
+    loop {
+        crate::vm::facade::swap_fiber_request_context(&mut ctx);
+        let step = coroutine.resume(resume_val);
+        crate::vm::facade::swap_fiber_request_context(&mut ctx);
+
+        match step {
+            CoroutineResult::Yield(fut) => {
+                resume_val = fut.await;
+            }
+            CoroutineResult::Return(resp) => {
+                let stack = coroutine.into_stack();
+                release_worker_stack(stack);
+                return resp;
+            }
+        }
+    }
+}
+
+fn execute_http_request_body(state: &EngineState, worker_id: usize) -> FastHttpResponse {
+    let telemetry_on = crate::telemetry::is_telemetry_enabled();
+    let start = if telemetry_on { Some(Instant::now()) } else { None };
+
+    let mut vm = acquire_worker_vm(state);
+
+    let run_res = if telemetry_on {
+        let fiber = Fiber::new(format!("worker_{}_http", worker_id));
+        let guard = enter_fiber(fiber);
+        let res = vm.run();
+        match &res {
+            Ok(val) => {
+                guard.finish(val.clone());
+            }
+            Err(err) => {
+                guard.fail(err.to_string());
+            }
+        }
+        res
+    } else {
+        vm.run()
+    };
+
+    let (status_code, headers) = extract_response_metadata(&run_res);
+    let body = if let Ok(PhpValue::Object(ref o)) = run_res {
+        let b = o.borrow();
+        if b.class_name == "Response" {
+            b.get_property("content")
+                .map(|v| v.to_php_string())
+                .unwrap_or_default()
+        } else {
+            let out = vm.output();
+            if !out.is_empty() {
+                out.to_string()
+            } else {
+                PhpValue::Object(o.clone()).to_php_string()
+            }
+        }
+    } else {
+        let out = vm.output();
+        if !out.is_empty() {
+            out.to_string()
+        } else if let Ok(ref val) = run_res {
+            if *val != PhpValue::Null {
+                val.to_php_string()
+            } else {
+                String::new()
+            }
+        } else {
+            String::new()
+        }
+    };
+
+    let _ = vm.finish_request();
+    release_worker_vm(vm);
+
+    if let Some(s) = start {
+        crate::telemetry::histogram("rhp.request.duration_ms", s.elapsed().as_secs_f64() * 1000.0);
+        crate::telemetry::counter("rhp.request.total", 1.0);
+        if run_res.is_ok() {
+            crate::telemetry::counter("rhp.request.success", 1.0);
+        } else {
+            crate::telemetry::counter("rhp.request.error", 1.0);
+        }
+    }
+
+    match run_res {
+        Ok(_) => FastHttpResponse {
+            is_success: true,
+            status_code,
+            headers,
+            body,
+            error: None,
+        },
+        Err(e) => FastHttpResponse {
             is_success: false,
             status_code: 500,
             headers: vec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
             body: String::new(),
-            error: Some(extract_panic_message(&panic_payload)),
+            error: Some(e.to_string()),
         },
     }
 }
@@ -1154,20 +1230,57 @@ fn execute_isolated_request_inner(
     }
 }
 
+const MAX_CACHED_WORKER_VMS: usize = 256;
+const MAX_CACHED_FIBER_STACKS: usize = 256;
+#[cfg(debug_assertions)]
+const FIBER_STACK_SIZE_BYTES: usize = 2 * 1024 * 1024;
+#[cfg(not(debug_assertions))]
+const FIBER_STACK_SIZE_BYTES: usize = 512 * 1024;
+
 thread_local! {
-    static WORKER_VM_CACHE: std::cell::RefCell<Option<VM>> = const { std::cell::RefCell::new(None) };
+    static WORKER_VM_POOL: std::cell::RefCell<Vec<VM>> = const { std::cell::RefCell::new(Vec::new()) };
+    static WORKER_STACK_POOL: std::cell::RefCell<Vec<corosensei::stack::DefaultStack>> =
+        const { std::cell::RefCell::new(Vec::new()) };
+}
+
+/// Acquire a pooled `corosensei` fiber stack for this worker thread.
+#[inline]
+fn acquire_worker_stack() -> corosensei::stack::DefaultStack {
+    if let Some(stack) = WORKER_STACK_POOL.with(|cell| cell.borrow_mut().pop()) {
+        return stack;
+    }
+    corosensei::stack::DefaultStack::new(FIBER_STACK_SIZE_BYTES)
+        .unwrap_or_else(|_| corosensei::stack::DefaultStack::default())
+}
+
+/// Return a `corosensei` fiber stack to the per-worker pool.
+#[inline]
+fn release_worker_stack(stack: corosensei::stack::DefaultStack) {
+    WORKER_STACK_POOL.with(|cell| {
+        let mut pool = cell.borrow_mut();
+        if pool.len() < MAX_CACHED_FIBER_STACKS {
+            pool.push(stack);
+        }
+    });
 }
 
 /// Acquire a thread-local persistent [`VM`] matching `state.module` and `state.jit_enabled`,
 /// or construct a new one if none is cached or the module/JIT config changed.
 #[inline]
 fn acquire_worker_vm(state: &EngineState) -> VM {
-    let cached = WORKER_VM_CACHE.with(|cell| cell.borrow_mut().take());
-    if let Some(mut vm) = cached {
-        if Arc::ptr_eq(vm.module_arc(), &state.module) && vm.is_jit_enabled() == state.jit_enabled {
-            state.rehydrate_into(&mut vm);
-            return vm;
+    let cached = WORKER_VM_POOL.with(|cell| {
+        let mut pool = cell.borrow_mut();
+        if let Some(pos) = pool.iter().rposition(|vm| {
+            Arc::ptr_eq(vm.module_arc(), &state.module) && vm.is_jit_enabled() == state.jit_enabled
+        }) {
+            Some(pool.swap_remove(pos))
+        } else {
+            None
         }
+    });
+    if let Some(mut vm) = cached {
+        state.rehydrate_into(&mut vm);
+        return vm;
     }
     state.create_worker_vm()
 }
@@ -1177,8 +1290,11 @@ fn acquire_worker_vm(state: &EngineState) -> VM {
 #[inline]
 fn release_worker_vm(mut vm: VM) {
     vm.reset_for_request();
-    WORKER_VM_CACHE.with(|cell| {
-        *cell.borrow_mut() = Some(vm);
+    WORKER_VM_POOL.with(|cell| {
+        let mut pool = cell.borrow_mut();
+        if pool.len() < MAX_CACHED_WORKER_VMS {
+            pool.push(vm);
+        }
     });
 }
 
@@ -1992,5 +2108,132 @@ if ($path == "/json") {
         let r2 = execute_http_request(&state, &fast2, 0);
         assert!(r2.is_success);
         assert_eq!(r2.body, "POST:20:abc:xyz42");
+    }
+
+    #[test]
+    fn test_fiber_http_request_multiplexing_and_isolation() {
+        let src = r#"
+$before = Request::query("id") ?? "missing";
+Future::sleep(60)->wait();
+$after = Request::query("id") ?? "missing";
+$hdr = Request::header("X-Req-Id") ?? "none";
+Response::header("X-Out-Id", string($before));
+print(string($before) + ":" + string($after) + ":" + string($hdr));
+"#;
+        let state = ParentProcess::boot(src).expect("boot should succeed");
+
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build current_thread runtime");
+        let local = tokio::task::LocalSet::new();
+
+        let started = std::time::Instant::now();
+        let results: Vec<(usize, FastHttpResponse)> = local.block_on(&rt, async move {
+            let mut handles = Vec::with_capacity(20);
+            for i in 0..20usize {
+                let st = Arc::clone(&state);
+                handles.push(tokio::task::spawn_local(async move {
+                    let id_str = i.to_string();
+                    let query = format!("id={}", i);
+                    let uri = format!("/test?id={}", i);
+                    let hdrs = [("X-Req-Id", id_str.as_str())];
+                    let req = crate::vm::facade::FastHttpRequest {
+                        method: "GET",
+                        full_uri: &uri,
+                        path: "/test",
+                        query_str: &query,
+                        host: "127.0.0.1",
+                        port_str: "8080",
+                        headers: &hdrs,
+                        body: b"",
+                    };
+                    let resp = execute_http_request_async(st, &req, 0).await;
+                    (i, resp)
+                }));
+            }
+
+            let mut out = Vec::with_capacity(20);
+            for h in handles {
+                out.push(h.await.expect("fiber task panicked"));
+            }
+            out
+        });
+        let elapsed = started.elapsed();
+
+        // 20 * 60ms sequentially would be >= 1200ms; multiplexed on 1 thread it should be ~60ms.
+        assert!(
+            elapsed < std::time::Duration::from_millis(600),
+            "expected multiplexed fibers to complete in ~60ms, took {:?}",
+            elapsed
+        );
+
+        for (i, resp) in results {
+            assert!(resp.is_success, "request {} failed: {:?}", i, resp.error);
+            assert_eq!(resp.body, format!("{}:{}:{}", i, i, i));
+            let out_hdr = resp
+                .headers
+                .iter()
+                .find(|(k, _)| k.eq_ignore_ascii_case("x-out-id"))
+                .map(|(_, v)| v.as_str());
+            assert_eq!(out_hdr, Some(i.to_string().as_str()));
+        }
+    }
+
+    #[test]
+    fn test_finish_request_clears_request_scoped_handles() {
+        let state = ParentProcess::boot("1 + 1;").expect("boot should succeed");
+        let mut vm = state.create_worker_vm();
+
+        let handle = crate::pkg::opaque_handle::register_request("TestCursor", 42u64);
+
+        assert!(
+            crate::pkg::opaque_handle::get_request_handle::<u64>(handle).is_ok(),
+            "handle should exist before finish_request"
+        );
+
+        let _ = vm.finish_request();
+
+        assert!(
+            crate::pkg::opaque_handle::get_request_handle::<u64>(handle).is_err(),
+            "RequestScoped handle must be cleared after VM::finish_request"
+        );
+    }
+
+    #[test]
+    fn test_adb_select_batch_and_future_all_on_localset() {
+        let src = r#"
+if ((Request::server("PATH_INFO") ?? "/") == "/db") {
+    $batch = ADB::selectBatch([
+        ["SELECT 1", []],
+        ["SELECT 2", []],
+    ])->wait();
+    $f1 = ADB::select("SELECT 1", []);
+    $f2 = ADB::select("SELECT 2", []);
+    $all = Future::all([$f1, $f2]);
+    print(string(count($batch)) + ":" + string(count($all)));
+}
+"#;
+        let state = ParentProcess::boot(src).expect("boot should succeed");
+        let rt = tokio::runtime::Builder::new_current_thread()
+            .enable_all()
+            .build()
+            .expect("build current_thread runtime");
+        let local = tokio::task::LocalSet::new();
+        let resp = local.block_on(&rt, async {
+            let fast = crate::vm::facade::FastHttpRequest {
+                method: "GET",
+                full_uri: "/db?queries=2",
+                path: "/db",
+                query_str: "queries=2",
+                host: "127.0.0.1",
+                port_str: "8080",
+                headers: &[],
+                body: b"",
+            };
+            execute_http_request_async(state, &fast, 0).await
+        });
+        assert!(resp.is_success, "ADB request failed: {:?}", resp.error);
+        assert_eq!(resp.body, "2:2");
     }
 }

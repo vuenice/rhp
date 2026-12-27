@@ -5354,6 +5354,87 @@ impl VM {
         } else if fut.borrow().lazy.is_some() {
             self.settle_lazy_future(&fut, span)
         } else {
+            // Fast path: if already completed or cancelled, resolve without borrowing across yield.
+            let async_wait = {
+                let mut b = fut.borrow_mut();
+                if b.cancelled {
+                    let msg = b
+                        .error
+                        .clone()
+                        .unwrap_or_else(|| "Future cancelled".to_string());
+                    return Err(self.make_error(RuntimeErrorKind::Custom { message: msg }, span));
+                }
+                if b.poll_completion() && b.receiver.is_none() && b.timeout.is_none() {
+                    return match b.error.clone() {
+                        Some(message) => Err(self.make_error(RuntimeErrorKind::Custom { message }, span)),
+                        None => Ok(b.value.clone().unwrap_or(PhpValue::Null)),
+                    };
+                }
+                if crate::vm::fiber::has_active_coro_yielder() {
+                    if let (Some(rx_mutex), Some(notify)) = (b.receiver.clone(), b.notify.clone()) {
+                        Some((rx_mutex, notify))
+                    } else {
+                        None
+                    }
+                } else {
+                    None
+                }
+            };
+
+            if let Some((rx_mutex, notify)) = async_wait {
+                let wait_fut = async move {
+                    loop {
+                        let notified = notify.notified();
+                        if let Ok(rx) = rx_mutex.lock() {
+                            match rx.try_recv() {
+                                Ok(res) => return Ok(res),
+                                Err(std::sync::mpsc::TryRecvError::Disconnected) => {
+                                    return Ok(Err("Background future worker thread disconnected".to_string()));
+                                }
+                                Err(std::sync::mpsc::TryRecvError::Empty) => {}
+                            }
+                        }
+                        notified.await;
+                    }
+                };
+
+                let outcome: Result<Result<FrozenValue, String>, std::time::Duration> =
+                    if let Some(ms) = timeout_ms {
+                        let dur = std::time::Duration::from_millis(ms.max(0) as u64);
+                        crate::vm::fiber::fiber_await(async move {
+                            match tokio::time::timeout(dur, wait_fut).await {
+                                Ok(res) => res,
+                                Err(_) => Err(dur),
+                            }
+                        })
+                    } else {
+                        crate::vm::fiber::fiber_await(wait_fut)
+                    };
+
+                return match outcome {
+                    Ok(Ok(frozen)) => {
+                        let val = frozen.to_php_value();
+                        self.store_future_ok(&fut, val.clone());
+                        Ok(val)
+                    }
+                    Ok(Err(message)) => {
+                        let mut b = fut.borrow_mut();
+                        b.error = Some(message.clone());
+                        b.is_completed = true;
+                        b.value = None;
+                        b.receiver = None;
+                        b.notify = None;
+                        Err(self.make_error(RuntimeErrorKind::Custom { message }, span))
+                    }
+                    Err(dur) => Err(self.make_error(
+                        RuntimeErrorKind::Custom {
+                            message: format!("Future timed out after {:?}", dur),
+                        },
+                        span,
+                    )),
+                };
+            }
+
             let mut b = fut.borrow_mut();
             let res = if let Some(ms) = timeout_ms {
                 b.wait_timeout(std::time::Duration::from_millis(ms.max(0) as u64))
@@ -5719,16 +5800,7 @@ impl VM {
 
                     let mut out = Vec::with_capacity(handles.len());
                     for handle in handles {
-                        let mut b = handle.borrow_mut();
-                        match b.wait_result() {
-                            Ok(val) => out.push(val),
-                            Err(err) => {
-                                return Err(self.make_error(
-                                    RuntimeErrorKind::Custom { message: err },
-                                    span,
-                                ));
-                            }
-                        }
+                        out.push(self.wait_future_handle(handle, None, span)?);
                     }
                     return Ok(PhpValue::list(out));
                 }
@@ -5799,12 +5871,19 @@ impl VM {
                             PhpValue::Null,
                         )))));
                     }
-                    let (tx, rx) = std::sync::mpsc::channel();
-                    std::thread::spawn(move || {
-                        std::thread::sleep(std::time::Duration::from_millis(ms));
-                        let _ = tx.send(Ok(FrozenValue::Null));
-                    });
-                    return Ok(PhpValue::Future(Rc::new(RefCell::new(VmFuture::pending(rx)))));
+                    let (fut, sender) = VmFuture::pending_channel();
+                    if let Ok(handle) = tokio::runtime::Handle::try_current() {
+                        handle.spawn(async move {
+                            tokio::time::sleep(std::time::Duration::from_millis(ms)).await;
+                            sender.send(Ok(FrozenValue::Null));
+                        });
+                    } else {
+                        std::thread::spawn(move || {
+                            std::thread::sleep(std::time::Duration::from_millis(ms));
+                            sender.send(Ok(FrozenValue::Null));
+                        });
+                    }
+                    return Ok(PhpValue::Future(Rc::new(RefCell::new(fut))));
                 }
                 "value" => {
                     let val = args.first().cloned().unwrap_or(PhpValue::Null);

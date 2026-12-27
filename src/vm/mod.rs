@@ -98,7 +98,8 @@ pub use rust_loader::{
 };
 pub use value::{FutureState, PhpValue, SharedValue, StrictEq, VmClosure, VmFuture, VmObject, VmSharedObject};
 pub use worker::{
-    deserialize_response, execute_http_request, execute_isolated_request, serialize_response, FastHttpResponse,
+    deserialize_response, execute_http_request, execute_http_request_async,
+    execute_isolated_request, serialize_response, FastHttpResponse,
     WorkerError, WorkerHandle, WorkerModel, WorkerPayload, WorkerPool, WorkerPoolBuilder,
     WorkerPoolConfig, WorkerPoolStats, WorkerRequest, WorkerResponse, WorkerResponseStatus,
 };

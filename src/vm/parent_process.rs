@@ -24,6 +24,29 @@ use crate::vm::error::RuntimeError;
 use crate::vm::value::{PhpValue, VmObject};
 use crate::vm::ExecutionError;
 
+/// Drop guard that ensures `RequestScoped` opaque handles are cleared if a request panics.
+struct RequestHandleCleanupGuard {
+    active: bool,
+}
+
+impl RequestHandleCleanupGuard {
+    fn new() -> Self {
+        Self { active: true }
+    }
+
+    fn disarm(&mut self) {
+        self.active = false;
+    }
+}
+
+impl Drop for RequestHandleCleanupGuard {
+    fn drop(&mut self) {
+        if self.active {
+            crate::pkg::opaque_handle::clear_request_handles();
+        }
+    }
+}
+
 /// A thread-safe, immutable snapshot of a [`PhpValue`] stored in [`EngineState`].
 ///
 /// Contains zero raw thread-local reference counters (`Rc`), making `EngineState`
@@ -419,8 +442,19 @@ impl EngineState {
         vm.set_class_constants(self.rehydrate_class_constants());
         vm.set_globals(self.rehydrate_globals());
 
-        let result = vm.run()?;
-        Ok((vm, result))
+        let mut handle_guard = RequestHandleCleanupGuard::new();
+
+        match vm.run() {
+            Ok(result) => {
+                handle_guard.disarm();
+                Ok((vm, result))
+            }
+            Err(err) => {
+                let _ = vm.finish_request();
+                handle_guard.disarm();
+                Err(err.into())
+            }
+        }
     }
 
     /// Invoke an already-compiled function or static method directly on a fresh worker VM
@@ -430,9 +464,12 @@ impl EngineState {
         func_name: &str,
         args: Vec<PhpValue>,
     ) -> Result<PhpValue, RuntimeError> {
+        let mut handle_guard = RequestHandleCleanupGuard::new();
+
         let mut vm = self.create_worker_vm();
         let res = vm.invoke_function_by_name(func_name, args, Span::default());
         let _ = vm.finish_request();
+        handle_guard.disarm();
         res
     }
 

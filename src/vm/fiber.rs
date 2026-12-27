@@ -1022,3 +1022,101 @@ impl FiberScheduler {
         self.fibers.keys().cloned().collect()
     }
 }
+
+// ============================================================================
+// Corosensei Stackful Fiber <-> Tokio Async Suspension Bridge
+// ============================================================================
+
+/// Type-erased value returned to a resumed `corosensei` fiber after awaiting a future.
+pub type FiberResumeValue = Box<dyn std::any::Any>;
+
+/// Type-erased Tokio future yielded by a `corosensei` fiber to the `LocalSet` async driver.
+pub type PendingFiberFuture =
+    std::pin::Pin<Box<dyn std::future::Future<Output = FiberResumeValue> + 'static>>;
+
+/// Type alias for the `corosensei` yielder used by HTTP request fibers.
+pub type HttpFiberYielder = corosensei::Yielder<FiberResumeValue, PendingFiberFuture>;
+
+thread_local! {
+    static ACTIVE_CORO_YIELDER: RefCell<Option<*const HttpFiberYielder>> =
+        const { RefCell::new(None) };
+}
+
+/// RAII guard that binds the active `corosensei` yielder for the current OS thread
+/// while a request fiber is running, and restores the previous binding on drop.
+pub struct CoroYielderGuard {
+    prev: Option<*const HttpFiberYielder>,
+}
+
+impl CoroYielderGuard {
+    /// Install `yielder` as the active thread-local yielder until this guard drops.
+    pub fn enter(yielder: &HttpFiberYielder) -> Self {
+        let ptr: *const HttpFiberYielder = yielder;
+        let prev = ACTIVE_CORO_YIELDER.with(|cell| cell.borrow_mut().replace(ptr));
+        Self { prev }
+    }
+}
+
+impl Drop for CoroYielderGuard {
+    fn drop(&mut self) {
+        ACTIVE_CORO_YIELDER.with(|cell| {
+            *cell.borrow_mut() = self.prev;
+        });
+    }
+}
+
+/// Returns `true` if the current thread is executing inside a suspendable `corosensei` fiber.
+#[inline]
+pub fn has_active_coro_yielder() -> bool {
+    ACTIVE_CORO_YIELDER.with(|cell| cell.borrow().is_some())
+}
+
+/// If executing inside a `corosensei` fiber, suspend the fiber until `fut` resolves on the
+/// enclosing Tokio `LocalSet` and return `Ok(output)`. Otherwise return `Err(fut)` so the
+/// caller can run its synchronous fallback.
+pub fn try_fiber_await<F, T>(fut: F) -> Result<T, F>
+where
+    F: std::future::Future<Output = T> + 'static,
+    T: 'static,
+{
+    let yielder_ptr = ACTIVE_CORO_YIELDER.with(|cell| *cell.borrow());
+    let Some(ptr) = yielder_ptr else {
+        return Err(fut);
+    };
+
+    let boxed_fut: PendingFiberFuture = Box::pin(async move {
+        let out: T = fut.await;
+        Box::new(out) as FiberResumeValue
+    });
+
+    // Clear the active yielder while suspended so another fiber resuming on this thread
+    // can safely install its own yielder, then restore it upon resume.
+    ACTIVE_CORO_YIELDER.with(|cell| {
+        *cell.borrow_mut() = None;
+    });
+    // SAFETY: `ptr` points to the `Yielder` on the live `CoroYielderGuard` stack frame of this
+    // coroutine and remains valid until the coroutine returns or drops.
+    let resume_val = unsafe { (&*ptr).suspend(boxed_fut) };
+    ACTIVE_CORO_YIELDER.with(|cell| {
+        *cell.borrow_mut() = Some(ptr);
+    });
+
+    let typed = resume_val
+        .downcast::<T>()
+        .expect("corosensei fiber resumed with mismatched future output type");
+    Ok(*typed)
+}
+
+/// Suspend the current `corosensei` fiber to await `fut`, or block on the shared Tokio runtime
+/// when called outside a fiber (CLI / unit tests).
+pub fn fiber_await<F, T>(fut: F) -> T
+where
+    F: std::future::Future<Output = T> + 'static,
+    T: 'static,
+{
+    match try_fiber_await(fut) {
+        Ok(val) => val,
+        Err(fut) => crate::vm::facade::tokio_runtime().block_on(fut),
+    }
+}
+

@@ -100,7 +100,7 @@ pub use vm::{
     set_exit_hook,
     current_fiber_id, current_fiber_name, current_fiber_state, current_fiber_stats,
     deserialize_response, dispatch_blocking_native, dispatch_facade_call, enter_fiber, eval_expr, execute,
-    execute_http_request, execute_isolated_request, extract_array_elements, extract_blocking_functions, extract_dict_elements, extract_dict_map,
+    execute_http_request, execute_http_request_async, execute_isolated_request, extract_array_elements, extract_blocking_functions, extract_dict_elements, extract_dict_map,
     extract_map_elements, extract_pub_functions, extract_rust_functions, flatten_elements, get_fiber_local, get_recorded_logs,
     get_runtime_closure_macro, has_runtime_closure_macro, has_tier2_plugin, infer_facade_name, init_cookie_data,
     init_request_params, init_session_data, is_current_fiber, is_native_function_blocking,

@@ -122,6 +122,7 @@ async fn worker_event_loop(
     let mut active_fibers: HashMap<RequestId, FiberEntry> = HashMap::new();
     let mut requests_handled: u64 = 0;
     let max_requests = config.max_requests_per_worker;
+    let max_rss_bytes = config.max_worker_rss_bytes;
     let max_fibers = config.max_active_fibers;
 
     // Direct all Ws:: facade calls in this worker to the Master Reactor over IPC
@@ -130,15 +131,20 @@ async fn worker_event_loop(
     )));
 
     loop {
-        // Check shutdown flag and request cap (graceful recycling)
+        // Check shutdown flag, request cap, and RSS ceiling (graceful recycling)
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
-        if requests_handled >= max_requests {
-            eprintln!("[rhpm] worker {} reached max_requests ({}); recycling", worker_id, max_requests);
+        let rss_bytes = if max_rss_bytes > 0 && crate::telemetry::is_telemetry_enabled() {
+            current_worker_rss_bytes()
+        } else {
+            0
+        };
+        if let Some(reason) = should_recycle_worker(requests_handled, max_requests, rss_bytes, max_rss_bytes) {
+            eprintln!("[rhpm] worker {} recycling ({})", worker_id, reason);
             let _ = ipc_tx.send(IpcMessage::WorkerExit {
                 worker_id,
-                reason: "max_requests reached".to_string(),
+                reason: reason.to_string(),
             });
             break;
         }
@@ -370,3 +376,99 @@ pub fn fiber_yield_io(
         ResumeSignal::Cancelled(reason) => Err(reason),
     }
 }
+
+/// Read current process resident set size (RSS) in bytes.
+fn current_worker_rss_bytes() -> usize {
+    #[cfg(target_os = "linux")]
+    {
+        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
+            if let Some(rss_pages_str) = statm.split_whitespace().nth(1) {
+                if let Ok(pages) = rss_pages_str.parse::<usize>() {
+                    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
+                    let ps = if page_size > 0 { page_size as usize } else { 4096 };
+                    return pages.saturating_mul(ps);
+                }
+            }
+        }
+    }
+    0
+}
+
+/// Determine whether the worker should gracefully recycle due to request count or RSS limits.
+fn should_recycle_worker(
+    requests_handled: u64,
+    max_requests: u64,
+    rss_bytes: usize,
+    max_rss_bytes: usize,
+) -> Option<&'static str> {
+    if requests_handled >= max_requests {
+        return Some("max_requests reached");
+    }
+    if max_rss_bytes > 0 && rss_bytes >= max_rss_bytes {
+        return Some("max_worker_rss_bytes reached");
+    }
+    None
+}
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+    use crate::runtime::ipc::ipc_channel;
+
+    #[test]
+    fn test_should_recycle_worker_limits() {
+        assert_eq!(should_recycle_worker(0, 100, 1024, 4096), None);
+        assert_eq!(
+            should_recycle_worker(100, 100, 1024, 4096),
+            Some("max_requests reached")
+        );
+        assert_eq!(
+            should_recycle_worker(10, 100, 4096, 4096),
+            Some("max_worker_rss_bytes reached")
+        );
+        // max_rss_bytes == 0 disables RSS recycling
+        assert_eq!(should_recycle_worker(10, 100, usize::MAX, 0), None);
+    }
+
+    #[tokio::test]
+    async fn test_worker_event_loop_recycles_on_max_rss() {
+        let mut cfg = RuntimeConfig::default();
+        cfg.max_requests_per_worker = 10_000;
+        // Force immediate RSS recycling on Linux where /proc/self/statm > 0
+        cfg.max_worker_rss_bytes = 1;
+        let rss = current_worker_rss_bytes();
+        if rss == 0 {
+            // Non-Linux fallback where /proc/self/statm is unavailable
+            return;
+        }
+
+        let (master_tx, worker_rx) = ipc_channel();
+        let (worker_tx, mut master_rx) = ipc_channel();
+        let (flush_tx, _flush_rx) = tokio::sync::mpsc::unbounded_channel();
+        let log_buf = Arc::new(LogRingBuffer::new(7, 16, flush_tx));
+        let shutdown = Arc::new(AtomicBool::new(false));
+        let _keep_tx = master_tx;
+
+        let local = LocalSet::new();
+        local
+            .run_until(worker_event_loop(
+                7,
+                Arc::new(cfg),
+                worker_tx,
+                worker_rx,
+                log_buf,
+                shutdown,
+            ))
+            .await;
+
+        let msg = master_rx.recv().await.expect("expected WorkerExit");
+        match msg {
+            IpcMessage::WorkerExit { worker_id, reason } => {
+                assert_eq!(worker_id, 7);
+                assert_eq!(reason, "max_worker_rss_bytes reached");
+            }
+            other => panic!("unexpected message: {:?}", other),
+        }
+    }
+}
+

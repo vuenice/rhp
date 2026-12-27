@@ -43,6 +43,14 @@ pub fn tokio_runtime() -> &'static TokioRuntime {
     })
 }
 
+/// Return the current Tokio runtime handle if executing inside a worker runtime,
+/// otherwise fall back to the global [`tokio_runtime()`] handle.
+#[inline]
+pub fn active_tokio_handle() -> tokio::runtime::Handle {
+    tokio::runtime::Handle::try_current()
+        .unwrap_or_else(|_| tokio_runtime().handle().clone())
+}
+
 /// Handler closure for Tier 2 custom Rust plugins.
 pub type Tier2PluginHandler =
     Arc<dyn Fn(&str, &[PhpValue], Span) -> Result<PhpValue, RuntimeError> + Send + Sync>;
@@ -280,6 +288,67 @@ impl FastHttpMeta {
 
 thread_local! {
     static FAST_HTTP_META: RefCell<FastHttpMeta> = const { RefCell::new(FastHttpMeta::new()) };
+}
+
+/// Per-request thread-local state snapshot swapped in/out on `corosensei` fiber
+/// suspend/resume so concurrent fibers on one worker thread never clobber each other.
+pub struct FiberRequestContext {
+    request_params: IndexMap<String, PhpValue>,
+    request_type_formats: HashMap<String, String>,
+    request_headers: IndexMap<String, String>,
+    request_server: IndexMap<String, String>,
+    session_data: IndexMap<String, PhpValue>,
+    cookie_data: IndexMap<String, PhpValue>,
+    request_files: IndexMap<String, PhpValue>,
+    active_response: ActiveResponseState,
+    fast_http_meta: FastHttpMeta,
+    thread_dsn: Option<String>,
+    handle_registry: Option<Arc<crate::pkg::opaque_handle::OpaqueHandleRegistry>>,
+}
+
+impl FiberRequestContext {
+    /// Create a fresh, empty request context for a new fiber.
+    pub fn new() -> Self {
+        Self {
+            request_params: IndexMap::new(),
+            request_type_formats: HashMap::new(),
+            request_headers: IndexMap::new(),
+            request_server: IndexMap::new(),
+            session_data: IndexMap::new(),
+            cookie_data: IndexMap::new(),
+            request_files: IndexMap::new(),
+            active_response: ActiveResponseState {
+                status: 200,
+                headers: IndexMap::new(),
+                cookies: Vec::new(),
+                content: None,
+            },
+            fast_http_meta: FastHttpMeta::new(),
+            thread_dsn: None,
+            handle_registry: Some(Arc::new(crate::pkg::opaque_handle::OpaqueHandleRegistry::new())),
+        }
+    }
+}
+
+impl Default for FiberRequestContext {
+    fn default() -> Self {
+        Self::new()
+    }
+}
+
+/// Swap `ctx` with the current OS thread's request-scoped thread-locals in O(1).
+pub fn swap_fiber_request_context(ctx: &mut FiberRequestContext) {
+    REQUEST_PARAMS.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.request_params));
+    REQUEST_TYPE_FORMATS.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.request_type_formats));
+    REQUEST_HEADERS.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.request_headers));
+    REQUEST_SERVER.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.request_server));
+    SESSION_DATA.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.session_data));
+    COOKIE_DATA.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.cookie_data));
+    REQUEST_FILES.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.request_files));
+    ACTIVE_RESPONSE.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.active_response));
+    FAST_HTTP_META.with(|c| std::mem::swap(&mut *c.borrow_mut(), &mut ctx.fast_http_meta));
+    ctx.thread_dsn = crate::vm::db::swap_thread_dsn(ctx.thread_dsn.take());
+    ctx.handle_registry = crate::pkg::opaque_handle::swap_active_registry(ctx.handle_registry.take());
 }
 
 /// Initialize the fast-path HTTP request context without eagerly allocating maps or parsing query/cookies/body.
@@ -4810,14 +4879,14 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
 }
 
 fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
-    let rt = tokio_runtime();
+    let rt = active_tokio_handle();
     match method {
         "read" => {
             let path = get_arg_str(args, 0, "AFile::read")?;
             let enc = args.get(1).and_then(|v| if v.is_null() { None } else { Some(v.to_php_string()) });
             let invalid = args.get(2).map(|v| v.to_php_string()).unwrap_or_else(|| "strict".to_string());
             record_fiber_io_start(IoKind::FileRead { path: path.clone() });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::read(&path).await {
                     Ok(raw) => {
@@ -4829,27 +4898,27 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                     }
                     Err(err) => Err(format!("AFile::read failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "readBytes" => {
             let path = get_arg_str(args, 0, "AFile::readBytes")?;
             record_fiber_io_start(IoKind::FileRead { path: path.clone() });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::read(&path).await {
                     Ok(raw) => Ok(FrozenValue::Bytes(raw)),
                     Err(err) => Err(format!("AFile::readBytes failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "write" => {
@@ -4859,46 +4928,46 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 path: path.clone(),
                 bytes: content.len(),
             });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::write(&path, content).await {
                     Ok(_) => Ok(FrozenValue::Bool(true)),
                     Err(err) => Err(format!("AFile::write failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "exists" => {
             let path = get_arg_str(args, 0, "AFile::exists")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let exists = tokio::fs::try_exists(&path).await.unwrap_or(false);
-                let _ = tx.send(Ok(FrozenValue::Bool(exists)));
+                tx.send(Ok(FrozenValue::Bool(exists)));
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "delete" | "remove" => {
             let path = get_arg_str(args, 0, "AFile::delete")?;
             record_fiber_io_start(IoKind::FileDelete { path: path.clone() });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::remove_file(&path).await {
                     Ok(_) => Ok(FrozenValue::Bool(true)),
                     Err(err) => Err(format!("AFile::delete failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "copy" => {
@@ -4908,17 +4977,17 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 path: to.clone(),
                 bytes: 0,
             });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::copy(&from, &to).await {
                     Ok(_) => Ok(FrozenValue::Bool(true)),
                     Err(err) => Err(format!("AFile::copy failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "rename" | "move" => {
@@ -4928,23 +4997,23 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 path: to.clone(),
                 bytes: 0,
             });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::rename(&from, &to).await {
                     Ok(_) => Ok(FrozenValue::Bool(true)),
                     Err(err) => Err(format!("AFile::rename failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "append" => {
             let path = get_arg_str(args, 0, "AFile::append")?;
             let content = get_arg_str(args, 1, "AFile::append")?;
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 use tokio::io::AsyncWriteExt;
                 let append_res = async {
@@ -4961,54 +5030,54 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                     Ok(_) => Ok(FrozenValue::Bool(true)),
                     Err(err) => Err(format!("AFile::append failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "size" => {
             let path = get_arg_str(args, 0, "AFile::size")?;
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::metadata(&path).await {
                     Ok(meta) => Ok(FrozenValue::Int((meta.len() as i32) as i64)),
                     Err(err) => Err(format!("AFile::size failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "mimeType" => {
             let path = get_arg_str(args, 0, "AFile::mimeType")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match detect_mime_type_for_path(std::path::Path::new(&path)) {
                     Some(mime) => Ok(FrozenValue::String(mime.into())),
                     None => Ok(FrozenValue::Bool(false)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "guessExtension" => {
             let target = get_arg_str(args, 0, "AFile::guessExtension")?;
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match guess_extension(&target) {
                     Some(ext) => Ok(FrozenValue::String(ext.into())),
                     None => Ok(FrozenValue::Null),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "extension" => {
@@ -5018,16 +5087,16 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 .and_then(|e| e.to_str())
                 .unwrap_or("")
                 .to_string();
-            let (tx, rx) = std::sync::mpsc::channel();
-            let _ = tx.send(Ok(FrozenValue::String(ext.into())));
+            let (fut, tx) = VmFuture::pending_channel();
+            tx.send(Ok(FrozenValue::String(ext.into())));
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "type" => {
             let path = get_arg_str(args, 0, "AFile::type")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::symlink_metadata(&path).await {
                     Ok(meta) => {
@@ -5042,11 +5111,11 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                     }
                     Err(err) => Err(format!("AFile::type failed: {}", err)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "chmod" => {
@@ -5058,10 +5127,10 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                     match parse_file_mode(mode_val) {
                         Some(m) => Some(m),
                         None => {
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            let _ = tx.send(Ok(FrozenValue::Bool(false)));
+                            let (fut, tx) = VmFuture::pending_channel();
+                            tx.send(Ok(FrozenValue::Bool(false)));
                             return Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                                VmFuture::pending(rx),
+                                fut,
                             ))));
                         }
                     }
@@ -5070,7 +5139,7 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 None
             };
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let p = std::path::Path::new(&path);
                 if let Some(m) = mode {
@@ -5078,11 +5147,11 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                     {
                         use std::os::unix::fs::PermissionsExt;
                         let ok = tokio::fs::set_permissions(p, std::fs::Permissions::from_mode(m)).await.is_ok();
-                        let _ = tx.send(Ok(FrozenValue::Bool(ok)));
+                        tx.send(Ok(FrozenValue::Bool(ok)));
                     }
                     #[cfg(not(unix))]
                     {
-                        let _ = tx.send(Ok(FrozenValue::Bool(p.exists())));
+                        tx.send(Ok(FrozenValue::Bool(p.exists())));
                     }
                 } else {
                     #[cfg(unix)]
@@ -5090,20 +5159,20 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                         use std::os::unix::fs::PermissionsExt;
                         if let Ok(meta) = tokio::fs::metadata(p).await {
                             let m = meta.permissions().mode() & 0o7777;
-                            let _ = tx.send(Ok(FrozenValue::String(format!("{:04o}", m).into())));
+                            tx.send(Ok(FrozenValue::String(format!("{:04o}", m).into())));
                         } else {
-                            let _ = tx.send(Ok(FrozenValue::Null));
+                            tx.send(Ok(FrozenValue::Null));
                         }
                     }
                     #[cfg(not(unix))]
                     {
-                        let _ = tx.send(Ok(FrozenValue::Null));
+                        tx.send(Ok(FrozenValue::Null));
                     }
                 }
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "mkdir" | "makeDirectory" => {
@@ -5115,10 +5184,10 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                     match parse_file_mode(mode_val) {
                         Some(m) => m,
                         None => {
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            let _ = tx.send(Ok(FrozenValue::Bool(false)));
+                            let (fut, tx) = VmFuture::pending_channel();
+                            tx.send(Ok(FrozenValue::Bool(false)));
                             return Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                                VmFuture::pending(rx),
+                                fut,
                             ))));
                         }
                     }
@@ -5132,11 +5201,11 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                 path: path.clone(),
                 bytes: 0,
             });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let p = std::path::Path::new(&path);
                 if p.exists() && !force {
-                    let _ = tx.send(Ok(FrozenValue::Bool(false)));
+                    tx.send(Ok(FrozenValue::Bool(false)));
                     return;
                 }
                 let ok = if recursive {
@@ -5151,20 +5220,20 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                         let _ = tokio::fs::set_permissions(p, std::fs::Permissions::from_mode(mode)).await;
                     }
                 }
-                let _ = tx.send(Ok(FrozenValue::Bool(ok)));
+                tx.send(Ok(FrozenValue::Bool(ok)));
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "sysGetTempDir" | "sys_get_temp_dir" | "tempDir" => {
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
-                let _ = tx.send(Ok(FrozenValue::String(get_system_temp_dir())));
+                tx.send(Ok(FrozenValue::String(get_system_temp_dir())));
             });
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "createTempDirectory" | "tempDirectory" | "createTempDir" => {
@@ -5177,10 +5246,10 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                     match parse_file_mode(mode_val) {
                         Some(m) => m,
                         None => {
-                            let (tx, rx) = std::sync::mpsc::channel();
-                            let _ = tx.send(Ok(FrozenValue::Bool(false)));
+                            let (fut, tx) = VmFuture::pending_channel();
+                            tx.send(Ok(FrozenValue::Bool(false)));
                             return Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                                VmFuture::pending(rx),
+                                fut,
                             ))));
                         }
                     }
@@ -5188,37 +5257,37 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
             } else {
                 0o700
             };
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match create_unique_temp_dir_with_mode(dir.as_deref(), prefix.as_deref(), mode) {
                     Some(p) => Ok(FrozenValue::String(p)),
                     None => Ok(FrozenValue::Bool(false)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "tempnam" | "createTempFile" | "tempFile" => {
             let dir = args.get(0).and_then(|v| if v.is_null() { None } else { Some(v.to_php_string()) });
             let prefix = args.get(1).and_then(|v| if v.is_null() { None } else { Some(v.to_php_string()) });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match create_unique_temp_file_path(dir.as_deref(), prefix.as_deref()) {
                     Some(p) => Ok(FrozenValue::String(p)),
                     None => Ok(FrozenValue::Bool(false)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         "realpath" | "realPath" | "canonicalize" => {
             let path = get_arg_str(args, 0, "AFile::realpath")?;
             record_fiber_io_start(IoKind::FileExists { path: path.clone() });
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 let res = match tokio::fs::canonicalize(&path).await {
                     Ok(p) => {
@@ -5236,11 +5305,11 @@ fn dispatch_afile(method: &str, args: &[PhpValue]) -> FacadeResult {
                     }
                     Err(_) => Ok(FrozenValue::Bool(false)),
                 };
-                let _ = tx.send(res);
+                tx.send(res);
             });
             record_fiber_io_finish();
             Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
+                fut,
             ))))
         }
         _ => Err(RuntimeErrorKind::UndefinedFacadeMethod {
@@ -5357,13 +5426,13 @@ fn dispatch_http(method: &str, args: &[PhpValue]) -> FacadeResult {
 }
 
 fn dispatch_ahttp(method: &str, args: &[PhpValue]) -> FacadeResult {
-    let rt = tokio_runtime();
+    let rt = active_tokio_handle();
     match method {
         "get" | "post" | "put" | "delete" | "patch" | "request" => {
             let url = get_arg_str(args, 0, "AHTTP::request")?;
             let body_payload = args.get(1).map(|v| v.to_php_string());
             let http_method = method.to_ascii_uppercase();
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 // Non-blocking async execution on Tokio thread pool
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
@@ -5383,11 +5452,9 @@ fn dispatch_ahttp(method: &str, args: &[PhpValue]) -> FacadeResult {
                 headers.insert("X-HTTP-Method".to_string(), PhpValue::string(http_method));
                 resp.set_property("headers", PhpValue::dict_from_map(headers));
                 let frozen = FrozenValue::from_php_value(&PhpValue::object(resp));
-                let _ = tx.send(Ok(frozen));
+                tx.send(Ok(frozen));
             });
-            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
-            ))))
+            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))))
         }
         "withHeaders" => {
             let mut obj = VmObject::new("AHTTPClient");
@@ -5575,7 +5642,7 @@ fn dispatch_db(method: &str, args: &[PhpValue]) -> FacadeResult {
 }
 
 fn dispatch_adb(method: &str, args: &[PhpValue]) -> FacadeResult {
-    let rt = tokio_runtime();
+    let rt = active_tokio_handle();
     match method {
         "table" => {
             let tbl = get_arg_str(args, 0, "ADB::table")?;
@@ -5585,79 +5652,144 @@ fn dispatch_adb(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
         "raw" | "query" => {
             let sql = get_arg_str(args, 0, "ADB::query")?;
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 let mut record = VmObject::new("ModelRecord");
                 record.set_property("statement", PhpValue::string(sql));
                 record.set_property("status", PhpValue::string("executed"));
                 let frozen = FrozenValue::from_php_value(&PhpValue::object(record));
-                let _ = tx.send(Ok(frozen));
+                tx.send(Ok(frozen));
             });
-            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
-            ))))
+            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))))
         }
         "select" => {
             let sql = args.first().map(|v| v.to_php_string()).unwrap_or_default();
             let params = args.get(1).map(extract_array_elements).unwrap_or_default();
             let dsn_opt = crate::vm::db::resolve_dsn();
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             if let Some(dsn) = dsn_opt {
                 if crate::vm::db::detect_backend(&dsn) == crate::vm::db::DbBackend::Postgres {
                     let frozen_params: Vec<FrozenValue> =
                         params.iter().map(FrozenValue::from_php_value).collect();
-                    rt.spawn(async move {
-                        match crate::vm::db::async_pg_select(&dsn, &sql, frozen_params).await {
-                            Ok(frozen) => {
-                                let _ = tx.send(Ok(frozen));
+                    if crate::vm::fiber::has_active_coro_yielder() {
+                        tokio::task::spawn_local(async move {
+                            match crate::vm::db::local_async_pg_select(&dsn, &sql, frozen_params).await {
+                                Ok(frozen) => tx.send(Ok(frozen)),
+                                Err(e) => tx.send(Err(e.to_string())),
                             }
-                            Err(e) => {
-                                let _ = tx.send(Err(e.to_string()));
+                        });
+                    } else {
+                        rt.spawn(async move {
+                            match crate::vm::db::async_pg_select(&dsn, &sql, frozen_params).await {
+                                Ok(frozen) => tx.send(Ok(frozen)),
+                                Err(e) => tx.send(Err(e.to_string())),
                             }
-                        }
-                    });
-                    return Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                        VmFuture::pending(rx),
-                    ))));
+                        });
+                    }
+                    return Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))));
                 }
             }
             rt.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 let list = Vec::new();
                 let frozen = FrozenValue::List(list);
-                let _ = tx.send(Ok(frozen));
+                tx.send(Ok(frozen));
             });
-            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
-            ))))
+            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))))
         }
-        "insert" | "update" | "delete" => {
-            let (tx, rx) = std::sync::mpsc::channel();
+        "selectBatch" => {
+            let items = args.first().map(extract_array_elements).unwrap_or_default();
+            let mut queries: Vec<(String, Vec<FrozenValue>)> = Vec::with_capacity(items.len());
+            for item in items {
+                let pair = extract_array_elements(&item);
+                let sql = pair.first().map(|v| v.to_php_string()).unwrap_or_default();
+                let params: Vec<FrozenValue> = pair
+                    .get(1)
+                    .map(extract_array_elements)
+                    .unwrap_or_default()
+                    .iter()
+                    .map(FrozenValue::from_php_value)
+                    .collect();
+                queries.push((sql, params));
+            }
+            let dsn_opt = crate::vm::db::resolve_dsn();
+            let (fut, tx) = VmFuture::pending_channel();
+            if let Some(dsn) = dsn_opt {
+                if crate::vm::db::detect_backend(&dsn) == crate::vm::db::DbBackend::Postgres {
+                    if crate::vm::fiber::has_active_coro_yielder() {
+                        tokio::task::spawn_local(async move {
+                            match crate::vm::db::local_async_pg_select_batch(&dsn, queries).await {
+                                Ok(frozen) => tx.send(Ok(frozen)),
+                                Err(e) => tx.send(Err(e.to_string())),
+                            }
+                        });
+                    } else {
+                        rt.spawn(async move {
+                            match crate::vm::db::async_pg_select_batch(&dsn, queries).await {
+                                Ok(frozen) => tx.send(Ok(frozen)),
+                                Err(e) => tx.send(Err(e.to_string())),
+                            }
+                        });
+                    }
+                    return Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))));
+                }
+            }
+            let empty_len = queries.len();
             rt.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
-                let _ = tx.send(Ok(FrozenValue::Int(1)));
+                let list = vec![FrozenValue::List(Vec::new()); empty_len];
+                tx.send(Ok(FrozenValue::List(list)));
             });
-            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
-            ))))
+            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))))
+        }
+        "insert" | "update" | "delete" => {
+            let sql = args.first().map(|v| v.to_php_string()).unwrap_or_default();
+            let params = args.get(1).map(extract_array_elements).unwrap_or_default();
+            let dsn_opt = crate::vm::db::resolve_dsn();
+            let (fut, tx) = VmFuture::pending_channel();
+            if let Some(dsn) = dsn_opt {
+                if crate::vm::db::detect_backend(&dsn) == crate::vm::db::DbBackend::Postgres {
+                    let frozen_params: Vec<FrozenValue> =
+                        params.iter().map(FrozenValue::from_php_value).collect();
+                    if crate::vm::fiber::has_active_coro_yielder() {
+                        tokio::task::spawn_local(async move {
+                            match crate::vm::db::local_async_pg_execute(&dsn, &sql, frozen_params).await {
+                                Ok(frozen) => tx.send(Ok(frozen)),
+                                Err(e) => tx.send(Err(e.to_string())),
+                            }
+                        });
+                    } else {
+                        rt.spawn(async move {
+                            match crate::vm::db::async_pg_execute(&dsn, &sql, frozen_params).await {
+                                Ok(frozen) => tx.send(Ok(frozen)),
+                                Err(e) => tx.send(Err(e.to_string())),
+                            }
+                        });
+                    }
+                    return Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))));
+                }
+            }
+            rt.spawn(async move {
+                tokio::time::sleep(std::time::Duration::from_millis(5)).await;
+                tx.send(Ok(FrozenValue::Int(1)));
+            });
+            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))))
         }
         "find" => {
             let tbl = get_arg_str(args, 0, "ADB::find")?;
             let id = args.get(1).cloned().unwrap_or(PhpValue::Int(1));
             let id_frozen = FrozenValue::from_php_value(&id);
-            let (tx, rx) = std::sync::mpsc::channel();
+            let (fut, tx) = VmFuture::pending_channel();
             rt.spawn(async move {
                 tokio::time::sleep(std::time::Duration::from_millis(5)).await;
                 let mut record = VmObject::new("ModelRecord");
                 record.set_property("id", id_frozen.to_php_value());
                 record.set_property("table", PhpValue::string(tbl));
                 let frozen = FrozenValue::from_php_value(&PhpValue::object(record));
-                let _ = tx.send(Ok(frozen));
+                tx.send(Ok(frozen));
             });
-            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(
-                VmFuture::pending(rx),
-            ))))
+            Ok(PhpValue::Future(std::rc::Rc::new(std::cell::RefCell::new(fut))))
         }
         _ => Err(RuntimeErrorKind::UndefinedFacadeMethod {
             facade: "ADB".to_string(),

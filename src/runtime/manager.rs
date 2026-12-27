@@ -123,6 +123,10 @@ impl Manager {
                             );
                             hub.unregister(conn_id);
                         }
+                        IpcMessage::WorkerExit { worker_id: exiting_id, reason } => {
+                            eprintln!("[rhpm] worker {} exited: {}", exiting_id, reason);
+                            break;
+                        }
                         _ => {}
                     }
                 }

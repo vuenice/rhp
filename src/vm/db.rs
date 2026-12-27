@@ -171,9 +171,16 @@ impl WorkerDbThread {
     }
 }
 
+struct LocalAsyncPgConn {
+    dsn: String,
+    client: std::rc::Rc<Client>,
+    stmts: HashMap<String, CachedPgStmt>,
+}
+
 thread_local! {
     static THREAD_DSN: RefCell<Option<String>> = const { RefCell::new(None) };
     static PG_CONN: RefCell<Option<PgWorkerConn>> = const { RefCell::new(None) };
+    static LOCAL_ASYNC_PG_CONN: RefCell<Option<LocalAsyncPgConn>> = const { RefCell::new(None) };
     static SQLITE_CONN: RefCell<Option<SqliteWorkerConn>> = const { RefCell::new(None) };
     static DB_LOCAL_RT: tokio::runtime::Runtime = tokio::runtime::Builder::new_current_thread()
         .enable_all()
@@ -199,6 +206,11 @@ pub fn set_thread_dsn(dsn: String) {
     THREAD_DSN.with(|cell| {
         *cell.borrow_mut() = Some(dsn);
     });
+}
+
+/// Swap the thread-local DSN, returning the previous value (used by fiber context switching).
+pub fn swap_thread_dsn(next: Option<String>) -> Option<String> {
+    THREAD_DSN.with(|cell| std::mem::replace(&mut *cell.borrow_mut(), next))
 }
 
 /// Resolve the active database DSN from thread-local override or environment variables.
@@ -692,10 +704,10 @@ fn pg_select_batch_sync(
     Ok(PhpValue::list(out))
 }
 
-async fn join_all_pinned<T>(
-    mut futs: Vec<Pin<Box<dyn Future<Output = T> + '_>>>,
-) -> Vec<T> {
-    let mut results: Vec<Option<T>> = (0..futs.len()).map(|_| None).collect();
+async fn join_all_pinned<F: Future + ?Sized>(
+    mut futs: Vec<Pin<Box<F>>>,
+) -> Vec<F::Output> {
+    let mut results: Vec<Option<F::Output>> = (0..futs.len()).map(|_| None).collect();
     std::future::poll_fn(|cx: &mut Context<'_>| {
         let mut all_done = true;
         for (idx, fut) in futs.iter_mut().enumerate() {
@@ -876,7 +888,192 @@ pub fn try_select_batch(
     })
 }
 
-/// Async PostgreSQL select for `ADB::select`.
+fn bind_frozen_pg_params(stmt: &Statement, params: Vec<crate::vm::FrozenValue>) -> Vec<PgParam> {
+    let ptypes = stmt.params();
+    params
+        .into_iter()
+        .enumerate()
+        .map(|(idx, fv)| {
+            let pv = fv.to_php_value();
+            PgParam::from_php_value(&pv, ptypes.get(idx))
+        })
+        .collect()
+}
+
+fn stmt_col_metadata(stmt: &Statement) -> (Vec<String>, Vec<PgColKind>) {
+    let cols = stmt.columns();
+    let col_names = cols.iter().map(|c| c.name().to_string()).collect();
+    let col_kinds = cols.iter().map(|c| PgColKind::from_type(c.type_())).collect();
+    (col_names, col_kinds)
+}
+
+fn decode_pg_rows_to_list(
+    rows: &[Row],
+    col_names: &[String],
+    col_kinds: &[PgColKind],
+) -> PhpValue {
+    let mut out = Vec::with_capacity(rows.len());
+    for row in rows {
+        out.push(pg_row_to_dict_cached(row, col_names, col_kinds));
+    }
+    PhpValue::list(out)
+}
+
+async fn get_or_connect_local_pg(dsn: &str) -> Result<std::rc::Rc<Client>, RuntimeErrorKind> {
+    if let Some(client) = LOCAL_ASYNC_PG_CONN.with(|cell| {
+        let borrow = cell.borrow();
+        borrow
+            .as_ref()
+            .filter(|c| c.dsn == dsn && !c.client.is_closed())
+            .map(|c| std::rc::Rc::clone(&c.client))
+    }) {
+        return Ok(client);
+    }
+
+    let (client, connection) = tokio_postgres::connect(dsn, NoTls)
+        .await
+        .map_err(|e| db_err(format!("PostgreSQL connection error: {}", e)))?;
+    tokio::task::spawn_local(async move {
+        let _ = connection.await;
+    });
+
+    let client = std::rc::Rc::new(client);
+    LOCAL_ASYNC_PG_CONN.with(|cell| {
+        *cell.borrow_mut() = Some(LocalAsyncPgConn {
+            dsn: dsn.to_string(),
+            client: std::rc::Rc::clone(&client),
+            stmts: HashMap::with_capacity(32),
+        });
+    });
+
+    Ok(client)
+}
+
+async fn get_or_prepare_local_pg(
+    dsn: &str,
+    client: &Client,
+    sql: &str,
+) -> Result<(Statement, Vec<String>, Vec<PgColKind>), RuntimeErrorKind> {
+    if let Some(cached) = LOCAL_ASYNC_PG_CONN.with(|cell| {
+        let borrow = cell.borrow();
+        borrow
+            .as_ref()
+            .filter(|c| c.dsn == dsn)
+            .and_then(|c| c.stmts.get(sql))
+            .map(|s| (s.stmt.clone(), s.col_names.clone(), s.col_kinds.clone()))
+    }) {
+        return Ok(cached);
+    }
+
+    let pg_sql = translate_qmarks_to_pg(sql);
+    let stmt = client
+        .prepare(&pg_sql)
+        .await
+        .map_err(|e| db_err(format!("PostgreSQL prepare error: {}", e)))?;
+    let (col_names, col_kinds) = stmt_col_metadata(&stmt);
+
+    LOCAL_ASYNC_PG_CONN.with(|cell| {
+        let mut borrow = cell.borrow_mut();
+        if let Some(conn) = borrow.as_mut().filter(|c| c.dsn == dsn) {
+            conn.stmts.insert(
+                sql.to_string(),
+                CachedPgStmt {
+                    stmt: stmt.clone(),
+                    col_names: col_names.clone(),
+                    col_kinds: col_kinds.clone(),
+                },
+            );
+        }
+    });
+
+    Ok((stmt, col_names, col_kinds))
+}
+
+/// Worker-local non-blocking PostgreSQL select for `ADB::select` on a Tokio `LocalSet`.
+/// Reuses the worker's persistent `tokio_postgres::Client` and prepared statement cache.
+pub async fn local_async_pg_select(
+    dsn: &str,
+    sql: &str,
+    params: Vec<crate::vm::FrozenValue>,
+) -> Result<crate::vm::FrozenValue, RuntimeErrorKind> {
+    let client = get_or_connect_local_pg(dsn).await?;
+    let (stmt, col_names, col_kinds) = get_or_prepare_local_pg(dsn, &client, sql).await?;
+    let bound = bind_frozen_pg_params(&stmt, params);
+    let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
+    let rows = client
+        .query(&stmt, &refs)
+        .await
+        .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?;
+    let list = decode_pg_rows_to_list(&rows, &col_names, &col_kinds);
+    Ok(crate::vm::FrozenValue::from_php_value(&list))
+}
+
+/// Worker-local non-blocking PostgreSQL execute for `ADB::insert`/`update`/`delete` on a Tokio `LocalSet`.
+pub async fn local_async_pg_execute(
+    dsn: &str,
+    sql: &str,
+    params: Vec<crate::vm::FrozenValue>,
+) -> Result<crate::vm::FrozenValue, RuntimeErrorKind> {
+    let client = get_or_connect_local_pg(dsn).await?;
+    let (stmt, _, _) = get_or_prepare_local_pg(dsn, &client, sql).await?;
+    let bound = bind_frozen_pg_params(&stmt, params);
+    let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
+    let affected = client
+        .execute(&stmt, &refs)
+        .await
+        .map_err(|e| db_err(format!("PostgreSQL execute error: {}", e)))?;
+    Ok(crate::vm::FrozenValue::Int(affected as i64))
+}
+
+/// Worker-local non-blocking pipelined PostgreSQL batch select for `ADB::selectBatch` on a Tokio `LocalSet`.
+pub async fn local_async_pg_select_batch(
+    dsn: &str,
+    queries: Vec<(String, Vec<crate::vm::FrozenValue>)>,
+) -> Result<crate::vm::FrozenValue, RuntimeErrorKind> {
+    if queries.is_empty() {
+        return Ok(crate::vm::FrozenValue::List(Vec::new()));
+    }
+
+    let client = get_or_connect_local_pg(dsn).await?;
+    let mut prepared = Vec::with_capacity(queries.len());
+    let mut bound_params = Vec::with_capacity(queries.len());
+
+    for (sql, params) in queries {
+        let (stmt, col_names, col_kinds) = get_or_prepare_local_pg(dsn, &client, &sql).await?;
+        let bound = bind_frozen_pg_params(&stmt, params);
+        prepared.push((stmt, col_names, col_kinds));
+        bound_params.push(bound);
+    }
+
+    if prepared.len() == 1 {
+        let (stmt, col_names, col_kinds) = prepared.into_iter().next().unwrap();
+        let refs: Vec<&(dyn ToSql + Sync)> = bound_params[0].iter().map(|p| p.as_to_sql()).collect();
+        let rows = client
+            .query(&stmt, &refs)
+            .await
+            .map_err(|e| db_err(format!("PostgreSQL batch error: {}", e)))?;
+        let list = decode_pg_rows_to_list(&rows, &col_names, &col_kinds);
+        return Ok(crate::vm::FrozenValue::from_php_value(&PhpValue::list(vec![list])));
+    }
+
+    let client_ref = client.as_ref();
+    let mut futs: Vec<Pin<Box<dyn Future<Output = Result<Vec<Row>, tokio_postgres::Error>> + '_>>> =
+        Vec::with_capacity(prepared.len());
+    for ((stmt, _, _), bparams) in prepared.iter().zip(bound_params.iter()) {
+        let refs: Vec<&(dyn ToSql + Sync)> = bparams.iter().map(|p| p.as_to_sql()).collect();
+        futs.push(Box::pin(async move { client_ref.query(stmt, &refs).await }));
+    }
+
+    let results = join_all_pinned(futs).await;
+    let mut out = Vec::with_capacity(results.len());
+    for (res, (_, col_names, col_kinds)) in results.into_iter().zip(prepared.into_iter()) {
+        let rows = res.map_err(|e| db_err(format!("PostgreSQL batch error: {}", e)))?;
+        out.push(decode_pg_rows_to_list(&rows, &col_names, &col_kinds));
+    }
+    Ok(crate::vm::FrozenValue::from_php_value(&PhpValue::list(out)))
+}
+
+/// Async PostgreSQL select for `ADB::select` (fallback when outside a `LocalSet`).
 pub async fn async_pg_select(
     dsn: &str,
     sql: &str,
@@ -889,28 +1086,86 @@ pub async fn async_pg_select(
         .prepare(&pg_sql)
         .await
         .map_err(|e| db_err(format!("PostgreSQL prepare error: {}", e)))?;
-    let bound: Vec<PgParam> = {
-        let ptypes = stmt.params();
-        params
-            .into_iter()
-            .enumerate()
-            .map(|(idx, fv)| {
-                let pv = fv.to_php_value();
-                PgParam::from_php_value(&pv, ptypes.get(idx))
-            })
-            .collect()
-    };
+    let bound = bind_frozen_pg_params(&stmt, params);
     let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
     let rows = client
         .query(&stmt, &refs)
         .await
         .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?;
-    let cols = stmt.columns();
-    let col_names: Vec<String> = cols.iter().map(|c| c.name().to_string()).collect();
-    let col_kinds: Vec<PgColKind> = cols.iter().map(|c| PgColKind::from_type(c.type_())).collect();
-    let mut out = Vec::with_capacity(rows.len());
-    for row in &rows {
-        out.push(pg_row_to_dict_cached(row, &col_names, &col_kinds));
+    let (col_names, col_kinds) = stmt_col_metadata(&stmt);
+    let list = decode_pg_rows_to_list(&rows, &col_names, &col_kinds);
+    Ok(crate::vm::FrozenValue::from_php_value(&list))
+}
+
+/// Async PostgreSQL execute for `ADB::insert`/`update`/`delete` (fallback when outside a `LocalSet`).
+pub async fn async_pg_execute(
+    dsn: &str,
+    sql: &str,
+    params: Vec<crate::vm::FrozenValue>,
+) -> Result<crate::vm::FrozenValue, RuntimeErrorKind> {
+    let rt_handle = tokio::runtime::Handle::current();
+    let client = connect_pg(dsn, &rt_handle).await?;
+    let pg_sql = translate_qmarks_to_pg(sql);
+    let stmt = client
+        .prepare(&pg_sql)
+        .await
+        .map_err(|e| db_err(format!("PostgreSQL prepare error: {}", e)))?;
+    let bound = bind_frozen_pg_params(&stmt, params);
+    let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
+    let affected = client
+        .execute(&stmt, &refs)
+        .await
+        .map_err(|e| db_err(format!("PostgreSQL execute error: {}", e)))?;
+    Ok(crate::vm::FrozenValue::Int(affected as i64))
+}
+
+/// Async pipelined PostgreSQL batch select for `ADB::selectBatch` (fallback when outside a `LocalSet`).
+pub async fn async_pg_select_batch(
+    dsn: &str,
+    queries: Vec<(String, Vec<crate::vm::FrozenValue>)>,
+) -> Result<crate::vm::FrozenValue, RuntimeErrorKind> {
+    if queries.is_empty() {
+        return Ok(crate::vm::FrozenValue::List(Vec::new()));
+    }
+
+    let rt_handle = tokio::runtime::Handle::current();
+    let client = connect_pg(dsn, &rt_handle).await?;
+    let mut stmt_cache: HashMap<String, (Statement, Vec<String>, Vec<PgColKind>)> = HashMap::new();
+    let mut prepared = Vec::with_capacity(queries.len());
+    let mut bound_params = Vec::with_capacity(queries.len());
+
+    for (sql, params) in queries {
+        let (stmt, col_names, col_kinds) = if let Some(cached) = stmt_cache.get(&sql) {
+            cached.clone()
+        } else {
+            let pg_sql = translate_qmarks_to_pg(&sql);
+            let stmt = client
+                .prepare(&pg_sql)
+                .await
+                .map_err(|e| db_err(format!("PostgreSQL prepare error: {}", e)))?;
+            let (col_names, col_kinds) = stmt_col_metadata(&stmt);
+            let entry = (stmt, col_names, col_kinds);
+            stmt_cache.insert(sql, entry.clone());
+            entry
+        };
+        let bound = bind_frozen_pg_params(&stmt, params);
+        prepared.push((stmt, col_names, col_kinds));
+        bound_params.push(bound);
+    }
+
+    let client_ref = &client;
+    let mut futs: Vec<Pin<Box<dyn Future<Output = Result<Vec<Row>, tokio_postgres::Error>> + Send + '_>>> =
+        Vec::with_capacity(prepared.len());
+    for ((stmt, _, _), bparams) in prepared.iter().zip(bound_params.iter()) {
+        let refs: Vec<&(dyn ToSql + Sync)> = bparams.iter().map(|p| p.as_to_sql()).collect();
+        futs.push(Box::pin(async move { client_ref.query(stmt, &refs).await }));
+    }
+
+    let results = join_all_pinned(futs).await;
+    let mut out = Vec::with_capacity(results.len());
+    for (res, (_, col_names, col_kinds)) in results.into_iter().zip(prepared.into_iter()) {
+        let rows = res.map_err(|e| db_err(format!("PostgreSQL batch error: {}", e)))?;
+        out.push(decode_pg_rows_to_list(&rows, &col_names, &col_kinds));
     }
     Ok(crate::vm::FrozenValue::from_php_value(&PhpValue::list(out)))
 }
