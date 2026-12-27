@@ -151,9 +151,8 @@ fn resolve_autoloaded_source(script_path: &Path, raw_source: &str) -> String {
 
 /// Start the system-wide `rhp fpm` FastCGI daemon.
 pub fn run_fpm_server(config: FpmConfig) -> Result<(), String> {
-    let telemetry_env = std::env::var("RHP_TELEMETRY").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
-        || std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").map(|v| !v.is_empty()).unwrap_or(false);
-    crate::telemetry::set_telemetry_enabled(telemetry_env);
+    let mode = crate::telemetry::resolve_telemetry_mode(None);
+    crate::telemetry::set_telemetry_mode(mode);
 
     let rt = tokio::runtime::Builder::new_multi_thread()
         .worker_threads(config.workers)

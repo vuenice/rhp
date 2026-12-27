@@ -980,12 +980,22 @@ pub async fn execute_http_request_async(
 }
 
 fn execute_http_request_body(state: &EngineState, worker_id: usize) -> FastHttpResponse {
-    let telemetry_on = crate::telemetry::is_telemetry_enabled();
-    let start = if telemetry_on { Some(Instant::now()) } else { None };
+    let otel_on = crate::telemetry::is_telemetry_enabled();
+    let metrics_on = crate::telemetry::is_metrics_enabled();
+    let _active_fiber_guard = if metrics_on {
+        Some(crate::telemetry::ActiveFiberGuard::new())
+    } else {
+        None
+    };
+    let start = if otel_on || metrics_on {
+        Some(Instant::now())
+    } else {
+        None
+    };
 
     let mut vm = acquire_worker_vm(state);
 
-    let run_res = if telemetry_on {
+    let run_res = if otel_on {
         let fiber = Fiber::new(format!("worker_{}_http", worker_id));
         let guard = enter_fiber(fiber);
         let res = vm.run();
@@ -1036,12 +1046,19 @@ fn execute_http_request_body(state: &EngineState, worker_id: usize) -> FastHttpR
     release_worker_vm(vm);
 
     if let Some(s) = start {
-        crate::telemetry::histogram("rhp.request.duration_ms", s.elapsed().as_secs_f64() * 1000.0);
-        crate::telemetry::counter("rhp.request.total", 1.0);
-        if run_res.is_ok() {
-            crate::telemetry::counter("rhp.request.success", 1.0);
-        } else {
-            crate::telemetry::counter("rhp.request.error", 1.0);
+        let elapsed_ms = s.elapsed().as_secs_f64() * 1000.0;
+        if metrics_on {
+            crate::telemetry::record_http_metrics(elapsed_ms, run_res.is_ok());
+        } else if otel_on {
+            crate::telemetry::histogram("rhp.request.duration_ms", elapsed_ms);
+        }
+        if otel_on {
+            crate::telemetry::counter("rhp.request.total", 1.0);
+            if run_res.is_ok() {
+                crate::telemetry::counter("rhp.request.success", 1.0);
+            } else {
+                crate::telemetry::counter("rhp.request.error", 1.0);
+            }
         }
     }
 

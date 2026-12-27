@@ -1424,9 +1424,8 @@ impl ServerStateProvider {
 
 /// Launch HTTP server serving an RHP application (multi-threaded Tokio + HTTP/1.1 Keep-Alive).
 fn start_server(script_path: &str, host: &str, port: u16, mode: Option<RunMode>) {
-    let telemetry_env = std::env::var("RHP_TELEMETRY").map(|v| v == "1" || v.eq_ignore_ascii_case("true")).unwrap_or(false)
-        || std::env::var("OTEL_EXPORTER_OTLP_ENDPOINT").map(|v| !v.is_empty()).unwrap_or(false);
-    rhp::telemetry::set_telemetry_enabled(telemetry_env);
+    let telemetry_mode = rhp::telemetry::resolve_telemetry_mode(Some(Path::new(script_path)));
+    rhp::telemetry::set_telemetry_mode(telemetry_mode);
 
     let addr = format!("{}:{}", host, port);
     let is_dev_mode = matches!(mode, Some(RunMode::Dev { .. }));
@@ -2139,6 +2138,26 @@ async fn serve_http_connection_async(
         let mut header_slices: Vec<(&str, &str)> = Vec::with_capacity(header_ranges.len());
         for &((ks, ke), (vs, ve)) in &header_ranges {
             header_slices.push((&header_str[ks..ke], &header_str[vs..ve]));
+        }
+
+        if rhp::telemetry::is_metrics_enabled() && method == "GET" && path == "/metrics" {
+            let body = rhp::telemetry::render_metrics_json();
+            resp_buf.clear();
+            let _ = write!(
+                resp_buf,
+                "HTTP/1.1 200 OK\r\nContent-Type: application/json; charset=utf-8\r\nContent-Length: {}\r\nConnection: {}\r\n\r\n{}",
+                body.len(),
+                conn_header_val,
+                body
+            );
+            if stream.write_all(&resp_buf).await.is_err() {
+                return;
+            }
+            if !keep_alive {
+                return;
+            }
+            read_buf.drain(..total_len);
+            continue;
         }
 
         // Static file serving: O(1) in-memory lookup (zero stat() syscalls in production/build mode)

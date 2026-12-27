@@ -135,7 +135,9 @@ async fn worker_event_loop(
         if shutdown.load(Ordering::Relaxed) {
             break;
         }
-        let rss_bytes = if max_rss_bytes > 0 && crate::telemetry::is_telemetry_enabled() {
+        let rss_bytes = if max_rss_bytes > 0
+            && (crate::telemetry::is_telemetry_enabled() || crate::telemetry::is_metrics_enabled())
+        {
             current_worker_rss_bytes()
         } else {
             0
@@ -378,20 +380,9 @@ pub fn fiber_yield_io(
 }
 
 /// Read current process resident set size (RSS) in bytes.
+#[inline]
 fn current_worker_rss_bytes() -> usize {
-    #[cfg(target_os = "linux")]
-    {
-        if let Ok(statm) = std::fs::read_to_string("/proc/self/statm") {
-            if let Some(rss_pages_str) = statm.split_whitespace().nth(1) {
-                if let Ok(pages) = rss_pages_str.parse::<usize>() {
-                    let page_size = unsafe { libc::sysconf(libc::_SC_PAGESIZE) };
-                    let ps = if page_size > 0 { page_size as usize } else { 4096 };
-                    return pages.saturating_mul(ps);
-                }
-            }
-        }
-    }
-    0
+    crate::telemetry::current_process_rss_bytes()
 }
 
 /// Determine whether the worker should gracefully recycle due to request count or RSS limits.

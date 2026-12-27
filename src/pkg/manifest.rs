@@ -27,6 +27,8 @@ pub struct Manifest {
     pub autoload: AutoloadConfig,
     #[serde(default)]
     pub export: Option<AutoloadConfig>,
+    #[serde(default)]
+    pub telemetry: Option<TelemetryConfig>,
 }
 
 #[derive(Debug, Clone, Copy, Serialize, Deserialize, PartialEq, Eq, Default)]
@@ -87,6 +89,13 @@ impl PackageSafety {
             _ => None,
         }
     }
+}
+
+#[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq, Eq)]
+pub struct TelemetryConfig {
+    /// Telemetry mode: "off" (default), "otel", "metrics", or "all".
+    #[serde(default)]
+    pub mode: Option<String>,
 }
 
 #[derive(Debug, Clone, Serialize, Deserialize, Default, PartialEq)]
@@ -309,6 +318,7 @@ impl Manifest {
                 files: vec![],
             },
             export: None,
+            telemetry: None,
         }
     }
 
@@ -321,6 +331,28 @@ impl Manifest {
         let alt_path = dir.join(ALT_MANIFEST_FILENAME);
         if alt_path.exists() {
             return Some(alt_path);
+        }
+        None
+    }
+
+    /// Walk up parent directories from `start` (file or directory) to find the nearest `rhp.toml` or `rpm.toml`.
+    pub fn find_nearest(start: &Path) -> Option<PathBuf> {
+        let start_dir = if start.is_dir() {
+            start.to_path_buf()
+        } else {
+            let parent = start.parent().unwrap_or_else(|| Path::new("."));
+            if parent.as_os_str().is_empty() {
+                std::env::current_dir().unwrap_or_else(|_| PathBuf::from("."))
+            } else {
+                parent.to_path_buf()
+            }
+        };
+        let mut dir = Some(start_dir.as_path());
+        while let Some(current) = dir {
+            if let Some(found) = Self::find_in_dir(current) {
+                return Some(found);
+            }
+            dir = current.parent();
         }
         None
     }
