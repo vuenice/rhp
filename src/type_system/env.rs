@@ -609,7 +609,7 @@ pub fn resolve_facade_static_call(
             "sysGetTempDir" | "sys_get_temp_dir" => Ok(RhpType::String),
             "tempDir" => Ok(RhpType::Mixed),
             "tempnam" | "createTempFile" | "tempFile" | "createTempDirectory" | "tempDirectory" | "createTempDir" => {
-                Ok(RhpType::Mixed)
+                Ok(RhpType::Dynamic)
             }
             "tmpfile" | "createTempStream" | "tempStream" => {
                 Ok(RhpType::Mixed)
@@ -626,7 +626,7 @@ pub fn resolve_facade_static_call(
                 )?;
                 Ok(RhpType::Mixed)
             }
-            "dirname" => {
+            "dirname" | "basename" => {
                 check_arg_type(
                     &format!("File::{}", method),
                     "$path",
@@ -655,7 +655,7 @@ pub fn resolve_facade_static_call(
                 Ok(RhpType::Future(Box::new(RhpType::String)))
             }
             "tempnam" | "createTempFile" | "tempFile" | "createTempDirectory" | "tempDirectory" | "createTempDir" => {
-                Ok(RhpType::Future(Box::new(RhpType::Mixed)))
+                Ok(RhpType::Future(Box::new(RhpType::Dynamic)))
             }
             "realpath" | "realPath" | "canonicalize" => {
                 Ok(RhpType::Future(Box::new(RhpType::Mixed)))

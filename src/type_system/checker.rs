@@ -5957,6 +5957,7 @@ impl TypeChecker {
                 // or default parameter value, falling back to `Dynamic`.
                 let inferred = contextual_param_hints
                     .and_then(|hints| hints.get(idx).cloned())
+                    .filter(|t| !matches!(t, RhpType::Mixed))
                     .or(default_ty)
                     .unwrap_or(RhpType::Dynamic);
                 fn_env.assign_inferred(
