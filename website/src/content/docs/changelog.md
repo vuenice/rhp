@@ -9,6 +9,19 @@ order: 2
 
 - Continuous optimizations and performance benchmarks.
 
+## v0.2.3-alpha.1 (December 2026)
+
+The v0.2.3-alpha.1 release delivers thread-per-core HTTP/runtime performance, non-blocking DB pipelining, and telemetry configuration:
+
+### Highlights:
+- **Runtime & HTTP Performance:**
+  - Thread-per-core HTTP server, lazy request context, zero-clone JSON, DB schema cache, and `mimalloc` allocator integration.
+  - Non-blocking fiber suspension and pipelined ADB connection reuse on worker `LocalSet`.
+- **Telemetry & Observability:**
+  - Added `rhp.toml` `TelemetryMode` configuration and `/metrics` benchmark hook.
+- **Website & Benchmarks:**
+  - Updated homepage performance benchmarks comparing RHP, PHP-FPM, Node.js, and Bun.
+
 ## v0.2.2-alpha.1 (December 2026)
 
 The v0.2.2-alpha.1 release focuses on agent-first tooling, server/JIT/database performance, and repository governance:
