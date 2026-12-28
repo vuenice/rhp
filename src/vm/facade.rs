@@ -10199,6 +10199,101 @@ fn json_decode_legacy(args: &[PhpValue]) -> FacadeResult {
     run_json_decode("json_decode", &s, &options)
 }
 
+#[inline]
+pub fn json_encode_i64(n: i64) -> crate::vm::value::RhpString {
+    let mut buf = [0u8; 24];
+    let len;
+    if n == 0 {
+        buf[0] = b'0';
+        len = 1;
+    } else {
+        let mut tmp = [0u8; 24];
+        let mut idx = tmp.len();
+        let neg = n < 0;
+        let mut v = if neg { n.wrapping_neg() as u64 } else { n as u64 };
+        while v >= 100 {
+            let rem = ((v % 100) * 2) as usize;
+            v /= 100;
+            idx -= 2;
+            tmp[idx] = DEC_DIGITS_LUT[rem];
+            tmp[idx + 1] = DEC_DIGITS_LUT[rem + 1];
+        }
+        if v >= 10 {
+            let rem = (v * 2) as usize;
+            idx -= 2;
+            tmp[idx] = DEC_DIGITS_LUT[rem];
+            tmp[idx + 1] = DEC_DIGITS_LUT[rem + 1];
+        } else {
+            idx -= 1;
+            tmp[idx] = b'0' + v as u8;
+        }
+        if neg {
+            idx -= 1;
+            tmp[idx] = b'-';
+        }
+        len = tmp.len() - idx;
+        buf[..len].copy_from_slice(&tmp[idx..]);
+    }
+    // SAFETY: `buf[..len]` contains only ASCII '-', '0'..='9'.
+    let s = unsafe { std::str::from_utf8_unchecked(&buf[..len]) };
+    crate::vm::value::RhpString::from_str(s)
+}
+
+#[inline]
+pub fn json_encode_f64(f: f64) -> Result<crate::vm::value::RhpString, String> {
+    if !f.is_finite() {
+        return Err("Json::encode() cannot encode a non-finite float".to_string());
+    }
+    Ok(crate::vm::value::RhpString::from_str(&f.to_string()))
+}
+
+#[inline]
+pub fn json_encode_rune(c: char) -> crate::vm::value::RhpString {
+    let mut utf8 = [0u8; 4];
+    let s = c.encode_utf8(&mut utf8);
+    json_encode_str(s)
+}
+
+#[inline]
+pub fn json_encode_str(s: &str) -> crate::vm::value::RhpString {
+    JSON_SCRATCH.with(|cell| {
+        let mut scratch = cell.borrow_mut();
+        scratch.clear();
+        scratch.push(b'"');
+        let bytes = s.as_bytes();
+        let mut start = 0usize;
+        let len = bytes.len();
+        while start < len {
+            let next = find_next_json_escape(bytes, start);
+            if next > start {
+                scratch.extend_from_slice(&bytes[start..next]);
+            }
+            if next >= len {
+                break;
+            }
+            let b = bytes[next];
+            match JSON_ESCAPE_LUT[b as usize] {
+                b'b' => scratch.extend_from_slice(b"\\b"),
+                b't' => scratch.extend_from_slice(b"\\t"),
+                b'n' => scratch.extend_from_slice(b"\\n"),
+                b'f' => scratch.extend_from_slice(b"\\f"),
+                b'r' => scratch.extend_from_slice(b"\\r"),
+                b'"' => scratch.extend_from_slice(b"\\\""),
+                b'\\' => scratch.extend_from_slice(b"\\\\"),
+                _ => {
+                    use std::io::Write as _;
+                    let _ = write!(&mut *scratch, "\\u{:04x}", b);
+                }
+            }
+            start = next + 1;
+        }
+        scratch.push(b'"');
+        // SAFETY: `scratch` contains valid UTF-8 JSON string bytes.
+        let out = unsafe { std::str::from_utf8_unchecked(&scratch) };
+        crate::vm::value::RhpString::from_str(out)
+    })
+}
+
 pub fn php_value_to_json(val: &PhpValue) -> String {
     match val {
         PhpValue::Null => "null".to_string(),

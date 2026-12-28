@@ -1456,6 +1456,13 @@ pub fn resolve_builtin_fluent_method(
                 "isValid" => Some(RhpType::Bool),
                 _ => Some(RhpType::Dynamic),
             },
+            "LoggerChannel" => match method {
+                "debug" | "info" | "notice" | "warn" | "warning" | "error" | "critical"
+                | "alert" | "emergency" | "log" => Some(RhpType::Void),
+                "isEnabled" | "is_enabled" => Some(RhpType::Bool),
+                "getChannel" | "channel" => Some(RhpType::String),
+                _ => None,
+            },
             "Duration" => match method {
                 "spec" | "format" | "forHumans" | "toString" | "toIso8601String" | "toDateInterval" => {
                     Some(RhpType::String)

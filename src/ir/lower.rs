@@ -14,7 +14,7 @@ use crate::ir::{
     error::{IrError, IrErrorKind},
     opcode::{
         BytecodeChunk, CatchTarget, ClassId, Constant, ConstantId, ExceptionHandler, FunctionId,
-        IrCollectionKind, IrUnaryOp, OpCode, Reg, RegisterInfo,
+        IrCollectionKind, IrUnaryOp, OpCode, Reg, RegisterBank, RegisterInfo,
     },
     ClosureCategory, CompiledClass, CompiledClassConst, CompiledEnum, CompiledEnumCase,
     CompiledFunction, CompiledInterface, CompiledParam, CompiledProperty, CompiledTraitAdaptation,
@@ -178,14 +178,55 @@ impl ChunkBuilder {
         }
         let reg = Reg(self.chunk.num_registers);
         self.chunk.num_registers += 1;
+        let bank = RegisterBank::from_type(&rhp_type, true);
+        let bank_index = self.alloc_bank_slot(bank, reg);
         self.chunk.register_info.push(RegisterInfo {
             reg,
             name: None,
             rhp_type,
             is_param: false,
             is_locked_type: false,
+            bank,
+            bank_index,
         });
         Ok(reg)
+    }
+
+    #[inline]
+    fn alloc_bank_slot(&mut self, bank: RegisterBank, reg: Reg) -> u16 {
+        match bank {
+            RegisterBank::Int => {
+                let idx = self.chunk.num_int_regs as u16;
+                self.chunk.num_int_regs += 1;
+                idx
+            }
+            RegisterBank::Float => {
+                let idx = self.chunk.num_float_regs as u16;
+                self.chunk.num_float_regs += 1;
+                idx
+            }
+            RegisterBank::Bool => {
+                let idx = self.chunk.num_bool_regs as u16;
+                self.chunk.num_bool_regs += 1;
+                idx
+            }
+            RegisterBank::Rune => {
+                let idx = self.chunk.num_rune_regs as u16;
+                self.chunk.num_rune_regs += 1;
+                idx
+            }
+            RegisterBank::Str => {
+                let idx = self.chunk.num_str_regs as u16;
+                self.chunk.num_str_regs += 1;
+                idx
+            }
+            RegisterBank::Bytes => {
+                let idx = self.chunk.num_bytes_regs as u16;
+                self.chunk.num_bytes_regs += 1;
+                idx
+            }
+            RegisterBank::Dyn => reg.0,
+        }
     }
 
     /// Get or allocate a dedicated virtual register for a named local variable (`$var`).
@@ -227,6 +268,9 @@ impl ChunkBuilder {
             .or_else(|| self.inferred_var_types.get(&name).cloned())
             .unwrap_or(RhpType::Dynamic);
 
+        let bank = RegisterBank::from_type(&rhp_type, is_locked_type);
+        let bank_index = self.alloc_bank_slot(bank, reg);
+
         self.chunk.local_map.insert(name.clone(), reg);
         self.chunk.register_info.push(RegisterInfo {
             reg,
@@ -234,6 +278,8 @@ impl ChunkBuilder {
             rhp_type,
             is_param,
             is_locked_type,
+            bank,
+            bank_index,
         });
         Ok(reg)
     }
@@ -2305,6 +2351,52 @@ impl<'a> IrLowerer<'a> {
                     let clean_target = target_name.strip_prefix('\\').unwrap_or(target_name);
                     // 5. Tier 1 Native Facades & Tier 2 Rust Plugins
                     if is_native_or_plugin_facade(clean_target) {
+                        if clean_target == "Json"
+                            && method_name == "encode"
+                            && args.len() == 1
+                            && !args[0].is_unpack
+                            && !args[0].is_reference
+                            && !args[0].is_skipped
+                            && args[0].name.is_none()
+                        {
+                            let arg_reg = self.lower_expr(b, &args[0].value, None)?;
+                            let specialized = b.chunk.register_info.get(arg_reg.index()).and_then(|info| {
+                                match info.rhp_type {
+                                    RhpType::Int => Some(OpCode::JsonEncodeInt { dst, src: arg_reg }),
+                                    RhpType::Float => Some(OpCode::JsonEncodeFloat { dst, src: arg_reg }),
+                                    RhpType::Bool => Some(OpCode::JsonEncodeBool { dst, src: arg_reg }),
+                                    RhpType::Rune => Some(OpCode::JsonEncodeRune { dst, src: arg_reg }),
+                                    RhpType::String => Some(OpCode::JsonEncodeStr { dst, src: arg_reg }),
+                                    _ => None,
+                                }
+                            });
+                            if let Some(op) = specialized {
+                                b.emit(op, expr.span);
+                                return Ok(dst);
+                            }
+                            b.emit(
+                                OpCode::PushArg {
+                                    src: arg_reg,
+                                    name: None,
+                                    is_unpack: false,
+                                    is_reference: false,
+                                    is_skipped: false,
+                                },
+                                args[0].span,
+                            );
+                            let facade_const = b.intern_string(clean_target);
+                            let method_const = b.intern_string(method_name);
+                            b.emit(
+                                OpCode::FacadeCall {
+                                    dst,
+                                    facade: facade_const,
+                                    method: method_const,
+                                    arg_count: 1,
+                                },
+                                expr.span,
+                            );
+                            return Ok(dst);
+                        }
                         let arg_count = if clean_target == "Str" && method_name == "replaceWithCount" {
                             self.evaluate_and_push_args_with_ref_idx(b, args, Some(3))?
                         } else {

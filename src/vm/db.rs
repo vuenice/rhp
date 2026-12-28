@@ -850,6 +850,39 @@ fn sqlite_execute_sync(dsn: &str, sql: &str, params: &[PhpValue]) -> Result<PhpV
     })
 }
 
+/// Borrowed/unboxed database query parameter avoiding `PhpValue` allocation for typed scalars.
+#[derive(Debug, Clone, Copy)]
+pub enum DbParam<'a> {
+    Null,
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Str(&'a str),
+    Bytes(&'a [u8]),
+    Dyn(&'a PhpValue),
+}
+
+impl<'a> DbParam<'a> {
+    #[inline]
+    pub fn to_php_value(self) -> PhpValue {
+        match self {
+            Self::Null => PhpValue::Null,
+            Self::Bool(b) => PhpValue::Bool(b),
+            Self::Int(n) => PhpValue::Int(n),
+            Self::Float(f) => PhpValue::float(f),
+            Self::Str(s) => PhpValue::string(s),
+            Self::Bytes(b) => PhpValue::bytes(b),
+            Self::Dyn(v) => v.clone(),
+        }
+    }
+}
+
+/// Execute `DB::select($sql, $params)` using typed/borrowed [`DbParam`] values.
+pub fn try_select_typed(sql: &str, params: &[DbParam<'_>]) -> Option<Result<PhpValue, RuntimeErrorKind>> {
+    let owned: Vec<PhpValue> = params.iter().copied().map(DbParam::to_php_value).collect();
+    try_select(sql, &owned)
+}
+
 /// Execute `DB::select($sql, $params)` against the configured backend, or `None` if no DSN is configured.
 pub fn try_select(sql: &str, params: &[PhpValue]) -> Option<Result<PhpValue, RuntimeErrorKind>> {
     let dsn = resolve_dsn()?;

@@ -3,6 +3,58 @@
 
 use crate::vm::value::PhpValue;
 
+/// Borrowed/unboxed formatting argument avoiding `PhpValue` allocation for typed scalars.
+#[derive(Debug, Clone, Copy)]
+pub enum FormatArg<'a> {
+    Bool(bool),
+    Int(i64),
+    Float(f64),
+    Rune(char),
+    Str(&'a str),
+    Dyn(&'a PhpValue),
+}
+
+impl<'a> FormatArg<'a> {
+    #[inline]
+    pub fn to_php_value(self) -> PhpValue {
+        match self {
+            Self::Bool(b) => PhpValue::Bool(b),
+            Self::Int(n) => PhpValue::Int(n),
+            Self::Float(f) => PhpValue::float(f),
+            Self::Rune(c) => PhpValue::Rune(c),
+            Self::Str(s) => PhpValue::string(s),
+            Self::Dyn(v) => v.clone(),
+        }
+    }
+}
+
+/// Format a template using typed/borrowed [`FormatArg`] values.
+pub fn format_typed(template: &str, args: &[FormatArg<'_>]) -> String {
+    if !template.contains('{') {
+        let mut out = String::with_capacity(template.len() + args.len() * 8);
+        out.push_str(template);
+        for arg in args {
+            match *arg {
+                FormatArg::Bool(b) => out.push_str(if b { "1" } else { "" }),
+                FormatArg::Int(n) => {
+                    use std::fmt::Write as _;
+                    let _ = write!(out, "{}", n);
+                }
+                FormatArg::Float(f) => {
+                    use std::fmt::Write as _;
+                    let _ = write!(out, "{}", f);
+                }
+                FormatArg::Rune(c) => out.push(c),
+                FormatArg::Str(s) => out.push_str(s),
+                FormatArg::Dyn(v) => out.push_str(&v.to_php_string()),
+            }
+        }
+        return out;
+    }
+    let boxed: Vec<PhpValue> = args.iter().copied().map(FormatArg::to_php_value).collect();
+    format_rust_template(template, &boxed)
+}
+
 /// Format arguments for `Debug::print`, `Debug::println`, and `Str::format`.
 pub fn format_sys_args(args: &[PhpValue]) -> String {
     if args.is_empty() {

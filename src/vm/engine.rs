@@ -272,6 +272,18 @@ pub struct CallFrame {
     pub ip: usize,
     /// Base index into the VM's flat register file (`vm.registers[base_reg + r.index()]`).
     pub base_reg: usize,
+    /// Base index into unboxed `int_regs` (`Vec<i64>`).
+    pub base_int_reg: usize,
+    /// Base index into unboxed `float_regs` (`Vec<f64>`).
+    pub base_float_reg: usize,
+    /// Base index into unboxed `bool_regs` (`Vec<bool>`).
+    pub base_bool_reg: usize,
+    /// Base index into unboxed `rune_regs` (`Vec<char>`).
+    pub base_rune_reg: usize,
+    /// Base index into unboxed `str_regs` (`Vec<RhpString>`).
+    pub base_str_reg: usize,
+    /// Base index into unboxed `bytes_regs` (`Vec<Rc<[u8]>>`).
+    pub base_bytes_reg: usize,
     /// Number of virtual registers allocated to this frame.
     pub num_registers: usize,
     /// Destination register in the caller's frame where the return value should be stored.
@@ -326,6 +338,13 @@ pub struct VM {
     jit_enabled: bool,
     /// Contiguous virtual register file shared across all active [`CallFrame`]s.
     registers: Vec<PhpValue>,
+    /// Unboxed typed register banks for statically typed scalars/primitives.
+    int_regs: Vec<i64>,
+    float_regs: Vec<f64>,
+    bool_regs: Vec<bool>,
+    rune_regs: Vec<char>,
+    str_regs: Vec<crate::vm::value::RhpString>,
+    bytes_regs: Vec<Rc<[u8]>>,
     /// Active call stack frames.
     frames: Vec<CallFrame>,
     /// Argument staging buffer populated by `OpCode::PushArg`.
@@ -428,6 +447,12 @@ impl VM {
             module,
             jit_enabled,
             registers: Vec::with_capacity(initial_regs * 4),
+            int_regs: Vec::with_capacity(initial_regs * 2),
+            float_regs: Vec::with_capacity(initial_regs),
+            bool_regs: Vec::with_capacity(initial_regs),
+            rune_regs: Vec::with_capacity(16),
+            str_regs: Vec::with_capacity(initial_regs),
+            bytes_regs: Vec::with_capacity(16),
             frames: Vec::with_capacity(32),
             arg_buffer: Vec::with_capacity(16),
             upvalue_buffer: Vec::with_capacity(8),
@@ -1338,14 +1363,38 @@ impl VM {
         self.initialize_module_metadata()?;
 
         let main_num_regs = self.module.main_chunk.num_registers as usize;
+        let main_int_regs = self.module.main_chunk.num_int_regs;
+        let main_float_regs = self.module.main_chunk.num_float_regs;
+        let main_bool_regs = self.module.main_chunk.num_bool_regs;
+        let main_rune_regs = self.module.main_chunk.num_rune_regs;
+        let main_str_regs = self.module.main_chunk.num_str_regs;
+        let main_bytes_regs = self.module.main_chunk.num_bytes_regs;
         self.registers.clear();
         self.registers.resize(main_num_regs.max(1), PhpValue::Null);
+        self.int_regs.clear();
+        self.int_regs.resize(main_int_regs, 0);
+        self.float_regs.clear();
+        self.float_regs.resize(main_float_regs, 0.0);
+        self.bool_regs.clear();
+        self.bool_regs.resize(main_bool_regs, false);
+        self.rune_regs.clear();
+        self.rune_regs.resize(main_rune_regs, '\0');
+        self.str_regs.clear();
+        self.str_regs.resize(main_str_regs, crate::vm::value::RhpString::default());
+        self.bytes_regs.clear();
+        self.bytes_regs.resize(main_bytes_regs, Rc::from(&[][..]));
         self.frames.clear();
         self.frames.push(CallFrame {
             function_name: "<main>".to_string(),
             func_id: None,
             ip: 0,
             base_reg: 0,
+            base_int_reg: 0,
+            base_float_reg: 0,
+            base_bool_reg: 0,
+            base_rune_reg: 0,
+            base_str_reg: 0,
+            base_bytes_reg: 0,
             num_registers: main_num_regs,
             caller_dst: None,
             called_class: None,
@@ -1624,6 +1673,26 @@ impl VM {
                         regs[dst.index()] = val;
                     }
                 }
+                OpCode::JsonEncodeInt { dst, src }
+                | OpCode::JsonEncodeFloat { dst, src }
+                | OpCode::JsonEncodeBool { dst, src }
+                | OpCode::JsonEncodeRune { dst, src }
+                | OpCode::JsonEncodeStr { dst, src }
+                | OpCode::BoxInt { dst, src }
+                | OpCode::UnboxInt { dst, src }
+                | OpCode::BoxFloat { dst, src }
+                | OpCode::UnboxFloat { dst, src }
+                | OpCode::BoxBool { dst, src }
+                | OpCode::UnboxBool { dst, src }
+                | OpCode::BoxRune { dst, src }
+                | OpCode::UnboxRune { dst, src }
+                | OpCode::BoxStr { dst, src }
+                | OpCode::UnboxStr { dst, src }
+                | OpCode::BoxBytes { dst, src }
+                | OpCode::UnboxBytes { dst, src } => {
+                    let _ = Self::try_fast_typed_op(op, &mut regs, span)?;
+                    let _ = (dst, src);
+                }
                 OpCode::NewArray { dst, capacity } => {
                     regs[dst.index()] = if capacity == 0 {
                         PhpValue::EmptyArray
@@ -1760,6 +1829,12 @@ impl VM {
                             let popped = self.frames.pop().unwrap();
                             if popped.base_reg > 0 {
                                 self.registers.truncate(popped.base_reg);
+                        self.int_regs.truncate(popped.base_int_reg);
+                        self.float_regs.truncate(popped.base_float_reg);
+                        self.bool_regs.truncate(popped.base_bool_reg);
+                        self.rune_regs.truncate(popped.base_rune_reg);
+                        self.str_regs.truncate(popped.base_str_reg);
+                        self.bytes_regs.truncate(popped.base_bytes_reg);
                             }
                             if self.frames.len() <= stop_depth {
                                 return Ok(ret_val);
@@ -1881,6 +1956,27 @@ impl VM {
                         let res = self.exec_binary(fallback_bop, &left, &right, span)?;
                         self.registers[base_reg + dst.index()] = res;
                     }
+                }
+
+                OpCode::JsonEncodeInt { dst, src }
+                | OpCode::JsonEncodeFloat { dst, src }
+                | OpCode::JsonEncodeBool { dst, src }
+                | OpCode::JsonEncodeRune { dst, src }
+                | OpCode::JsonEncodeStr { dst, src }
+                | OpCode::BoxInt { dst, src }
+                | OpCode::UnboxInt { dst, src }
+                | OpCode::BoxFloat { dst, src }
+                | OpCode::UnboxFloat { dst, src }
+                | OpCode::BoxBool { dst, src }
+                | OpCode::UnboxBool { dst, src }
+                | OpCode::BoxRune { dst, src }
+                | OpCode::UnboxRune { dst, src }
+                | OpCode::BoxStr { dst, src }
+                | OpCode::UnboxStr { dst, src }
+                | OpCode::BoxBytes { dst, src }
+                | OpCode::UnboxBytes { dst, src } => {
+                    let _ = Self::try_fast_typed_op(op, &mut self.registers[base_reg..], span)?;
+                    let _ = (dst, src);
                 }
 
                 OpCode::IncDec { dst, src, is_inc } => {
@@ -2110,6 +2206,12 @@ impl VM {
                     let popped = self.frames.pop().unwrap();
                     if popped.base_reg > 0 {
                         self.registers.truncate(popped.base_reg);
+                        self.int_regs.truncate(popped.base_int_reg);
+                        self.float_regs.truncate(popped.base_float_reg);
+                        self.bool_regs.truncate(popped.base_bool_reg);
+                        self.rune_regs.truncate(popped.base_rune_reg);
+                        self.str_regs.truncate(popped.base_str_reg);
+                        self.bytes_regs.truncate(popped.base_bytes_reg);
                     }
 
                     if popped.function_name.ends_with("::__forwardTo") {
@@ -4717,11 +4819,32 @@ impl VM {
             }
         }
 
+        let base_int_reg = self.int_regs.len();
+        let base_float_reg = self.float_regs.len();
+        let base_bool_reg = self.bool_regs.len();
+        let base_rune_reg = self.rune_regs.len();
+        let base_str_reg = self.str_regs.len();
+        let base_bytes_reg = self.bytes_regs.len();
+        self.int_regs.resize(base_int_reg + func.chunk.num_int_regs, 0);
+        self.float_regs.resize(base_float_reg + func.chunk.num_float_regs, 0.0);
+        self.bool_regs.resize(base_bool_reg + func.chunk.num_bool_regs, false);
+        self.rune_regs.resize(base_rune_reg + func.chunk.num_rune_regs, '\0');
+        self.str_regs
+            .resize(base_str_reg + func.chunk.num_str_regs, crate::vm::value::RhpString::default());
+        self.bytes_regs
+            .resize(base_bytes_reg + func.chunk.num_bytes_regs, Rc::from(&[][..]));
+
         self.frames.push(CallFrame {
             function_name: func.name,
             func_id: Some(target_id),
             ip: 0,
             base_reg: new_base,
+            base_int_reg,
+            base_float_reg,
+            base_bool_reg,
+            base_rune_reg,
+            base_str_reg,
+            base_bytes_reg,
             num_registers: num_regs,
             caller_dst,
             called_class,
@@ -12761,6 +12884,12 @@ impl VM {
 
             let popped = self.frames.pop().unwrap();
             self.registers.truncate(popped.base_reg);
+                        self.int_regs.truncate(popped.base_int_reg);
+                        self.float_regs.truncate(popped.base_float_reg);
+                        self.bool_regs.truncate(popped.base_bool_reg);
+                        self.rune_regs.truncate(popped.base_rune_reg);
+                        self.str_regs.truncate(popped.base_str_reg);
+                        self.bytes_regs.truncate(popped.base_bytes_reg);
         }
 
         false
@@ -12998,6 +13127,76 @@ impl VM {
                     return Ok(None);
                 }
                 Ok(Some(BinaryOp::Add))
+            }
+            OpCode::JsonEncodeInt { dst, src } => {
+                if let PhpValue::Int(n) = &regs[src.index()] {
+                    regs[dst.index()] = PhpValue::String(crate::vm::facade::json_encode_i64(*n));
+                } else {
+                    let s = crate::vm::facade::php_value_to_json(&regs[src.index()]);
+                    regs[dst.index()] = PhpValue::string(s);
+                }
+                Ok(None)
+            }
+            OpCode::JsonEncodeFloat { dst, src } => {
+                if let PhpValue::Float(f) = &regs[src.index()] {
+                    let encoded = crate::vm::facade::json_encode_f64(*f).map_err(|msg| {
+                        RuntimeError::new(
+                            RuntimeErrorKind::Custom { message: msg },
+                            span,
+                        )
+                    })?;
+                    regs[dst.index()] = PhpValue::String(encoded);
+                } else {
+                    let s = crate::vm::facade::php_value_to_json(&regs[src.index()]);
+                    regs[dst.index()] = PhpValue::string(s);
+                }
+                Ok(None)
+            }
+            OpCode::JsonEncodeBool { dst, src } => {
+                if let PhpValue::Bool(b) = &regs[src.index()] {
+                    regs[dst.index()] = PhpValue::String(crate::vm::value::RhpString::from_str(
+                        if *b { "true" } else { "false" },
+                    ));
+                } else {
+                    let s = crate::vm::facade::php_value_to_json(&regs[src.index()]);
+                    regs[dst.index()] = PhpValue::string(s);
+                }
+                Ok(None)
+            }
+            OpCode::JsonEncodeRune { dst, src } => {
+                if let PhpValue::Rune(c) = &regs[src.index()] {
+                    regs[dst.index()] = PhpValue::String(crate::vm::facade::json_encode_rune(*c));
+                } else {
+                    let s = crate::vm::facade::php_value_to_json(&regs[src.index()]);
+                    regs[dst.index()] = PhpValue::string(s);
+                }
+                Ok(None)
+            }
+            OpCode::JsonEncodeStr { dst, src } => {
+                if let PhpValue::String(s) = &regs[src.index()] {
+                    regs[dst.index()] = PhpValue::String(crate::vm::facade::json_encode_str(s));
+                } else {
+                    let s = crate::vm::facade::php_value_to_json(&regs[src.index()]);
+                    regs[dst.index()] = PhpValue::string(s);
+                }
+                Ok(None)
+            }
+            OpCode::BoxInt { dst, src }
+            | OpCode::UnboxInt { dst, src }
+            | OpCode::BoxFloat { dst, src }
+            | OpCode::UnboxFloat { dst, src }
+            | OpCode::BoxBool { dst, src }
+            | OpCode::UnboxBool { dst, src }
+            | OpCode::BoxRune { dst, src }
+            | OpCode::UnboxRune { dst, src }
+            | OpCode::BoxStr { dst, src }
+            | OpCode::UnboxStr { dst, src }
+            | OpCode::BoxBytes { dst, src }
+            | OpCode::UnboxBytes { dst, src } => {
+                if dst != src {
+                    regs[dst.index()] = regs[src.index()].clone();
+                }
+                Ok(None)
             }
             _ => Ok(None),
         }
