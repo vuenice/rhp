@@ -718,7 +718,7 @@ mod struct_layout_tests {
     use crate::ir::{CompiledStruct, CompiledStructField};
     use crate::lexer::span::Span;
     use crate::type_system::types::RhpType;
-    use std::collections::HashMap;
+    use crate::collections::FxHashMap as HashMap;
 
     #[test]
     fn packed_layout_computes_offsets_for_primitives_and_rejects_heap_types() {
@@ -745,7 +745,7 @@ mod struct_layout_tests {
                     slot_index: 2,
                 },
             ],
-            field_indices: HashMap::new(),
+            field_indices: HashMap::default(),
             span: Span::default(),
         };
         let layout = compute_packed_struct_layout(&prim).expect("primitive struct should pack");
@@ -764,7 +764,7 @@ mod struct_layout_tests {
                 is_optional: false,
                 slot_index: 0,
             }],
-            field_indices: HashMap::new(),
+            field_indices: HashMap::default(),
             span: Span::default(),
         };
         assert!(compute_packed_struct_layout(&non_prim).is_none());

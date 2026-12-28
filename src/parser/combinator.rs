@@ -1,4 +1,4 @@
-use std::collections::HashSet;
+use crate::collections::FxHashSet as HashSet;
 use std::path::{Path, PathBuf};
 
 use crate::ast::{
@@ -79,7 +79,7 @@ pub struct CombinatorStream<'s> {
 
 impl<'s> CombinatorStream<'s> {
     pub fn new(tokens: Vec<SpannedToken<'s>>, file_id: usize) -> Self {
-        let mut user_functions = HashSet::new();
+        let mut user_functions = HashSet::default();
         // Pre-scan token stream to collect declared user function names (`function name(`)
         // so that calls before or after declaration are recognized as user-defined functions.
         let mut i = 0;

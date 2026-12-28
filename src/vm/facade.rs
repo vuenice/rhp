@@ -191,25 +191,25 @@ pub fn clear_runtime_closure_macros() {
 
 thread_local! {
     /// Active HTTP request parameters and formatted values.
-    static REQUEST_PARAMS: RefCell<IndexMap<String, PhpValue>> = RefCell::new(IndexMap::new());
+    static REQUEST_PARAMS: RefCell<crate::collections::FxIndexMap<String, PhpValue>> = RefCell::new(crate::collections::fx_index_map());
 
     /// Configured type formatting rules for request parameters.
     static REQUEST_TYPE_FORMATS: RefCell<rustc_hash::FxHashMap<String, String>> = RefCell::new(rustc_hash::FxHashMap::default());
 
     /// Active HTTP request headers.
-    static REQUEST_HEADERS: RefCell<IndexMap<String, String, rustc_hash::FxBuildHasher>> = RefCell::new(IndexMap::with_hasher(rustc_hash::FxBuildHasher));
+    static REQUEST_HEADERS: RefCell<crate::collections::FxIndexMap<String, String>> = RefCell::new(crate::collections::fx_index_map());
 
     /// Active server variables (Request::server).
-    static REQUEST_SERVER: RefCell<IndexMap<String, String, rustc_hash::FxBuildHasher>> = RefCell::new(IndexMap::with_hasher(rustc_hash::FxBuildHasher));
+    static REQUEST_SERVER: RefCell<crate::collections::FxIndexMap<String, String>> = RefCell::new(crate::collections::fx_index_map());
 
     /// Active session state.
-    static SESSION_DATA: RefCell<IndexMap<String, PhpValue>> = RefCell::new(IndexMap::new());
+    static SESSION_DATA: RefCell<crate::collections::FxIndexMap<String, PhpValue>> = RefCell::new(crate::collections::fx_index_map());
 
     /// Active cookies.
-    static COOKIE_DATA: RefCell<IndexMap<String, PhpValue>> = RefCell::new(IndexMap::new());
+    static COOKIE_DATA: RefCell<crate::collections::FxIndexMap<String, PhpValue>> = RefCell::new(crate::collections::fx_index_map());
 
     /// Active uploaded files from multipart request.
-    static REQUEST_FILES: RefCell<IndexMap<String, PhpValue>> = RefCell::new(IndexMap::new());
+    static REQUEST_FILES: RefCell<crate::collections::FxIndexMap<String, PhpValue>> = RefCell::new(crate::collections::fx_index_map());
 
     /// Active HTTP response state (status code, headers, content).
     pub(crate) static ACTIVE_RESPONSE: RefCell<ActiveResponseState> = RefCell::new(ActiveResponseState {
@@ -293,13 +293,13 @@ thread_local! {
 /// Per-request thread-local state snapshot swapped in/out on `corosensei` fiber
 /// suspend/resume so concurrent fibers on one worker thread never clobber each other.
 pub struct FiberRequestContext {
-    request_params: IndexMap<String, PhpValue>,
+    request_params: crate::collections::FxIndexMap<String, PhpValue>,
     request_type_formats: rustc_hash::FxHashMap<String, String>,
-    request_headers: IndexMap<String, String, rustc_hash::FxBuildHasher>,
-    request_server: IndexMap<String, String, rustc_hash::FxBuildHasher>,
-    session_data: IndexMap<String, PhpValue>,
-    cookie_data: IndexMap<String, PhpValue>,
-    request_files: IndexMap<String, PhpValue>,
+    request_headers: crate::collections::FxIndexMap<String, String>,
+    request_server: crate::collections::FxIndexMap<String, String>,
+    session_data: crate::collections::FxIndexMap<String, PhpValue>,
+    cookie_data: crate::collections::FxIndexMap<String, PhpValue>,
+    request_files: crate::collections::FxIndexMap<String, PhpValue>,
     active_response: ActiveResponseState,
     fast_http_meta: FastHttpMeta,
     thread_dsn: Option<String>,
@@ -310,13 +310,13 @@ impl FiberRequestContext {
     /// Create a fresh, empty request context for a new fiber.
     pub fn new() -> Self {
         Self {
-            request_params: IndexMap::new(),
+            request_params: crate::collections::fx_index_map(),
             request_type_formats: rustc_hash::FxHashMap::default(),
-            request_headers: IndexMap::with_hasher(rustc_hash::FxBuildHasher),
-            request_server: IndexMap::with_hasher(rustc_hash::FxBuildHasher),
-            session_data: IndexMap::new(),
-            cookie_data: IndexMap::new(),
-            request_files: IndexMap::new(),
+            request_headers: crate::collections::fx_index_map(),
+            request_server: crate::collections::fx_index_map(),
+            session_data: crate::collections::fx_index_map(),
+            cookie_data: crate::collections::fx_index_map(),
+            request_files: crate::collections::fx_index_map(),
             active_response: ActiveResponseState {
                 status: 200,
                 headers: IndexMap::with_hasher(rustc_hash::FxBuildHasher),
@@ -495,7 +495,7 @@ fn fast_url_decode(raw: &str) -> String {
     String::from_utf8_lossy(&out).into_owned()
 }
 
-fn parse_urlencoded_into(raw: &str, map: &mut IndexMap<String, PhpValue>) {
+fn parse_urlencoded_into(raw: &str, map: &mut crate::collections::FxIndexMap<String, PhpValue>) {
     for pair in raw.split('&') {
         if pair.is_empty() {
             continue;
@@ -1399,16 +1399,14 @@ fn dispatch_str(method: &str, args: &[PhpValue]) -> FacadeResult {
                     message: "Method mbStrlen() is not supported on bytes. Call ->decode() first to get a string.".to_string(),
                 }),
                 PhpValue::String(s) => {
-                    if enc.as_deref().map(|e| e.eq_ignore_ascii_case("UTF-8") || e.eq_ignore_ascii_case("UTF8")).unwrap_or(true) {
-                        if s.is_ascii() {
-                            Ok(PhpValue::Int(s.len() as i64))
-                        } else {
-                            Ok(PhpValue::Int(s.chars().count() as i64))
-                        }
-                    } else {
-                        let count = crate::vm::encoding::mb_strlen_encoding(s.as_bytes(), &enc.unwrap())
+                    if let Some(enc_name) = enc.as_deref().filter(|e| !e.eq_ignore_ascii_case("UTF-8") && !e.eq_ignore_ascii_case("UTF8")) {
+                        let count = crate::vm::encoding::mb_strlen_encoding(s.as_bytes(), enc_name)
                             .map_err(|(cls, msg)| RuntimeErrorKind::UncaughtException { class: cls, message: msg })?;
                         Ok(PhpValue::Int(count as i64))
+                    } else if s.is_ascii() {
+                        Ok(PhpValue::Int(s.len() as i64))
+                    } else {
+                        Ok(PhpValue::Int(s.chars().count() as i64))
                     }
                 }
                 other => Err(RuntimeErrorKind::TypeError {
@@ -4824,7 +4822,7 @@ fn dispatch_file(method: &str, args: &[PhpValue]) -> FacadeResult {
                     Ok(cell.borrow().get(&k).cloned().unwrap_or(PhpValue::Null))
                 }),
                 None => REQUEST_FILES.with(|cell| {
-                    Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                    Ok(fx_map_to_dict(&cell.borrow()))
                 }),
             }
         }
@@ -6521,7 +6519,7 @@ fn dispatch_session(method: &str, args: &[PhpValue]) -> FacadeResult {
         "get" => {
             if args.is_empty() {
                 return SESSION_DATA.with(|cell| {
-                    Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                    Ok(fx_map_to_dict(&cell.borrow()))
                 });
             }
             let key = get_arg_str(args, 0, "Session::get")?;
@@ -6551,7 +6549,7 @@ fn dispatch_session(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
         "all" => {
             SESSION_DATA.with(|cell| {
-                Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                Ok(fx_map_to_dict(&cell.borrow()))
             })
         }
         "forget" | "remove" | "delete" => {
@@ -6578,13 +6576,21 @@ fn dispatch_session(method: &str, args: &[PhpValue]) -> FacadeResult {
 // Cookie Facade
 // =========================================================================
 
+fn fx_map_to_dict(map: &crate::collections::FxIndexMap<String, PhpValue>) -> PhpValue {
+    let mut out = IndexMap::with_capacity(map.len());
+    for (k, v) in map {
+        out.insert(k.clone(), v.clone());
+    }
+    PhpValue::dict_from_map(out)
+}
+
 fn dispatch_cookie(method: &str, args: &[PhpValue]) -> FacadeResult {
     ensure_fast_cookies_parsed();
     match method {
         "get" => {
             if args.is_empty() {
                 return COOKIE_DATA.with(|cell| {
-                    Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                    Ok(fx_map_to_dict(&cell.borrow()))
                 });
             }
             let key = get_arg_str(args, 0, "Cookie::get")?;
@@ -6623,7 +6629,7 @@ fn dispatch_cookie(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
         "all" => {
             COOKIE_DATA.with(|cell| {
-                Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                Ok(fx_map_to_dict(&cell.borrow()))
             })
         }
         "forget" | "delete" | "remove" => {
@@ -6718,7 +6724,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             ensure_fast_params_parsed();
             if args.is_empty() {
                 return REQUEST_PARAMS.with(|cell| {
-                    Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                    Ok(fx_map_to_dict(&cell.borrow()))
                 });
             }
             let key = get_arg_str(args, 0, "Request::get")?;
@@ -6731,7 +6737,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             ensure_fast_params_parsed();
             if args.is_empty() {
                 return REQUEST_PARAMS.with(|cell| {
-                    Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                    Ok(fx_map_to_dict(&cell.borrow()))
                 });
             }
             let key = get_arg_str(args, 0, "Request::query")?;
@@ -6749,7 +6755,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
             ensure_fast_params_parsed();
             if args.is_empty() {
                 return REQUEST_PARAMS.with(|cell| {
-                    Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                    Ok(fx_map_to_dict(&cell.borrow()))
                 });
             }
             let key = get_arg_str(args, 0, "Request::body")?;
@@ -6766,7 +6772,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
         "all" => {
             ensure_fast_params_parsed();
             REQUEST_PARAMS.with(|cell| {
-                Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                Ok(fx_map_to_dict(&cell.borrow()))
             })
         }
         "only" => {
@@ -6833,7 +6839,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
                         *existing_val = formatted_val;
                     }
                 }
-                Ok(PhpValue::dict_from_map(map.clone()))
+                Ok(fx_map_to_dict(&map))
             })
         }
         "has" => {
@@ -6885,7 +6891,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
                 });
             }
             REQUEST_PARAMS.with(|cell| {
-                Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                Ok(fx_map_to_dict(&cell.borrow()))
             })
         }
         "file" => {
@@ -7049,7 +7055,7 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
         }
         "files" | "allFiles" => {
             REQUEST_FILES.with(|cell| {
-                Ok(PhpValue::dict_from_map(cell.borrow().clone()))
+                Ok(fx_map_to_dict(&cell.borrow()))
             })
         }
         "ip" => {

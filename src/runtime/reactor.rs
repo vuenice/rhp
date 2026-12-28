@@ -90,14 +90,13 @@ impl WorkerRouter {
     /// Route a request to the least-loaded worker. Returns an error if all
     /// workers are saturated or none are available.
     pub fn route(&self, msg: IpcMessage) -> Result<(), String> {
-        if self.slots.is_empty() {
-            return Err("No worker processes registered".to_string());
-        }
-        let best = self
+        let Some(best) = self
             .slots
             .iter()
             .min_by_key(|s| s.pending.load(Ordering::Relaxed))
-            .expect("slots is non-empty");
+        else {
+            return Err("No worker processes registered".to_string());
+        };
 
         best.pending.fetch_add(1, Ordering::Relaxed);
         let result = best.sender.send(msg);
@@ -110,16 +109,64 @@ impl WorkerRouter {
     /// Notify that a request has completed for a specific slot index.
     pub fn complete_slot_index(&self, index: usize) {
         if let Some(slot) = self.slots.get(index) {
-            slot.pending.fetch_sub(1, Ordering::Relaxed);
+            let _ = slot.pending.try_update(Ordering::Relaxed, Ordering::Relaxed, |v| {
+                Some(v.saturating_sub(1))
+            });
         }
     }
 }
 
 // ============================================================================
-// Simple HTTP/1.1 request parser
+// Bounds-checked, zero-copy HTTP/1.1 request parser
 // ============================================================================
 
-/// Minimal parsed HTTP/1.1 request.
+/// Maximum allowed HTTP/1.1 header section size (64 KiB).
+pub const MAX_HEADER_BYTES: usize = 64 * 1024;
+
+/// Maximum allowed buffered HTTP/1.1 request body size (16 MiB).
+pub const MAX_BODY_BYTES: usize = 16 * 1024 * 1024;
+
+/// Maximum number of idle 64 KiB read buffers cached per reactor thread.
+const MAX_POOLED_READ_BUFFERS: usize = 64;
+
+/// Errors returned when parsing untrusted HTTP/1.1 bytes.
+#[derive(Debug, Clone, PartialEq, Eq)]
+pub enum HttpParseError {
+    HeaderTooLarge,
+    InvalidUtf8,
+    InvalidRequestLine,
+    InvalidContentLength,
+    BodyTooLarge,
+}
+
+impl HttpParseError {
+    /// Appropriate HTTP status line response for this parse error.
+    pub fn http_status_response(&self) -> &'static [u8] {
+        match self {
+            Self::HeaderTooLarge => {
+                b"HTTP/1.1 431 Request Header Fields Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            }
+            Self::BodyTooLarge => {
+                b"HTTP/1.1 413 Payload Too Large\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            }
+            Self::InvalidUtf8 | Self::InvalidRequestLine | Self::InvalidContentLength => {
+                b"HTTP/1.1 400 Bad Request\r\ncontent-length: 0\r\nconnection: close\r\n\r\n"
+            }
+        }
+    }
+}
+
+/// Zero-copy borrowed view of a parsed HTTP/1.1 request.
+#[derive(Debug, Clone)]
+pub struct BorrowedHttpRequest<'a> {
+    pub method: &'a str,
+    pub uri: &'a str,
+    pub version: &'a str,
+    pub headers: Vec<(&'a str, &'a str)>,
+    pub body: &'a [u8],
+}
+
+/// Minimal parsed HTTP/1.1 request (owned).
 #[derive(Debug, Clone)]
 pub struct ParsedRequest {
     pub method: String,
@@ -136,66 +183,180 @@ impl ParsedRequest {
     }
 }
 
-/// Parse a minimal HTTP/1.1 request from a raw byte buffer.
-pub fn parse_http_request(buf: &[u8]) -> Option<ParsedRequest> {
-    let sep = find_double_crlf(buf)?;
-    let header_part = std::str::from_utf8(&buf[..sep]).ok()?;
-    let mut lines = header_part.lines();
+/// Parse an HTTP/1.1 request from `buf` without allocating `String`s or copying the body.
+///
+/// Returns:
+/// - `Ok(None)` if `buf` is incomplete and more bytes are needed from the socket.
+/// - `Ok(Some((req, total_bytes)))` on success, where `total_bytes` is the exact
+///   byte offset where the next pipelined request (if any) begins.
+/// - `Err(HttpParseError)` if the request violates framing or size limits.
+pub fn parse_http_request_borrowed(
+    buf: &[u8],
+) -> Result<Option<(BorrowedHttpRequest<'_>, usize)>, HttpParseError> {
+    let Some(sep) = find_double_crlf(buf) else {
+        if buf.len() > MAX_HEADER_BYTES {
+            return Err(HttpParseError::HeaderTooLarge);
+        }
+        return Ok(None);
+    };
 
-    let request_line = lines.next()?;
+    if sep > MAX_HEADER_BYTES {
+        return Err(HttpParseError::HeaderTooLarge);
+    }
+
+    let header_part = std::str::from_utf8(&buf[..sep]).map_err(|_| HttpParseError::InvalidUtf8)?;
+    let mut lines = header_part.split("\r\n");
+
+    let request_line = lines.next().ok_or(HttpParseError::InvalidRequestLine)?;
     let mut parts = request_line.splitn(3, ' ');
-    let method = parts.next()?.to_string();
-    let uri = parts.next()?.to_string();
-    let version = parts.next().unwrap_or("HTTP/1.1").to_string();
+    let method = parts.next().filter(|m| !m.is_empty()).ok_or(HttpParseError::InvalidRequestLine)?;
+    let uri = parts.next().filter(|u| !u.is_empty()).ok_or(HttpParseError::InvalidRequestLine)?;
+    let version = parts.next().unwrap_or("HTTP/1.1");
+    if !version.starts_with("HTTP/") {
+        return Err(HttpParseError::InvalidRequestLine);
+    }
 
-    let mut headers = Vec::new();
-    let mut content_length = 0usize;
+    let mut headers = Vec::with_capacity(16);
+    let mut content_length: usize = 0;
     for line in lines {
+        if line.is_empty() {
+            continue;
+        }
         if let Some((name, value)) = line.split_once(':') {
-            let name_lower = name.trim().to_ascii_lowercase();
-            let value_trimmed = value.trim().to_string();
-            if name_lower == "content-length" {
-                content_length = value_trimmed.parse().unwrap_or(0);
+            let name_trimmed = name.trim();
+            let value_trimmed = value.trim();
+            if name_trimmed.eq_ignore_ascii_case("content-length") {
+                let parsed_len = value_trimmed
+                    .parse::<usize>()
+                    .map_err(|_| HttpParseError::InvalidContentLength)?;
+                if parsed_len > MAX_BODY_BYTES {
+                    return Err(HttpParseError::BodyTooLarge);
+                }
+                content_length = parsed_len;
             }
-            headers.push((name_lower, value_trimmed));
+            headers.push((name_trimmed, value_trimmed));
         }
     }
 
-    let body_start = sep + 4;
-    if buf.len() < body_start + content_length {
-        return None;
-    }
-    let body = buf[body_start..body_start + content_length].to_vec();
+    let body_start = sep.checked_add(4).ok_or(HttpParseError::HeaderTooLarge)?;
+    let total_len = body_start
+        .checked_add(content_length)
+        .ok_or(HttpParseError::BodyTooLarge)?;
 
+    if buf.len() < total_len {
+        return Ok(None);
+    }
+
+    let body = &buf[body_start..total_len];
+    Ok(Some((
+        BorrowedHttpRequest {
+            method,
+            uri,
+            version,
+            headers,
+            body,
+        },
+        total_len,
+    )))
+}
+
+/// Parse a minimal HTTP/1.1 request from a raw byte buffer into owned fields.
+pub fn parse_http_request(buf: &[u8]) -> Option<ParsedRequest> {
+    let (req, _) = parse_http_request_borrowed(buf).ok()??;
     Some(ParsedRequest {
-        method,
-        uri,
-        version,
-        headers,
-        body,
+        method: req.method.to_string(),
+        uri: req.uri.to_string(),
+        version: req.version.to_string(),
+        headers: req
+            .headers
+            .into_iter()
+            .map(|(k, v)| (k.to_ascii_lowercase(), v.to_string()))
+            .collect(),
+        body: req.body.to_vec(),
     })
 }
 
+#[inline]
 fn find_double_crlf(buf: &[u8]) -> Option<usize> {
-    buf.windows(4).position(|w| w == b"\r\n\r\n")
+    let mut i = 0;
+    while i + 3 < buf.len() {
+        if let Some(pos) = buf[i..].iter().position(|&b| b == b'\r') {
+            let idx = i + pos;
+            if idx + 3 < buf.len()
+                && buf[idx + 1] == b'\n'
+                && buf[idx + 2] == b'\r'
+                && buf[idx + 3] == b'\n'
+            {
+                return Some(idx);
+            }
+            i = idx + 1;
+        } else {
+            return None;
+        }
+    }
+    None
 }
 
 // ============================================================================
 // Reactor execution loop
 // ============================================================================
 
+/// Read a complete HTTP/1.1 request from `stream` into `buf` (handling partial TCP reads).
+fn read_http_request_from_stream(
+    stream: &mut std::net::TcpStream,
+    buf: &mut Vec<u8>,
+) -> Result<Option<ParsedRequest>, HttpParseError> {
+    buf.clear();
+    let mut scratch = [0u8; 8192];
+
+    loop {
+        match parse_http_request_borrowed(buf) {
+            Ok(Some((req, _))) => {
+                return Ok(Some(ParsedRequest {
+                    method: req.method.to_string(),
+                    uri: req.uri.to_string(),
+                    version: req.version.to_string(),
+                    headers: req
+                        .headers
+                        .into_iter()
+                        .map(|(k, v)| (k.to_ascii_lowercase(), v.to_string()))
+                        .collect(),
+                    body: req.body.to_vec(),
+                }));
+            }
+            Ok(None) => {
+                if buf.len() >= MAX_HEADER_BYTES + MAX_BODY_BYTES {
+                    return Err(HttpParseError::BodyTooLarge);
+                }
+            }
+            Err(e) => return Err(e),
+        }
+
+        match stream.read(&mut scratch) {
+            Ok(0) => return Ok(None),
+            Ok(n) => buf.extend_from_slice(&scratch[..n]),
+            Err(_) => return Ok(None),
+        }
+    }
+}
+
 /// Run a synchronous reactor accept loop on a bound [`TcpListener`].
 ///
-/// Accepts client streams, parses HTTP/1.1 frames, handles WebSocket upgrades,
-/// dispatches requests to workers via [`WorkerRouter`], and returns 503 if overloaded.
+/// Accepts client streams, parses HTTP/1.1 frames using pooled read buffers,
+/// handles WebSocket upgrades, dispatches requests to workers via [`WorkerRouter`],
+/// and returns 503 if overloaded.
 pub fn run_reactor_simple(
     listener: TcpListener,
     router: WorkerRouter,
     handle: ReactorHandle,
 ) {
-    listener
-        .set_nonblocking(false)
-        .expect("Cannot set blocking mode");
+    if listener.set_nonblocking(false).is_err() {
+        return;
+    }
+
+    let mut read_buf_pool: crate::collections::ObjectPool<Vec<u8>> =
+        crate::collections::ObjectPool::new(MAX_POOLED_READ_BUFFERS);
+    let read_timeout = Some(std::time::Duration::from_secs(5));
 
     for stream in listener.incoming() {
         if handle.shutdown.load(Ordering::Relaxed) {
@@ -206,17 +367,38 @@ pub fn run_reactor_simple(
             Err(_) => continue,
         };
 
-        let mut buf = vec![0u8; 65536];
-        let n = match stream.read(&mut buf) {
-            Ok(n) if n > 0 => n,
-            _ => continue,
-        };
-        buf.truncate(n);
+        let _ = stream.set_nodelay(true);
+        let _ = stream.set_read_timeout(read_timeout);
 
-        let req = match parse_http_request(&buf) {
-            Some(r) => r,
-            None => continue,
+        let mut buf = read_buf_pool.acquire_with(|| Vec::with_capacity(MAX_HEADER_BYTES));
+        let req = match read_http_request_from_stream(&mut stream, &mut buf) {
+            Ok(Some(r)) => r,
+            Ok(None) => {
+                read_buf_pool.release_with(buf, |b| {
+                    b.clear();
+                    if b.capacity() > MAX_HEADER_BYTES * 4 {
+                        b.shrink_to(MAX_HEADER_BYTES);
+                    }
+                });
+                continue;
+            }
+            Err(err) => {
+                let _ = stream.write_all(err.http_status_response());
+                read_buf_pool.release_with(buf, |b| {
+                    b.clear();
+                    if b.capacity() > MAX_HEADER_BYTES * 4 {
+                        b.shrink_to(MAX_HEADER_BYTES);
+                    }
+                });
+                continue;
+            }
         };
+        read_buf_pool.release_with(buf, |b| {
+            b.clear();
+            if b.capacity() > MAX_HEADER_BYTES * 4 {
+                b.shrink_to(MAX_HEADER_BYTES);
+            }
+        });
 
         let request_id = RequestId::next();
         handle.total_requests.fetch_add(1, Ordering::Relaxed);
@@ -226,6 +408,7 @@ pub fn run_reactor_simple(
             let accept_key = crate::runtime::websocket::compute_sec_websocket_accept(&sec_ws_key);
             let resp = crate::runtime::websocket::build_upgrade_response(&accept_key);
             if stream.write_all(resp.as_bytes()).is_ok() && stream.flush().is_ok() {
+                let _ = stream.set_read_timeout(None);
                 let conn_id = crate::runtime::websocket::next_connection_id();
                 let hub = crate::runtime::websocket::get_websocket_hub();
                 if let Ok(cloned) = stream.try_clone() {
@@ -365,3 +548,61 @@ pub fn handle_reactor_websocket_session(
 
     hub.unregister(conn_id);
 }
+
+#[cfg(test)]
+mod tests {
+    use super::*;
+
+    #[test]
+    fn test_borrowed_parser_pipelined_offset() {
+        let raw = b"POST /api HTTP/1.1\r\nHost: localhost\r\nContent-Length: 5\r\n\r\nhelloGET /next HTTP/1.1\r\n\r\n";
+        let (req, consumed) = parse_http_request_borrowed(raw)
+            .expect("valid request")
+            .expect("complete request");
+        assert_eq!(req.method, "POST");
+        assert_eq!(req.uri, "/api");
+        assert_eq!(req.body, b"hello");
+        assert_eq!(&raw[consumed..], b"GET /next HTTP/1.1\r\n\r\n");
+    }
+
+    #[test]
+    fn test_rejects_malformed_and_overflowing_content_length() {
+        let bad = b"POST / HTTP/1.1\r\nContent-Length: abc\r\n\r\n";
+        assert_eq!(
+            parse_http_request_borrowed(bad).unwrap_err(),
+            HttpParseError::InvalidContentLength
+        );
+
+        let huge = format!(
+            "POST / HTTP/1.1\r\nContent-Length: {}\r\n\r\n",
+            usize::MAX
+        );
+        assert_eq!(
+            parse_http_request_borrowed(huge.as_bytes()).unwrap_err(),
+            HttpParseError::BodyTooLarge
+        );
+    }
+
+    #[test]
+    fn test_rejects_oversized_headers() {
+        let oversized = vec![b'A'; MAX_HEADER_BYTES + 1];
+        assert_eq!(
+            parse_http_request_borrowed(&oversized).unwrap_err(),
+            HttpParseError::HeaderTooLarge
+        );
+    }
+
+    #[test]
+    fn test_worker_router_empty_and_saturating_complete() {
+        let router = WorkerRouter::new(vec![]);
+        assert!(router
+            .route(IpcMessage::WsClose {
+                conn_id: 1,
+                code: 1000,
+                reason: String::new(),
+            })
+            .is_err());
+        router.complete_slot_index(0);
+    }
+}
+

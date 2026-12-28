@@ -52,3 +52,38 @@ libc = "0.2"
 [profile.release]
 lto = "thin"
 codegen-units = 1
+
+[lints.rust]
+unused_must_use = "deny"
+unreachable_patterns = "warn"
+unused_imports = "warn"
+unused_mut = "warn"
+unused_variables = "warn"
+unused_assignments = "warn"
+
+[lints.clippy]
+# == soundness / leak prevention ==
+undocumented_unsafe_blocks = "deny"
+not_unsafe_ptr_arg_deref = "deny"
+mem_forget = "deny"
+cast_ptr_alignment = "deny"
+transmute_ptr_to_ptr = "deny"
+as_ptr_cast_mut = "deny"
+drop_non_drop = "deny"
+uninit_vec = "deny"
+
+# == performance ==
+redundant_clone = "warn"
+unnecessary_to_owned = "warn"
+needless_collect = "warn"
+or_fun_call = "warn"
+large_enum_variant = "warn"
+large_types_passed_by_value = "warn"
+
+# == clarity / api hygiene ==
+todo = "deny"
+unimplemented = "deny"
+dbg_macro = "deny"
+clone_on_copy = "warn"
+useless_conversion = "warn"
+

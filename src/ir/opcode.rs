@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 use std::fmt;
 
 use crate::ast::{expr::BinaryOp, types::CastType};

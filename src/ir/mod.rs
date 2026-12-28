@@ -17,7 +17,7 @@ pub mod error;
 pub mod lower;
 pub mod opcode;
 
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 use std::fmt;
 
 use crate::ast::{

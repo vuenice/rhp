@@ -5,6 +5,7 @@
 //! - **Production Mode**: Linear IR opcode register VM with Cranelift JIT compilation.
 
 pub mod ast;
+pub mod collections;
 pub mod diagnostic;
 pub mod expand;
 pub mod ir;

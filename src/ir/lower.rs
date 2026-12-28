@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use crate::collections::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::ast::{
     expr::{Argument, ArrayElement, AssignOp, BinaryOp, Expr, ExprKind, Literal, StringPart, UnaryOp},
@@ -78,16 +78,16 @@ impl ChunkBuilder {
         Self {
             scope_name: scope_name.into(),
             chunk: BytecodeChunk::new(),
-            string_pool: HashMap::new(),
-            int_pool: HashMap::new(),
-            type_pool: HashMap::new(),
-            globals: HashSet::new(),
+            string_pool: HashMap::default(),
+            int_pool: HashMap::default(),
+            type_pool: HashMap::default(),
+            globals: HashSet::default(),
             loop_stack: Vec::new(),
             expected_return_type,
             enclosing_class,
             inferred_var_types,
             return_contract: None,
-            var_contracts: HashMap::new(),
+            var_contracts: HashMap::default(),
         }
     }
 
@@ -272,10 +272,10 @@ impl<'a> IrLowerer<'a> {
             type_info,
             module: IrModule::new(),
             current_namespace: None,
-            use_aliases: HashMap::new(),
+            use_aliases: HashMap::default(),
             synthetic_counter: 0,
-            escaped_classes: HashSet::new(),
-            empty_promotions: HashMap::new(),
+            escaped_classes: HashSet::default(),
+            empty_promotions: HashMap::default(),
             emit_contract_guards: cfg!(debug_assertions),
         }
     }
@@ -292,10 +292,10 @@ impl<'a> IrLowerer<'a> {
             type_info,
             module: base_module,
             current_namespace: None,
-            use_aliases: HashMap::new(),
+            use_aliases: HashMap::default(),
             synthetic_counter: 0,
-            escaped_classes: HashSet::new(),
-            empty_promotions: HashMap::new(),
+            escaped_classes: HashSet::default(),
+            empty_promotions: HashMap::default(),
             emit_contract_guards: cfg!(debug_assertions),
         }
     }
@@ -374,7 +374,7 @@ impl<'a> IrLowerer<'a> {
     /// Lower a single standalone [`Expr`] (`ASTNode`) into a [`BytecodeChunk`] that evaluates
     /// the expression and returns its resulting register value.
     pub fn lower_expr_standalone(mut self, expr: &Expr<'_>) -> Result<BytecodeChunk, IrError> {
-        let mut builder = ChunkBuilder::new("<expr>", None, None, HashMap::new());
+        let mut builder = ChunkBuilder::new("<expr>", None, None, HashMap::default());
         let result_reg = self.lower_expr(&mut builder, expr, None)?;
         builder.emit(
             OpCode::Return {
@@ -477,7 +477,7 @@ impl<'a> IrLowerer<'a> {
                     if !self.module.struct_index.contains_key(&name) {
                         let id = self.module.structs.len() as u32;
                         let mut fields = Vec::with_capacity(st.fields.len());
-                        let mut field_indices = HashMap::with_capacity(st.fields.len());
+                        let mut field_indices = HashMap::with_capacity_and_hasher(st.fields.len(), crate::collections::FxBuildHasher);
                         for (slot_index, f) in st.fields.iter().enumerate() {
                             let mut ty = self
                                 .resolve_type_hint(&f.type_hint, None)
@@ -4123,7 +4123,7 @@ impl<'a> IrLowerer<'a> {
         // Reserve r0 for `$this` to support instance method receivers and dynamic macros
         let _ = fb.get_or_alloc_local("$this", None, false, false, span);
 
-        let mut param_names = HashSet::new();
+        let mut param_names = HashSet::default();
         let mut compiled_params = Vec::with_capacity(params.len());
         for param in params {
             let norm = normalize_var_name(param.name.name);
@@ -4416,7 +4416,7 @@ impl<'a> IrLowerer<'a> {
         };
         let mut properties = Vec::new();
         let mut constants = Vec::new();
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         let mut traits = Vec::new();
         let mut trait_uses = Vec::new();
 
@@ -4579,7 +4579,7 @@ impl<'a> IrLowerer<'a> {
         };
         let mut properties = Vec::new();
         let mut constants = Vec::new();
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         let mut traits = Vec::new();
         let mut trait_uses = Vec::new();
 
@@ -4751,7 +4751,7 @@ impl<'a> IrLowerer<'a> {
         };
 
         // 1. Collect candidates for each method provided by used traits
-        let mut candidates_map: HashMap<String, Vec<(String, FunctionId)>> = HashMap::new();
+        let mut candidates_map: HashMap<String, Vec<(String, FunctionId)>> = HashMap::default();
         for tr_name in &cls_traits {
             let clean = tr_name.strip_prefix('\\').unwrap_or(tr_name);
             let tr_class = self
@@ -4860,7 +4860,7 @@ impl<'a> IrLowerer<'a> {
         } else {
             iface.name.name.to_string()
         };
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         for m in &iface.methods {
             let method_key = format!("{}::{}", iface_name, m.function.name.name);
             let is_blocking = m.attributes.iter().chain(&m.function.attributes).any(|a| {
@@ -4930,7 +4930,7 @@ impl<'a> IrLowerer<'a> {
             });
         }
 
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         for m in &enm.methods {
             let method_key = format!("{}::{}", enum_name, m.function.name.name);
             let is_blocking = m.attributes.iter().chain(&m.function.attributes).any(|a| {
@@ -4988,7 +4988,7 @@ impl<'a> IrLowerer<'a> {
             format!("{}::<init>", enclosing_class),
             None,
             Some(enclosing_class.to_string()),
-            HashMap::new(),
+            HashMap::default(),
         );
         let reg = self.lower_expr(&mut b, expr, None)?;
         b.emit(OpCode::Return { value: Some(reg) }, expr.span);
@@ -5469,8 +5469,8 @@ impl<'s> AstVisitor<'s> for EmptyPromo<'s> {
 
 fn collect_empty_promotions(stmts: &[Stmt<'_>]) -> HashMap<(usize, usize, usize), IrCollectionKind> {
     let mut promo = EmptyPromo {
-        open: HashMap::new(),
-        out: HashMap::new(),
+        open: HashMap::default(),
+        out: HashMap::default(),
         _life: std::marker::PhantomData,
     };
     for stmt in stmts {

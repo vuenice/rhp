@@ -369,7 +369,7 @@ pub struct VM {
     /// Primary file path of the executing source script.
     pub file_path: Option<String>,
     /// Table of source file paths indexed by file_id for stack traces.
-    pub source_files: HashMap<usize, String>,
+    pub source_files: crate::collections::FxHashMap<usize, String>,
     /// When true, function arguments are not captured into exception stack frames (zend.exception_ignore_args).
     pub exception_ignore_args: bool,
     /// Configured instruction tick budget before cooperative preemption (default: 10,000).

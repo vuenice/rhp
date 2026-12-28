@@ -1079,7 +1079,6 @@ mod struct_interop_tests {
     use crate::ir::{CompiledStruct, CompiledStructField};
     use crate::lexer::span::Span;
     use crate::type_system::types::{CollectionSubtype, RhpType};
-    use std::collections::HashMap;
 
     #[test]
     fn imports_rust_struct_and_exports_rhp_struct_to_rust() {
@@ -1118,7 +1117,7 @@ mod struct_interop_tests {
                     slot_index: 1,
                 },
             ],
-            field_indices: HashMap::new(),
+            field_indices: crate::collections::FxHashMap::default(),
             span: Span::default(),
         };
         let rust_out = rhp_struct_to_rust_code(&compiled);

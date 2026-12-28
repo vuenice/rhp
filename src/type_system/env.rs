@@ -4,7 +4,7 @@ use crate::type_system::{
     error::{TypeError, TypeErrorKind},
     types::{CollectionSubtype, RhpType, TypeHierarchy},
 };
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 
 /// Tracks a local variable's dynamically inferred type and optional locked type annotation (`int $x`).
 #[derive(Debug, Clone, PartialEq)]
@@ -33,9 +33,9 @@ pub struct TypeEnvironment {
 impl TypeEnvironment {
     pub fn new() -> Self {
         Self {
-            vars: HashMap::new(),
-            string_specs: HashMap::new(),
-            readonly_prop_overrides: HashMap::new(),
+            vars: HashMap::default(),
+            string_specs: HashMap::default(),
+            readonly_prop_overrides: HashMap::default(),
         }
     }
 
