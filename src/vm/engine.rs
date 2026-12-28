@@ -1595,6 +1595,35 @@ impl VM {
                     let val = self.exec_binary(bop, &regs[lhs.index()], &regs[rhs.index()], span)?;
                     regs[dst.index()] = val;
                 }
+                OpCode::IntAdd { dst, lhs, rhs }
+                | OpCode::IntSub { dst, lhs, rhs }
+                | OpCode::IntMul { dst, lhs, rhs }
+                | OpCode::IntMod { dst, lhs, rhs }
+                | OpCode::IntLt { dst, lhs, rhs }
+                | OpCode::IntLe { dst, lhs, rhs }
+                | OpCode::IntGt { dst, lhs, rhs }
+                | OpCode::IntGe { dst, lhs, rhs }
+                | OpCode::IntEq { dst, lhs, rhs }
+                | OpCode::IntNe { dst, lhs, rhs }
+                | OpCode::FloatAdd { dst, lhs, rhs }
+                | OpCode::FloatSub { dst, lhs, rhs }
+                | OpCode::FloatMul { dst, lhs, rhs }
+                | OpCode::FloatDiv { dst, lhs, rhs }
+                | OpCode::FloatLt { dst, lhs, rhs }
+                | OpCode::FloatLe { dst, lhs, rhs }
+                | OpCode::FloatGt { dst, lhs, rhs }
+                | OpCode::FloatGe { dst, lhs, rhs }
+                | OpCode::StrConcat { dst, lhs, rhs } => {
+                    if let Some(fallback_bop) = Self::try_fast_typed_op(op, &mut regs, span)? {
+                        let val = self.exec_binary(
+                            fallback_bop,
+                            &regs[lhs.index()],
+                            &regs[rhs.index()],
+                            span,
+                        )?;
+                        regs[dst.index()] = val;
+                    }
+                }
                 OpCode::NewArray { dst, capacity } => {
                     regs[dst.index()] = if capacity == 0 {
                         PhpValue::EmptyArray
@@ -1823,6 +1852,35 @@ impl VM {
                     let right = self.registers[base_reg + rhs.index()].clone();
                     let res = self.exec_binary(bop, &left, &right, span)?;
                     self.registers[base_reg + dst.index()] = res;
+                }
+
+                OpCode::IntAdd { dst, lhs, rhs }
+                | OpCode::IntSub { dst, lhs, rhs }
+                | OpCode::IntMul { dst, lhs, rhs }
+                | OpCode::IntMod { dst, lhs, rhs }
+                | OpCode::IntLt { dst, lhs, rhs }
+                | OpCode::IntLe { dst, lhs, rhs }
+                | OpCode::IntGt { dst, lhs, rhs }
+                | OpCode::IntGe { dst, lhs, rhs }
+                | OpCode::IntEq { dst, lhs, rhs }
+                | OpCode::IntNe { dst, lhs, rhs }
+                | OpCode::FloatAdd { dst, lhs, rhs }
+                | OpCode::FloatSub { dst, lhs, rhs }
+                | OpCode::FloatMul { dst, lhs, rhs }
+                | OpCode::FloatDiv { dst, lhs, rhs }
+                | OpCode::FloatLt { dst, lhs, rhs }
+                | OpCode::FloatLe { dst, lhs, rhs }
+                | OpCode::FloatGt { dst, lhs, rhs }
+                | OpCode::FloatGe { dst, lhs, rhs }
+                | OpCode::StrConcat { dst, lhs, rhs } => {
+                    if let Some(fallback_bop) =
+                        Self::try_fast_typed_op(op, &mut self.registers[base_reg..], span)?
+                    {
+                        let left = self.registers[base_reg + lhs.index()].clone();
+                        let right = self.registers[base_reg + rhs.index()].clone();
+                        let res = self.exec_binary(fallback_bop, &left, &right, span)?;
+                        self.registers[base_reg + dst.index()] = res;
+                    }
                 }
 
                 OpCode::IncDec { dst, src, is_inc } => {
@@ -12781,6 +12839,167 @@ impl VM {
                 }
             }
             IrUnaryOp::Silence => Ok(src.clone()),
+        }
+    }
+
+    /// Execute a specialized typed opcode directly on `regs` without cloning `PhpValue`s.
+    /// Returns `Ok(None)` if handled, or `Ok(Some(fallback_op))` if operands require dynamic fallback.
+    #[inline]
+    fn try_fast_typed_op(
+        op: OpCode,
+        regs: &mut [PhpValue],
+        span: Span,
+    ) -> Result<Option<BinaryOp>, RuntimeError> {
+        match op {
+            OpCode::IntAdd { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    if let Some(res) = a.checked_add(*b) {
+                        regs[dst.index()] = PhpValue::Int(res);
+                        return Ok(None);
+                    }
+                }
+                Ok(Some(BinaryOp::Add))
+            }
+            OpCode::IntSub { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    if let Some(res) = a.checked_sub(*b) {
+                        regs[dst.index()] = PhpValue::Int(res);
+                        return Ok(None);
+                    }
+                }
+                Ok(Some(BinaryOp::Sub))
+            }
+            OpCode::IntMul { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    if let Some(res) = a.checked_mul(*b) {
+                        regs[dst.index()] = PhpValue::Int(res);
+                        return Ok(None);
+                    }
+                }
+                Ok(Some(BinaryOp::Mul))
+            }
+            OpCode::IntMod { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    if *b == 0 {
+                        return Err(RuntimeError::new(RuntimeErrorKind::DivisionByZero, span));
+                    }
+                    regs[dst.index()] = PhpValue::Int(a.wrapping_rem(*b));
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Mod))
+            }
+            OpCode::IntLt { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a < *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Lt))
+            }
+            OpCode::IntLe { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a <= *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::LtEq))
+            }
+            OpCode::IntGt { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a > *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Gt))
+            }
+            OpCode::IntGe { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a >= *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::GtEq))
+            }
+            OpCode::IntEq { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a == *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Eq))
+            }
+            OpCode::IntNe { dst, lhs, rhs } => {
+                if let (PhpValue::Int(a), PhpValue::Int(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a != *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::NotEq))
+            }
+            OpCode::FloatAdd { dst, lhs, rhs } => {
+                if let (PhpValue::Float(a), PhpValue::Float(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::float(*a + *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Add))
+            }
+            OpCode::FloatSub { dst, lhs, rhs } => {
+                if let (PhpValue::Float(a), PhpValue::Float(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::float(*a - *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Sub))
+            }
+            OpCode::FloatMul { dst, lhs, rhs } => {
+                if let (PhpValue::Float(a), PhpValue::Float(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::float(*a * *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Mul))
+            }
+            OpCode::FloatDiv { dst, lhs, rhs } => {
+                if let (PhpValue::Float(a), PhpValue::Float(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    if *b == 0.0 {
+                        return Err(RuntimeError::new(RuntimeErrorKind::DivisionByZero, span));
+                    }
+                    regs[dst.index()] = PhpValue::float(*a / *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Div))
+            }
+            OpCode::FloatLt { dst, lhs, rhs } => {
+                if let (PhpValue::Float(a), PhpValue::Float(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a < *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Lt))
+            }
+            OpCode::FloatLe { dst, lhs, rhs } => {
+                if let (PhpValue::Float(a), PhpValue::Float(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a <= *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::LtEq))
+            }
+            OpCode::FloatGt { dst, lhs, rhs } => {
+                if let (PhpValue::Float(a), PhpValue::Float(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a > *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Gt))
+            }
+            OpCode::FloatGe { dst, lhs, rhs } => {
+                if let (PhpValue::Float(a), PhpValue::Float(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    regs[dst.index()] = PhpValue::Bool(*a >= *b);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::GtEq))
+            }
+            OpCode::StrConcat { dst, lhs, rhs } => {
+                if let (PhpValue::String(a), PhpValue::String(b)) = (&regs[lhs.index()], &regs[rhs.index()]) {
+                    let mut out = String::with_capacity(a.len() + b.len());
+                    out.push_str(a);
+                    out.push_str(b);
+                    regs[dst.index()] = PhpValue::string(out);
+                    return Ok(None);
+                }
+                Ok(Some(BinaryOp::Add))
+            }
+            _ => Ok(None),
         }
     }
 

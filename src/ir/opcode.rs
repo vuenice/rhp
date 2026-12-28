@@ -228,6 +228,29 @@ pub enum OpCode {
         rhs: Reg,
     },
 
+    // Specialized unboxed typed opcodes (bypass generic PhpValue::clone + exec_binary)
+    IntAdd { dst: Reg, lhs: Reg, rhs: Reg },
+    IntSub { dst: Reg, lhs: Reg, rhs: Reg },
+    IntMul { dst: Reg, lhs: Reg, rhs: Reg },
+    IntMod { dst: Reg, lhs: Reg, rhs: Reg },
+    IntLt { dst: Reg, lhs: Reg, rhs: Reg },
+    IntLe { dst: Reg, lhs: Reg, rhs: Reg },
+    IntGt { dst: Reg, lhs: Reg, rhs: Reg },
+    IntGe { dst: Reg, lhs: Reg, rhs: Reg },
+    IntEq { dst: Reg, lhs: Reg, rhs: Reg },
+    IntNe { dst: Reg, lhs: Reg, rhs: Reg },
+
+    FloatAdd { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatSub { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatMul { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatDiv { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatLt { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatLe { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatGt { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatGe { dst: Reg, lhs: Reg, rhs: Reg },
+
+    StrConcat { dst: Reg, lhs: Reg, rhs: Reg },
+
     /// `dst = src + 1` (if `is_inc`) or `src - 1`
     IncDec { dst: Reg, src: Reg, is_inc: bool },
 
@@ -574,6 +597,25 @@ impl fmt::Display for OpCode {
             OpCode::Binary { dst, op, lhs, rhs } => {
                 write!(f, "BINARY          {}, {} {} {}", dst, lhs, op, rhs)
             }
+            OpCode::IntAdd { dst, lhs, rhs } => write!(f, "INT_ADD         {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntSub { dst, lhs, rhs } => write!(f, "INT_SUB         {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntMul { dst, lhs, rhs } => write!(f, "INT_MUL         {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntMod { dst, lhs, rhs } => write!(f, "INT_MOD         {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntLt { dst, lhs, rhs } => write!(f, "INT_LT          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntLe { dst, lhs, rhs } => write!(f, "INT_LE          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntGt { dst, lhs, rhs } => write!(f, "INT_GT          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntGe { dst, lhs, rhs } => write!(f, "INT_GE          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntEq { dst, lhs, rhs } => write!(f, "INT_EQ          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntNe { dst, lhs, rhs } => write!(f, "INT_NE          {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatAdd { dst, lhs, rhs } => write!(f, "FLOAT_ADD       {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatSub { dst, lhs, rhs } => write!(f, "FLOAT_SUB       {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatMul { dst, lhs, rhs } => write!(f, "FLOAT_MUL       {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatDiv { dst, lhs, rhs } => write!(f, "FLOAT_DIV       {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatLt { dst, lhs, rhs } => write!(f, "FLOAT_LT        {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatLe { dst, lhs, rhs } => write!(f, "FLOAT_LE        {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatGt { dst, lhs, rhs } => write!(f, "FLOAT_GT        {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatGe { dst, lhs, rhs } => write!(f, "FLOAT_GE        {}, {}, {}", dst, lhs, rhs),
+            OpCode::StrConcat { dst, lhs, rhs } => write!(f, "STR_CONCAT      {}, {}, {}", dst, lhs, rhs),
             OpCode::IncDec { dst, src, is_inc } => {
                 let op = if *is_inc { "INC" } else { "DEC" };
                 write!(f, "{:<15} {}, {}", op, dst, src)

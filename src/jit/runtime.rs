@@ -176,3 +176,98 @@ pub extern "C" fn rhp_jit_array_push_int(array_reg: u32, val: i64) {
         }
     }
 }
+
+/// Runtime helper called from Cranelift-compiled loops to query the length of a list/array register.
+/// Returns `-1` if the register does not hold a collection.
+#[unsafe(no_mangle)]
+pub extern "C" fn rhp_jit_array_len(array_reg: u32) -> i64 {
+    let ptr = CURRENT_JIT_REGS.with(|c| c.get());
+    if ptr.is_null() {
+        return -1;
+    }
+    // SAFETY: `CURRENT_JIT_REGS` points to the active VM register slice for the duration of the JIT call.
+    let target = unsafe { &*ptr.add(array_reg as usize) };
+    match target {
+        PhpValue::EmptyArray => 0,
+        PhpValue::List(arr) | PhpValue::Array(arr) => arr.borrow().len() as i64,
+        PhpValue::Dict(d) => d.borrow().len() as i64,
+        PhpValue::Set(s) => s.borrow().len() as i64,
+        PhpValue::HashMap(m) => m.borrow().len() as i64,
+        _ => -1,
+    }
+}
+
+/// Runtime helper called from Cranelift-compiled loops to read an integer element at `index`.
+/// Sets `*out_ok = 1` on success, or `0` to trigger safe VM deoptimization.
+#[unsafe(no_mangle)]
+pub extern "C" fn rhp_jit_array_get_int(array_reg: u32, index: i64, out_ok: *mut i64) -> i64 {
+    let ptr = CURRENT_JIT_REGS.with(|c| c.get());
+    if ptr.is_null() || index < 0 || out_ok.is_null() {
+        if !out_ok.is_null() {
+            // SAFETY: `out_ok` was checked non-null above.
+            unsafe { *out_ok = 0 };
+        }
+        return 0;
+    }
+    // SAFETY: `CURRENT_JIT_REGS` points to the active VM register slice for the duration of the JIT call.
+    let target = unsafe { &*ptr.add(array_reg as usize) };
+    let idx = index as usize;
+    let val = match target {
+        PhpValue::List(arr) | PhpValue::Array(arr) => match arr.borrow().get(idx) {
+            Some(PhpValue::Int(n)) => Some(*n),
+            _ => None,
+        },
+        _ => None,
+    };
+    match val {
+        Some(n) => {
+            // SAFETY: `out_ok` was checked non-null above.
+            unsafe { *out_ok = 1 };
+            n
+        }
+        None => {
+            // SAFETY: `out_ok` was checked non-null above.
+            unsafe { *out_ok = 0 };
+            0
+        }
+    }
+}
+
+/// Runtime helper called from Cranelift-compiled loops to write an integer element at `index`.
+/// Returns `1` on success, or `0` to trigger safe VM deoptimization.
+#[unsafe(no_mangle)]
+pub extern "C" fn rhp_jit_array_set_int(array_reg: u32, index: i64, val: i64) -> i64 {
+    let ptr = CURRENT_JIT_REGS.with(|c| c.get());
+    if ptr.is_null() || index < 0 {
+        return 0;
+    }
+    // SAFETY: `CURRENT_JIT_REGS` points to the active VM register slice for the duration of the JIT call.
+    let target = unsafe { &mut *ptr.add(array_reg as usize) };
+    let idx = index as usize;
+    match target {
+        PhpValue::List(_) => {
+            target.ensure_list_mut();
+            if let PhpValue::List(arr) = target {
+                let mut guard = arr.borrow_mut();
+                if idx < guard.len() {
+                    guard[idx] = PhpValue::Int(val);
+                    return 1;
+                }
+            }
+            0
+        }
+        PhpValue::Array(_) => {
+            target.ensure_array_mut();
+            if let PhpValue::Array(arr) = target {
+                let mut guard = arr.borrow_mut();
+                if idx < guard.len() {
+                    guard[idx] = PhpValue::Int(val);
+                    return 1;
+                }
+            }
+            0
+        }
+        _ => 0,
+    }
+}
+

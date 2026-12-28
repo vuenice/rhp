@@ -218,6 +218,9 @@ thread_local! {
         cookies: Vec::new(),
         content: None,
     });
+
+    /// Reusable scratch buffer for Response::json formatting (avoids per-request Vec allocation).
+    static JSON_SCRATCH: RefCell<Vec<u8>> = RefCell::new(Vec::with_capacity(512));
 }
 
 /// Active HTTP response context: status code, headers, and content.
@@ -7128,38 +7131,58 @@ fn dispatch_response(method: &str, args: &[PhpValue]) -> FacadeResult {
         "json" => {
             let data = args.first().unwrap_or(&PhpValue::Null);
             let status = args.get(1).and_then(|v| v.to_i64()).unwrap_or(200) as u16;
-            let json_str = php_value_to_json(data);
-            if let Some(h) = args.get(2) {
-                let mut hdrs = IndexMap::new();
-                hdrs.insert("Content-Type".to_string(), "application/json; charset=utf-8".to_string());
-                let map = extract_dict_map(h);
-                for (k, v) in map {
-                    hdrs.insert(k, v.to_php_string());
+            JSON_SCRATCH.with(|scratch_cell| {
+                let mut scratch = scratch_cell.borrow_mut();
+                scratch.clear();
+                write_php_value_json_fast(&mut scratch, data);
+                if scratch.capacity() > 64 * 1024 {
+                    scratch.shrink_to(512);
                 }
-                ACTIVE_RESPONSE.with(|cell| {
-                    let mut b = cell.borrow_mut();
-                    b.status = status;
-                    for (k, v) in &hdrs {
-                        b.headers.insert(k.clone(), v.clone());
+                // SAFETY: `write_php_value_json_fast` only emits valid UTF-8 bytes.
+                let json_str = unsafe { std::str::from_utf8_unchecked(&scratch) };
+
+                if let Some(h) = args.get(2) {
+                    let mut hdrs = IndexMap::new();
+                    hdrs.insert("Content-Type".to_string(), "application/json; charset=utf-8".to_string());
+                    let map = extract_dict_map(h);
+                    for (k, v) in map {
+                        hdrs.insert(k, v.to_php_string());
                     }
-                    b.content = Some(json_str.clone());
-                });
-                let obj = create_response_object(status, &json_str, hdrs);
-                Ok(PhpValue::object(obj))
-            } else {
-                const CT_KEY: &str = "Content-Type";
-                const CT_VAL: &str = "application/json; charset=utf-8";
-                ACTIVE_RESPONSE.with(|cell| {
-                    let mut b = cell.borrow_mut();
-                    b.status = status;
-                    b.headers.insert(CT_KEY.to_string(), CT_VAL.to_string());
-                    b.content = Some(json_str.clone());
-                });
-                let mut obj = VmObject::new("Response");
-                obj.set_property("status", PhpValue::Int(status as i64));
-                obj.set_property("content", PhpValue::string(json_str));
-                Ok(PhpValue::object(obj))
-            }
+                    ACTIVE_RESPONSE.with(|cell| {
+                        let mut b = cell.borrow_mut();
+                        b.status = status;
+                        for (k, v) in &hdrs {
+                            b.headers.insert(k.clone(), v.clone());
+                        }
+                        if let Some(ref mut existing) = b.content {
+                            existing.clear();
+                            existing.push_str(json_str);
+                        } else {
+                            b.content = Some(json_str.to_string());
+                        }
+                    });
+                    let obj = create_response_object(status, json_str, hdrs);
+                    Ok(PhpValue::object(obj))
+                } else {
+                    const CT_KEY: &str = "Content-Type";
+                    const CT_VAL: &str = "application/json; charset=utf-8";
+                    ACTIVE_RESPONSE.with(|cell| {
+                        let mut b = cell.borrow_mut();
+                        b.status = status;
+                        b.headers.insert(CT_KEY.to_string(), CT_VAL.to_string());
+                        if let Some(ref mut existing) = b.content {
+                            existing.clear();
+                            existing.push_str(json_str);
+                        } else {
+                            b.content = Some(json_str.to_string());
+                        }
+                    });
+                    let mut obj = VmObject::new("Response");
+                    obj.set_property("status", PhpValue::Int(status as i64));
+                    obj.set_property("content", PhpValue::string(json_str));
+                    Ok(PhpValue::object(obj))
+                }
+            })
         }
         "html" => {
             let content = args.get(0).map(|v| v.to_php_string()).unwrap_or_default();

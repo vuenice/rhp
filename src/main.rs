@@ -1605,7 +1605,7 @@ fn run_worker_localset(
     host_arc: std::sync::Arc<str>,
     port: u16,
     state_provider: ServerStateProvider,
-    static_files: std::sync::Arc<std::collections::HashSet<String>>,
+    static_files: std::sync::Arc<rhp::collections::FxHashSet<String>>,
     worker_id: usize,
 ) {
     let rt = tokio::runtime::Builder::new_current_thread()
@@ -1642,8 +1642,8 @@ fn run_worker_localset(
     });
 }
 
-fn build_static_file_index(root: &Path) -> std::collections::HashSet<String> {
-    fn walk(base: &Path, dir: &Path, depth: usize, out: &mut std::collections::HashSet<String>) {
+fn build_static_file_index(root: &Path) -> rhp::collections::FxHashSet<String> {
+    fn walk(base: &Path, dir: &Path, depth: usize, out: &mut rhp::collections::FxHashSet<String>) {
         if depth > 4 {
             return;
         }
@@ -1666,7 +1666,7 @@ fn build_static_file_index(root: &Path) -> std::collections::HashSet<String> {
             }
         }
     }
-    let mut set = std::collections::HashSet::new();
+    let mut set = rhp::collections::FxHashSet::default();
     walk(root, root, 0, &mut set);
     set
 }
@@ -1965,7 +1965,7 @@ async fn serve_http_connection_async(
     host: std::sync::Arc<str>,
     port: u16,
     state_provider: ServerStateProvider,
-    static_files: std::sync::Arc<std::collections::HashSet<String>>,
+    static_files: std::sync::Arc<rhp::collections::FxHashSet<String>>,
     worker_id: usize,
 ) {
     use std::io::Write as _;

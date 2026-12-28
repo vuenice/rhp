@@ -100,10 +100,51 @@ impl ChunkBuilder {
     /// Emit a single flat `OpCode` with its corresponding source `Span`, returning its instruction index.
     #[inline]
     fn emit(&mut self, op: OpCode, span: Span) -> usize {
+        let op = match op {
+            OpCode::Binary { dst, op: bop, lhs, rhs } => self.specialize_binary(dst, bop, lhs, rhs),
+            other => other,
+        };
         let idx = self.chunk.instructions.len();
         self.chunk.instructions.push(op);
         self.chunk.spans.push(span);
         idx
+    }
+
+    #[inline]
+    fn specialize_binary(&self, dst: Reg, op: BinaryOp, lhs: Reg, rhs: Reg) -> OpCode {
+        let lhs_ty = self.chunk.register_info.get(lhs.index()).map(|r| &r.rhp_type);
+        let rhs_ty = self.chunk.register_info.get(rhs.index()).map(|r| &r.rhp_type);
+        match (lhs_ty, rhs_ty) {
+            (Some(RhpType::Int), Some(RhpType::Int)) => match op {
+                BinaryOp::Add => OpCode::IntAdd { dst, lhs, rhs },
+                BinaryOp::Sub => OpCode::IntSub { dst, lhs, rhs },
+                BinaryOp::Mul => OpCode::IntMul { dst, lhs, rhs },
+                BinaryOp::Mod => OpCode::IntMod { dst, lhs, rhs },
+                BinaryOp::Lt => OpCode::IntLt { dst, lhs, rhs },
+                BinaryOp::LtEq => OpCode::IntLe { dst, lhs, rhs },
+                BinaryOp::Gt => OpCode::IntGt { dst, lhs, rhs },
+                BinaryOp::GtEq => OpCode::IntGe { dst, lhs, rhs },
+                BinaryOp::Eq | BinaryOp::Identical => OpCode::IntEq { dst, lhs, rhs },
+                BinaryOp::NotEq | BinaryOp::NotIdentical => OpCode::IntNe { dst, lhs, rhs },
+                _ => OpCode::Binary { dst, op, lhs, rhs },
+            },
+            (Some(RhpType::Float), Some(RhpType::Float)) => match op {
+                BinaryOp::Add => OpCode::FloatAdd { dst, lhs, rhs },
+                BinaryOp::Sub => OpCode::FloatSub { dst, lhs, rhs },
+                BinaryOp::Mul => OpCode::FloatMul { dst, lhs, rhs },
+                BinaryOp::Div => OpCode::FloatDiv { dst, lhs, rhs },
+                BinaryOp::Lt => OpCode::FloatLt { dst, lhs, rhs },
+                BinaryOp::LtEq => OpCode::FloatLe { dst, lhs, rhs },
+                BinaryOp::Gt => OpCode::FloatGt { dst, lhs, rhs },
+                BinaryOp::GtEq => OpCode::FloatGe { dst, lhs, rhs },
+                _ => OpCode::Binary { dst, op, lhs, rhs },
+            },
+            (Some(RhpType::String), Some(RhpType::String)) => match op {
+                BinaryOp::Add | BinaryOp::Concat => OpCode::StrConcat { dst, lhs, rhs },
+                _ => OpCode::Binary { dst, op, lhs, rhs },
+            },
+            _ => OpCode::Binary { dst, op, lhs, rhs },
+        }
     }
 
     /// Patch the jump target of a previously emitted jump/branch/iterator instruction at `instr_idx`.

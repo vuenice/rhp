@@ -78,6 +78,18 @@ impl JitCompiler {
             "rhp_jit_array_push_int",
             crate::jit::runtime::rhp_jit_array_push_int as *const u8,
         );
+        builder.symbol(
+            "rhp_jit_array_len",
+            crate::jit::runtime::rhp_jit_array_len as *const u8,
+        );
+        builder.symbol(
+            "rhp_jit_array_get_int",
+            crate::jit::runtime::rhp_jit_array_get_int as *const u8,
+        );
+        builder.symbol(
+            "rhp_jit_array_set_int",
+            crate::jit::runtime::rhp_jit_array_set_int as *const u8,
+        );
         let module = JITModule::new(builder);
 
         Ok(Self {
@@ -98,11 +110,23 @@ impl JitCompiler {
                 | OpCode::Move { .. }
                 | OpCode::Unary { .. }
                 | OpCode::Binary { .. }
+                | OpCode::IntAdd { .. }
+                | OpCode::IntSub { .. }
+                | OpCode::IntMul { .. }
+                | OpCode::IntMod { .. }
+                | OpCode::IntLt { .. }
+                | OpCode::IntLe { .. }
+                | OpCode::IntGt { .. }
+                | OpCode::IntGe { .. }
+                | OpCode::IntEq { .. }
+                | OpCode::IntNe { .. }
                 | OpCode::IncDec { .. }
                 | OpCode::Cast { .. }
                 | OpCode::AssertType { .. }
                 | OpCode::AssertContract { .. }
                 | OpCode::ArrayPush { .. }
+                | OpCode::ArrayGet { .. }
+                | OpCode::ArraySet { .. }
                 | OpCode::Jump { .. }
                 | OpCode::JumpIfTrue { .. }
                 | OpCode::JumpIfFalse { .. }
@@ -196,8 +220,19 @@ impl JitCompiler {
                 | OpCode::Move { dst, .. }
                 | OpCode::Unary { dst, .. }
                 | OpCode::Binary { dst, .. }
+                | OpCode::IntAdd { dst, .. }
+                | OpCode::IntSub { dst, .. }
+                | OpCode::IntMul { dst, .. }
+                | OpCode::IntMod { dst, .. }
+                | OpCode::IntLt { dst, .. }
+                | OpCode::IntLe { dst, .. }
+                | OpCode::IntGt { dst, .. }
+                | OpCode::IntGe { dst, .. }
+                | OpCode::IntEq { dst, .. }
+                | OpCode::IntNe { dst, .. }
                 | OpCode::IncDec { dst, .. }
-                | OpCode::Cast { dst, .. } => {
+                | OpCode::Cast { dst, .. }
+                | OpCode::ArrayGet { dst, .. } => {
                     if dst.index() < num_regs {
                         written_regs[dst.index()] = true;
                     }
@@ -219,8 +254,38 @@ impl JitCompiler {
             .declare_function("rhp_jit_array_push_int", Linkage::Import, &push_sig)
             .map_err(|e| JitError::Module(e.to_string()))?;
 
+        let ptr_type = self.module.target_config().pointer_type();
+        let mut get_sig = self.module.make_signature();
+        get_sig.params.push(AbiParam::new(types::I32));
+        get_sig.params.push(AbiParam::new(types::I64));
+        get_sig.params.push(AbiParam::new(ptr_type));
+        get_sig.returns.push(AbiParam::new(types::I64));
+        let get_ext_id = self
+            .module
+            .declare_function("rhp_jit_array_get_int", Linkage::Import, &get_sig)
+            .map_err(|e| JitError::Module(e.to_string()))?;
+
+        let mut set_sig = self.module.make_signature();
+        set_sig.params.push(AbiParam::new(types::I32));
+        set_sig.params.push(AbiParam::new(types::I64));
+        set_sig.params.push(AbiParam::new(types::I64));
+        set_sig.returns.push(AbiParam::new(types::I64));
+        let set_ext_id = self
+            .module
+            .declare_function("rhp_jit_array_set_int", Linkage::Import, &set_sig)
+            .map_err(|e| JitError::Module(e.to_string()))?;
+
         let mut builder = FunctionBuilder::new(&mut ctx.func, &mut self.builder_context);
         let push_fn_ref = self.module.declare_func_in_func(push_ext_id, &mut builder.func);
+        let get_fn_ref = self.module.declare_func_in_func(get_ext_id, &mut builder.func);
+        let set_fn_ref = self.module.declare_func_in_func(set_ext_id, &mut builder.func);
+        let ok_stack_slot = builder.create_sized_stack_slot(
+            cranelift_codegen::ir::StackSlotData::new(
+                cranelift_codegen::ir::StackSlotKind::ExplicitSlot,
+                8,
+                3,
+            ),
+        );
 
         let mut vars = Vec::with_capacity(num_regs);
         for _ in 0..num_regs {
@@ -265,7 +330,19 @@ impl JitCompiler {
             };
 
             builder.switch_to_block(curr_block);
-            let op = chunk.instructions[ip];
+            let op = match chunk.instructions[ip] {
+                OpCode::IntAdd { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::Add, lhs, rhs },
+                OpCode::IntSub { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::Sub, lhs, rhs },
+                OpCode::IntMul { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::Mul, lhs, rhs },
+                OpCode::IntMod { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::Mod, lhs, rhs },
+                OpCode::IntLt { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::Lt, lhs, rhs },
+                OpCode::IntLe { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::LtEq, lhs, rhs },
+                OpCode::IntGt { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::Gt, lhs, rhs },
+                OpCode::IntGe { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::GtEq, lhs, rhs },
+                OpCode::IntEq { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::Eq, lhs, rhs },
+                OpCode::IntNe { dst, lhs, rhs } => OpCode::Binary { dst, op: BinaryOp::NotEq, lhs, rhs },
+                other => other,
+            };
 
             match op {
                 OpCode::LoadNull { dst } => {
@@ -597,6 +674,58 @@ impl JitCompiler {
                         Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
                     }
                 }
+                OpCode::ArrayGet { dst, array, index } => {
+                    let reg_const = builder.ins().iconst(types::I32, array.index() as i64);
+                    let idx_val = builder.use_var(vars[index.index()]);
+                    let ok_ptr = builder.ins().stack_addr(ptr_type, ok_stack_slot, 0);
+                    let call_inst = builder
+                        .ins()
+                        .call(get_fn_ref, &[reg_const, idx_val, ok_ptr]);
+                    let elem_val = builder.inst_results(call_inst)[0];
+                    let ok_val = builder.ins().load(types::I64, flags, ok_ptr, 0);
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    let is_ok = builder.ins().icmp(IntCC::NotEqual, ok_val, zero);
+
+                    let ok_block = builder.create_block();
+                    let bail_block = builder.create_block();
+                    builder.ins().brif(is_ok, ok_block, &[], bail_block, &[]);
+
+                    builder.switch_to_block(ok_block);
+                    builder.def_var(vars[dst.index()], elem_val);
+                    if let Some(next) = next_block {
+                        builder.ins().jump(next, &[]);
+                    } else {
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
+                    }
+
+                    builder.switch_to_block(bail_block);
+                    Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, ip as u32);
+                }
+                OpCode::ArraySet { array, key, value } => {
+                    let reg_const = builder.ins().iconst(types::I32, array.index() as i64);
+                    let idx_val = builder.use_var(vars[key.index()]);
+                    let elem_val = builder.use_var(vars[value.index()]);
+                    let call_inst = builder
+                        .ins()
+                        .call(set_fn_ref, &[reg_const, idx_val, elem_val]);
+                    let ok_val = builder.inst_results(call_inst)[0];
+                    let zero = builder.ins().iconst(types::I64, 0);
+                    let is_ok = builder.ins().icmp(IntCC::NotEqual, ok_val, zero);
+
+                    let ok_block = builder.create_block();
+                    let bail_block = builder.create_block();
+                    builder.ins().brif(is_ok, ok_block, &[], bail_block, &[]);
+
+                    builder.switch_to_block(ok_block);
+                    if let Some(next) = next_block {
+                        builder.ins().jump(next, &[]);
+                    } else {
+                        Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, (ip + 1) as u32);
+                    }
+
+                    builder.switch_to_block(bail_block);
+                    Self::emit_exit(&mut builder, slots_ptr, &vars, &written_regs, ip as u32);
+                }
                 OpCode::Return { value } => {
                     if let Some(r) = value {
                         let ret_val = builder.use_var(vars[r.index()]);
@@ -770,3 +899,124 @@ mod struct_layout_tests {
         assert!(compute_packed_struct_layout(&non_prim).is_none());
     }
 }
+
+#[cfg(test)]
+mod array_loop_tests {
+    use super::*;
+    use crate::ir::opcode::{BytecodeChunk, Reg};
+    use crate::jit::runtime::{set_current_jit_regs, NativeFrame};
+    use crate::vm::PhpValue;
+
+    #[test]
+    fn jit_compiles_array_get_and_set_int_loop_and_bails_on_non_int() {
+        let mut chunk = BytecodeChunk::new();
+        chunk.num_registers = 5; // r0=arr, r1=idx, r2=len(3), r3=elem, r4=cond/one
+        let r_arr = Reg::new(0);
+        let r_idx = Reg::new(1);
+        let r_len = Reg::new(2);
+        let r_elem = Reg::new(3);
+        let r_tmp = Reg::new(4);
+
+        // ip 0: cond = idx < len
+        chunk.instructions.push(OpCode::Binary {
+            dst: r_tmp,
+            op: BinaryOp::Lt,
+            lhs: r_idx,
+            rhs: r_len,
+        });
+        // ip 1: if !cond jump to exit (ip 8)
+        chunk.instructions.push(OpCode::JumpIfFalse {
+            cond: r_tmp,
+            target: 8,
+        });
+        // ip 2: elem = arr[idx]
+        chunk.instructions.push(OpCode::ArrayGet {
+            dst: r_elem,
+            array: r_arr,
+            index: r_idx,
+        });
+        // ip 3: tmp = 1
+        chunk.instructions.push(OpCode::LoadInt { dst: r_tmp, value: 1 });
+        // ip 4: elem = elem + 1
+        chunk.instructions.push(OpCode::Binary {
+            dst: r_elem,
+            op: BinaryOp::Add,
+            lhs: r_elem,
+            rhs: r_tmp,
+        });
+        // ip 5: arr[idx] = elem
+        chunk.instructions.push(OpCode::ArraySet {
+            array: r_arr,
+            key: r_idx,
+            value: r_elem,
+        });
+        // ip 6: idx++
+        chunk.instructions.push(OpCode::IncDec {
+            dst: r_idx,
+            src: r_idx,
+            is_inc: true,
+        });
+        // ip 7: jump back to ip 0
+        chunk.instructions.push(OpCode::Jump { target: 0 });
+        chunk.spans = vec![crate::lexer::span::Span::default(); chunk.instructions.len()];
+
+        assert!(JitCompiler::can_compile_range(&chunk, 0, 7));
+
+        let mut compiler = JitCompiler::new(&JitConfig::default()).expect("JIT init");
+        let loop_fn = compiler
+            .compile_loop("test_arr_loop", &chunk, 0, 7)
+            .expect("JIT compile_loop");
+
+        // 1. Happy path: all ints
+        let list_val = PhpValue::list(vec![
+            PhpValue::Int(10),
+            PhpValue::Int(20),
+            PhpValue::Int(30),
+        ]);
+        let mut regs = vec![
+            list_val,
+            PhpValue::Int(0),
+            PhpValue::Int(3),
+            PhpValue::Null,
+            PhpValue::Null,
+        ];
+        let mut frame = NativeFrame::default();
+        frame.load_from_registers(&regs);
+        set_current_jit_regs(regs.as_mut_ptr());
+        // SAFETY: `frame` has 5 slots matching `chunk.register_count` and `CURRENT_JIT_REGS` points to `regs`.
+        let exit_ip = unsafe { loop_fn(frame.as_mut_ptr()) };
+        set_current_jit_regs(std::ptr::null_mut());
+        frame.write_back_to_registers(&mut regs);
+
+        assert_eq!(exit_ip, 8);
+        if let PhpValue::List(arr) = &regs[0] {
+            let borrowed = arr.borrow();
+            assert_eq!(borrowed[0], PhpValue::Int(11));
+            assert_eq!(borrowed[1], PhpValue::Int(21));
+            assert_eq!(borrowed[2], PhpValue::Int(31));
+        } else {
+            panic!("expected List");
+        }
+
+        // 2. Bailout path: non-int element at index 1 triggers deopt at ip 2
+        let mixed_val = PhpValue::list(vec![
+            PhpValue::Int(10),
+            PhpValue::string("non-int"),
+            PhpValue::Int(30),
+        ]);
+        let mut regs2 = vec![
+            mixed_val,
+            PhpValue::Int(0),
+            PhpValue::Int(3),
+            PhpValue::Null,
+            PhpValue::Null,
+        ];
+        frame.load_from_registers(&regs2);
+        set_current_jit_regs(regs2.as_mut_ptr());
+        // SAFETY: `frame` and `regs2` are valid for the duration of the call.
+        let bail_ip = unsafe { loop_fn(frame.as_mut_ptr()) };
+        set_current_jit_regs(std::ptr::null_mut());
+        assert_eq!(bail_ip, 2);
+    }
+}
+
