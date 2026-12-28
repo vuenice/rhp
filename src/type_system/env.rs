@@ -640,6 +640,18 @@ pub fn resolve_facade_static_call(
             }
             "writeStream" | "write_stream" => Ok(RhpType::Mixed),
             "readStream" | "read_stream" => Ok(RhpType::Mixed),
+            "fromRequest" => {
+                if arg_types.is_empty() || matches!(arg_types.first(), Some(RhpType::Null)) {
+                    Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(
+                        RhpType::Class("UploadedFile".to_string()),
+                    ))))
+                } else {
+                    Ok(RhpType::Nullable(Box::new(RhpType::Class(
+                        "UploadedFile".to_string(),
+                    ))))
+                }
+            }
+            "createUploadedFile" => Ok(RhpType::Class("UploadedFile".to_string())),
             _ => Ok(RhpType::Mixed),
         },
 
@@ -892,7 +904,18 @@ pub fn resolve_facade_static_call(
             _ => Ok(RhpType::Mixed),
         },
         "Request" => match method {
-            "has" => Ok(RhpType::Bool),
+            "has" | "hasFile" => Ok(RhpType::Bool),
+            "file" => {
+                if arg_types.is_empty() || matches!(arg_types.first(), Some(RhpType::Null)) {
+                    Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(
+                        RhpType::Class("UploadedFile".to_string()),
+                    ))))
+                } else {
+                    Ok(RhpType::Nullable(Box::new(RhpType::Class(
+                        "UploadedFile".to_string(),
+                    ))))
+                }
+            }
             "set" => Ok(RhpType::String),
             "clear" => Ok(RhpType::Void),
             "query" | "body" => Ok(RhpType::String),
@@ -1461,6 +1484,19 @@ pub fn resolve_builtin_fluent_method(
                 | "alert" | "emergency" | "log" => Some(RhpType::Void),
                 "isEnabled" | "is_enabled" => Some(RhpType::Bool),
                 "getChannel" | "channel" => Some(RhpType::String),
+                _ => None,
+            },
+            "UploadedFile" => match method {
+                "path" | "getRealPath" | "getPath"
+                | "clientName" | "getClientOriginalName"
+                | "mimeType" | "getMimeType"
+                | "clientMimeType" | "getClientMimeType"
+                | "extension" | "getClientOriginalExtension"
+                | "guessExtension"
+                | "move" | "store"
+                | "getContent" | "read" => Some(RhpType::String),
+                "size" | "getSize" => Some(RhpType::Int),
+                "isValid" => Some(RhpType::Bool),
                 _ => None,
             },
             "Duration" => match method {

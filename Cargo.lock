@@ -1278,6 +1278,10 @@ dependencies = [
  "mimalloc",
  "parking_lot",
  "regex",
+ "rhp-ast",
+ "rhp-collections",
+ "rhp-diagnostic",
+ "rhp-lexer",
  "rusqlite",
  "rustc-hash",
  "serde",
@@ -1292,6 +1296,40 @@ dependencies = [
  "unicode-segmentation",
  "url",
  "urlencoding",
+]
+
+[[package]]
+name = "rhp-ast"
+version = "0.2.3-alpha.1"
+dependencies = [
+ "rhp-lexer",
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhp-collections"
+version = "0.2.3-alpha.1"
+dependencies = [
+ "indexmap",
+ "rustc-hash",
+]
+
+[[package]]
+name = "rhp-diagnostic"
+version = "0.2.3-alpha.1"
+dependencies = [
+ "serde",
+ "serde_json",
+]
+
+[[package]]
+name = "rhp-lexer"
+version = "0.2.3-alpha.1"
+dependencies = [
+ "logos",
+ "rhp-collections",
+ "thiserror",
 ]
 
 [[package]]

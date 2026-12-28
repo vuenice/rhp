@@ -4,13 +4,13 @@
 //! - **Development Mode**: Direct AST tree-walking interpreter with sub-millisecond hot-reloading and exact source mapping.
 //! - **Production Mode**: Linear IR opcode register VM with Cranelift JIT compilation.
 
-pub mod ast;
-pub mod collections;
+pub use rhp_ast as ast;
+pub use rhp_collections as collections;
 pub mod diagnostic;
 pub mod expand;
 pub mod ir;
 pub mod jit;
-pub mod lexer;
+pub use rhp_lexer as lexer;
 pub mod lint;
 pub mod parser;
 pub mod metadata;

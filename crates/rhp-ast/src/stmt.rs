@@ -1,9 +1,9 @@
-use crate::ast::{
+use crate::{
     contract::Contract,
     expr::{Argument, Expr},
     types::{ClassModifiers, Ident, TypeHint, Variable, Visibility},
 };
-use crate::lexer::span::Span;
+use rhp_lexer::span::Span;
 
 /// Strongly-typed statement node in the Abstract Syntax Tree.
 #[derive(Debug, Clone, PartialEq)]

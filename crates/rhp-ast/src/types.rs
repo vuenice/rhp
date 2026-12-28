@@ -1,4 +1,4 @@
-use crate::lexer::span::Span;
+use rhp_lexer::span::Span;
 use std::fmt;
 
 /// An identifier with its source span.

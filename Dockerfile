@@ -9,6 +9,7 @@ WORKDIR /app
 
 COPY Cargo.toml Cargo.lock README.md ./
 COPY src ./src
+COPY crates ./crates
 
 RUN cargo build --release --locked --bin rhp \
     && strip /app/target/release/rhp

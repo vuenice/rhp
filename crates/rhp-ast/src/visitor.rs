@@ -1,4 +1,4 @@
-use crate::ast::{
+use crate::{
     expr::{Expr, ExprKind},
     stmt::{ClassMemberKind, Stmt, StmtKind},
     Program,
