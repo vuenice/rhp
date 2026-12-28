@@ -923,7 +923,7 @@ pub async fn execute_http_request_async(
 ) -> FastHttpResponse {
     use corosensei::{Coroutine, CoroutineResult};
 
-    let mut ctx = crate::vm::facade::FiberRequestContext::new();
+    let mut ctx = crate::vm::facade::acquire_fiber_request_context();
     {
         struct SwapGuard<'a>(&'a mut crate::vm::facade::FiberRequestContext);
         impl Drop for SwapGuard<'_> {
@@ -973,6 +973,7 @@ pub async fn execute_http_request_async(
             CoroutineResult::Return(resp) => {
                 let stack = coroutine.into_stack();
                 release_worker_stack(stack);
+                crate::vm::facade::release_fiber_request_context(ctx);
                 return resp;
             }
         }

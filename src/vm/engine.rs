@@ -281,7 +281,7 @@ pub struct CallFrame {
     /// Stack of active `try` handler IDs entered in this frame (`EnterTry` / `LeaveTry`).
     pub active_try_handlers: Vec<u16>,
     /// Per-frame iterator table keyed by `iter_reg.index()`.
-    pub(crate) iterators: HashMap<usize, ActiveIterator>,
+    pub(crate) iterators: Vec<(usize, ActiveIterator)>,
     /// Pass-by-reference bindings: (callee_abs_reg, caller_abs_reg)
     pub ref_bindings: Vec<(usize, usize)>,
 }
@@ -1350,7 +1350,7 @@ impl VM {
             caller_dst: None,
             called_class: None,
             active_try_handlers: Vec::new(),
-            iterators: HashMap::new(),
+            iterators: Vec::new(),
             ref_bindings: Vec::new(),
         });
 
@@ -2590,10 +2590,13 @@ impl VM {
                     let iter_source = self.registers[base_reg + iterable.index()].clone();
                     let active_iter = self.build_active_iterator(&iter_source, span)?;
 
-                    self.frames[frame_idx].iterators.insert(
-                        iter_reg.index(),
-                        active_iter,
-                    );
+                    let iter_key = iter_reg.index();
+                    let iters = &mut self.frames[frame_idx].iterators;
+                    if let Some((_, slot)) = iters.iter_mut().rfind(|(k, _)| *k == iter_key) {
+                        *slot = active_iter;
+                    } else {
+                        iters.push((iter_key, active_iter));
+                    }
                 }
 
                 OpCode::IterNext {
@@ -2611,8 +2614,12 @@ impl VM {
                     }
 
                     // Fast path for non-object iterators: mutate cursor in-place without
-                    // removing and re-inserting into the HashMap on every iteration.
-                    let fast_result: Option<IterYield> = match self.frames[frame_idx].iterators.get_mut(&iter_key) {
+                    // hashing or removing/re-inserting on every iteration.
+                    let iter_pos = self.frames[frame_idx]
+                        .iterators
+                        .iter()
+                        .rposition(|(k, _)| *k == iter_key);
+                    let fast_result: Option<IterYield> = match iter_pos.map(|idx| &mut self.frames[frame_idx].iterators[idx].1) {
                         None => Some(IterYield::Done),
                         Some(ActiveIterator::List { items, cursor }) => {
                             let b = items.borrow();
@@ -2678,14 +2685,14 @@ impl VM {
 
                     let yield_result: Result<IterYield, RuntimeError> = if let Some(res) = fast_result {
                         if matches!(res, IterYield::Done) {
-                            self.frames[frame_idx].iterators.remove(&iter_key);
+                            if let Some(pos) = iter_pos {
+                                self.frames[frame_idx].iterators.swap_remove(pos);
+                            }
                         }
                         Ok(res)
                     } else {
-                        let mut iter_state = self.frames[frame_idx]
-                            .iterators
-                            .remove(&iter_key)
-                            .expect("IteratorObject present");
+                        let pos = iter_pos.expect("IteratorObject present");
+                        let (_, mut iter_state) = self.frames[frame_idx].iterators.swap_remove(pos);
                         let res = match &mut iter_state {
                             ActiveIterator::IteratorObject { iterator, started } => {
                                 let iter_obj = iterator.clone();
@@ -2715,7 +2722,7 @@ impl VM {
                             _ => unreachable!(),
                         };
                         if matches!(res, Ok(IterYield::Next { .. })) {
-                            self.frames[frame_idx].iterators.insert(iter_key, iter_state);
+                            self.frames[frame_idx].iterators.push((iter_key, iter_state));
                         }
                         res
                     };
@@ -4661,7 +4668,7 @@ impl VM {
             caller_dst,
             called_class,
             active_try_handlers: Vec::new(),
-            iterators: HashMap::new(),
+            iterators: Vec::new(),
             ref_bindings,
         });
 
@@ -10516,8 +10523,16 @@ impl VM {
             }
             ("Response", "getHeaders" | "headers") => {
                 if let PhpValue::Object(o) = receiver {
-                    let hdrs = o.borrow().get_property("headers").cloned().unwrap_or_else(|| PhpValue::dict_from_map(indexmap::IndexMap::new()));
-                    Ok(hdrs)
+                    if let Some(hdrs) = o.borrow().get_property("headers") {
+                        Ok(hdrs.clone())
+                    } else {
+                        let (_, active_hdrs, _, _) = crate::vm::facade::get_active_response();
+                        let mut map = indexmap::IndexMap::with_capacity(active_hdrs.len());
+                        for (k, v) in active_hdrs {
+                            map.insert(k, PhpValue::string(v));
+                        }
+                        Ok(PhpValue::dict_from_map(map))
+                    }
                 } else {
                     Ok(PhpValue::dict_from_map(indexmap::IndexMap::new()))
                 }

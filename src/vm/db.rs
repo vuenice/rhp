@@ -356,7 +356,7 @@ fn itoa_usize(mut n: usize) -> String {
     std::str::from_utf8(&digits[idx..]).unwrap_or("0").to_string()
 }
 
-enum PgArg {
+pub enum PgArg {
     Null,
     Bool(bool),
     Int(i64),
@@ -366,7 +366,7 @@ enum PgArg {
 }
 
 impl PgArg {
-    fn from_php_value(val: &PhpValue) -> Self {
+    pub fn from_php_value(val: &PhpValue) -> Self {
         match val {
             PhpValue::Null => Self::Null,
             PhpValue::Bool(b) => Self::Bool(*b),
@@ -1006,6 +1006,36 @@ pub async fn local_async_pg_select(
         .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?;
     let list = decode_pg_rows_to_list(&rows, &col_names, &col_kinds);
     Ok(crate::vm::FrozenValue::from_php_value(&list))
+}
+
+/// Non-blocking worker-local PostgreSQL select for `DB::select` inside a `corosensei` HTTP fiber.
+/// Suspends only the calling fiber on Tokio `LocalSet` instead of blocking the worker thread on `WORKER_DB_THREAD`,
+/// and decodes rows directly to `PhpValue` without `FrozenValue` conversion.
+pub async fn local_async_pg_select_php(
+    dsn: String,
+    sql: String,
+    args: Vec<PgArg>,
+) -> Result<PhpValue, RuntimeErrorKind> {
+    let client = get_or_connect_local_pg(&dsn).await?;
+    let (stmt, col_names, col_kinds) = get_or_prepare_local_pg(&dsn, &client, &sql).await?;
+    let rows = if args.is_empty() {
+        client
+            .query(&stmt, &[])
+            .await
+            .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?
+    } else {
+        let param_types = stmt.params();
+        let mut bound: Vec<PgParam> = Vec::with_capacity(args.len());
+        for (idx, arg) in args.into_iter().enumerate() {
+            bound.push(arg.into_pg_param(param_types.get(idx)));
+        }
+        let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
+        client
+            .query(&stmt, &refs)
+            .await
+            .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?
+    };
+    Ok(decode_pg_rows_to_list(&rows, &col_names, &col_kinds))
 }
 
 /// Worker-local non-blocking PostgreSQL execute for `ADB::insert`/`update`/`delete` on a Tokio `LocalSet`.

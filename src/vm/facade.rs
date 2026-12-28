@@ -328,12 +328,71 @@ impl FiberRequestContext {
             handle_registry: Some(Arc::new(crate::pkg::opaque_handle::OpaqueHandleRegistry::new())),
         }
     }
+
+    /// Clear all per-request data while retaining allocated map/buffer capacities for reuse.
+    pub fn reset_for_reuse(&mut self) {
+        self.request_params.clear();
+        self.request_type_formats.clear();
+        self.request_headers.clear();
+        self.request_server.clear();
+        self.session_data.clear();
+        self.cookie_data.clear();
+        self.request_files.clear();
+        self.active_response.status = 200;
+        self.active_response.headers.clear();
+        self.active_response.cookies.clear();
+        self.active_response.content = None;
+        self.fast_http_meta.active = false;
+        self.fast_http_meta.method.clear();
+        self.fast_http_meta.full_uri.clear();
+        self.fast_http_meta.path.clear();
+        self.fast_http_meta.query_str.clear();
+        self.fast_http_meta.host.clear();
+        self.fast_http_meta.port_str.clear();
+        self.fast_http_meta.header_buf.clear();
+        self.fast_http_meta.header_ranges.clear();
+        self.fast_http_meta.body.clear();
+        self.fast_http_meta.params_parsed = false;
+        self.fast_http_meta.headers_populated = false;
+        self.fast_http_meta.cookies_parsed = false;
+        self.fast_http_meta.server_populated = false;
+        self.thread_dsn = None;
+        if let Some(ref reg) = self.handle_registry {
+            reg.clear();
+        } else {
+            self.handle_registry = Some(Arc::new(crate::pkg::opaque_handle::OpaqueHandleRegistry::new()));
+        }
+    }
 }
 
 impl Default for FiberRequestContext {
     fn default() -> Self {
         Self::new()
     }
+}
+
+thread_local! {
+    static FIBER_CTX_POOL: RefCell<Vec<FiberRequestContext>> = const { RefCell::new(Vec::new()) };
+}
+
+/// Acquire a pooled [`FiberRequestContext`] for an HTTP request fiber.
+#[inline]
+pub fn acquire_fiber_request_context() -> FiberRequestContext {
+    FIBER_CTX_POOL
+        .with(|pool| pool.borrow_mut().pop())
+        .unwrap_or_else(FiberRequestContext::new)
+}
+
+/// Reset and return a [`FiberRequestContext`] to the worker thread's pool.
+#[inline]
+pub fn release_fiber_request_context(mut ctx: FiberRequestContext) {
+    ctx.reset_for_reuse();
+    FIBER_CTX_POOL.with(|pool| {
+        let mut p = pool.borrow_mut();
+        if p.len() < 64 {
+            p.push(ctx);
+        }
+    });
 }
 
 /// Swap `ctx` with the current OS thread's request-scoped thread-locals in O(1).
@@ -2567,25 +2626,35 @@ fn dispatch_arr(method: &str, args: &[PhpValue]) -> FacadeResult {
                     Ok(PhpValue::dict_from_map(out))
                 }
                 PhpValue::Set(s) => Ok(PhpValue::set_from_hash_set(s.borrow().clone())),
-                PhpValue::List(list) => {
+                PhpValue::Array(list) | PhpValue::List(list) => {
                     let borrowed = list.borrow();
                     if borrowed.is_empty() {
                         return Ok(PhpValue::list(Vec::new()));
                     }
                     if matches!(borrowed[0], PhpValue::Int(_)) {
-                        let mut ints: Vec<i64> = Vec::with_capacity(borrowed.len());
-                        let mut all_ints = true;
-                        for item in borrowed.iter() {
-                            if let PhpValue::Int(n) = item {
-                                ints.push(*n);
-                            } else {
-                                all_ints = false;
-                                break;
-                            }
+                        thread_local! {
+                            static SORT_INT_SCRATCH: std::cell::RefCell<Vec<i64>> = std::cell::RefCell::new(Vec::with_capacity(1024));
                         }
-                        if all_ints {
+                        let sorted_res = SORT_INT_SCRATCH.with(|cell| {
+                            let mut ints = cell.borrow_mut();
+                            ints.clear();
+                            ints.reserve(borrowed.len());
+                            for item in borrowed.iter() {
+                                if let PhpValue::Int(n) = item {
+                                    ints.push(*n);
+                                } else {
+                                    return None;
+                                }
+                            }
                             ints.sort_unstable();
-                            return Ok(PhpValue::list(ints.into_iter().map(PhpValue::Int).collect()));
+                            let mut out = Vec::with_capacity(ints.len());
+                            for &n in ints.iter() {
+                                out.push(PhpValue::Int(n));
+                            }
+                            Some(out)
+                        });
+                        if let Some(out) = sorted_res {
+                            return Ok(PhpValue::list(out));
                         }
                     } else if matches!(borrowed[0], PhpValue::Float(_)) {
                         let mut floats: Vec<f64> = Vec::with_capacity(borrowed.len());
@@ -5549,7 +5618,28 @@ fn dispatch_db(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             let sql = args.first().map(|v| v.to_php_string()).unwrap_or_default();
             let params = args.get(1).map(extract_array_elements).unwrap_or_default();
-            let out = if let Some(res) = crate::vm::db::try_select(&sql, &params) {
+            let out = if crate::vm::fiber::has_active_coro_yielder() {
+                if let Some(dsn) = crate::vm::db::resolve_dsn() {
+                    if crate::vm::db::detect_backend(&dsn) == crate::vm::db::DbBackend::Postgres {
+                        let pg_args: Vec<crate::vm::db::PgArg> =
+                            params.iter().map(crate::vm::db::PgArg::from_php_value).collect();
+                        match crate::vm::fiber::try_fiber_await(
+                            crate::vm::db::local_async_pg_select_php(dsn, sql, pg_args),
+                        ) {
+                            Ok(res) => res?,
+                            Err(_) => PhpValue::list(Vec::new()),
+                        }
+                    } else if let Some(res) = crate::vm::db::try_select(&sql, &params) {
+                        res?
+                    } else {
+                        PhpValue::list(Vec::new())
+                    }
+                } else if let Some(res) = crate::vm::db::try_select(&sql, &params) {
+                    res?
+                } else {
+                    PhpValue::list(Vec::new())
+                }
+            } else if let Some(res) = crate::vm::db::try_select(&sql, &params) {
                 res?
             } else {
                 PhpValue::list(Vec::new())
@@ -7009,27 +7099,40 @@ fn dispatch_request(method: &str, args: &[PhpValue]) -> FacadeResult {
 fn dispatch_response(method: &str, args: &[PhpValue]) -> FacadeResult {
     match method {
         "json" => {
-            let data = args.get(0).cloned().unwrap_or(PhpValue::Null);
+            let data = args.first().unwrap_or(&PhpValue::Null);
             let status = args.get(1).and_then(|v| v.to_i64()).unwrap_or(200) as u16;
-            let json_str = php_value_to_json(&data);
-            let mut hdrs = IndexMap::new();
-            hdrs.insert("Content-Type".to_string(), "application/json; charset=utf-8".to_string());
+            let json_str = php_value_to_json(data);
             if let Some(h) = args.get(2) {
+                let mut hdrs = IndexMap::new();
+                hdrs.insert("Content-Type".to_string(), "application/json; charset=utf-8".to_string());
                 let map = extract_dict_map(h);
                 for (k, v) in map {
                     hdrs.insert(k, v.to_php_string());
                 }
+                ACTIVE_RESPONSE.with(|cell| {
+                    let mut b = cell.borrow_mut();
+                    b.status = status;
+                    for (k, v) in &hdrs {
+                        b.headers.insert(k.clone(), v.clone());
+                    }
+                    b.content = Some(json_str.clone());
+                });
+                let obj = create_response_object(status, &json_str, hdrs);
+                Ok(PhpValue::object(obj))
+            } else {
+                const CT_KEY: &str = "Content-Type";
+                const CT_VAL: &str = "application/json; charset=utf-8";
+                ACTIVE_RESPONSE.with(|cell| {
+                    let mut b = cell.borrow_mut();
+                    b.status = status;
+                    b.headers.insert(CT_KEY.to_string(), CT_VAL.to_string());
+                    b.content = Some(json_str.clone());
+                });
+                let mut obj = VmObject::new("Response");
+                obj.set_property("status", PhpValue::Int(status as i64));
+                obj.set_property("content", PhpValue::string(json_str));
+                Ok(PhpValue::object(obj))
             }
-            ACTIVE_RESPONSE.with(|cell| {
-                let mut b = cell.borrow_mut();
-                b.status = status;
-                for (k, v) in &hdrs {
-                    b.headers.insert(k.clone(), v.clone());
-                }
-                b.content = Some(json_str.clone());
-            });
-            let obj = create_response_object(status, &json_str, hdrs);
-            Ok(PhpValue::object(obj))
         }
         "html" => {
             let content = args.get(0).map(|v| v.to_php_string()).unwrap_or_default();
@@ -9297,27 +9400,50 @@ fn expect_json_bool(key: &str, value: &PhpValue) -> Result<bool, RuntimeErrorKin
     }
 }
 
+const DEC_DIGITS_LUT: &[u8; 200] = b"\
+    0001020304050607080910111213141516171819\
+    2021222324252627282930313233343536373839\
+    4041424344454647484950515253545556575859\
+    6061626364656667686970717273747576777879\
+    8081828384858687888990919293949596979899";
+
 #[inline]
-fn push_json_i64(out: &mut String, n: i64) {
-    let mut buf = [0u8; 20];
+fn push_json_i64_bytes(out: &mut Vec<u8>, n: i64) {
+    if n == 0 {
+        out.push(b'0');
+        return;
+    }
+    let mut buf = [0u8; 24];
     let mut idx = buf.len();
     let neg = n < 0;
     let mut v = if neg { n.wrapping_neg() as u64 } else { n as u64 };
-    if v == 0 {
-        out.push('0');
-        return;
+    while v >= 100 {
+        let rem = ((v % 100) * 2) as usize;
+        v /= 100;
+        idx -= 2;
+        buf[idx] = DEC_DIGITS_LUT[rem];
+        buf[idx + 1] = DEC_DIGITS_LUT[rem + 1];
     }
-    while v > 0 {
+    if v >= 10 {
+        let rem = (v * 2) as usize;
+        idx -= 2;
+        buf[idx] = DEC_DIGITS_LUT[rem];
+        buf[idx + 1] = DEC_DIGITS_LUT[rem + 1];
+    } else {
         idx -= 1;
-        buf[idx] = b'0' + (v % 10) as u8;
-        v /= 10;
+        buf[idx] = b'0' + v as u8;
     }
     if neg {
         idx -= 1;
         buf[idx] = b'-';
     }
-    // SAFETY: buf[idx..] contains only ASCII '-' and '0'..='9'.
-    out.push_str(unsafe { std::str::from_utf8_unchecked(&buf[idx..]) });
+    out.extend_from_slice(&buf[idx..]);
+}
+
+#[inline]
+fn push_json_i64(out: &mut String, n: i64) {
+    // SAFETY: push_json_i64_bytes only pushes ASCII '-', '0'..='9'.
+    push_json_i64_bytes(unsafe { out.as_mut_vec() }, n);
 }
 
 fn write_json_text(val: &PhpValue, options: &JsonEncodeOptions, level: usize) -> Result<String, String> {
@@ -9524,6 +9650,176 @@ fn push_json_indent(out: &mut String, level: usize) {
     }
 }
 
+// 256-byte lookup table for JSON string escaping (0 = safe, non-zero = needs escape).
+const JSON_ESCAPE_LUT: [u8; 256] = {
+    let mut t = [0u8; 256];
+    let mut i = 0usize;
+    while i < 0x20 {
+        t[i] = 1;
+        i += 1;
+    }
+    t[0x08] = b'b';
+    t[0x09] = b't';
+    t[0x0a] = b'n';
+    t[0x0c] = b'f';
+    t[0x0d] = b'r';
+    t[b'"' as usize] = b'"';
+    t[b'\\' as usize] = b'\\';
+    t
+};
+
+#[inline]
+fn find_next_json_escape(bytes: &[u8], mut i: usize) -> usize {
+    let len = bytes.len();
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        // SAFETY: SSE2 is baseline on all x86_64 targets.
+        unsafe {
+            let v_1f = _mm_set1_epi8(0x1f);
+            let v_zero = _mm_setzero_si128();
+            let v_quote = _mm_set1_epi8(b'"' as i8);
+            let v_slash = _mm_set1_epi8(b'\\' as i8);
+            while i + 16 <= len {
+                let chunk = _mm_loadu_si128(bytes.as_ptr().add(i) as *const __m128i);
+                let ctrl = _mm_cmpeq_epi8(_mm_subs_epu8(chunk, v_1f), v_zero);
+                let quote = _mm_cmpeq_epi8(chunk, v_quote);
+                let slash = _mm_cmpeq_epi8(chunk, v_slash);
+                let mask = _mm_movemask_epi8(_mm_or_si128(ctrl, _mm_or_si128(quote, slash)));
+                if mask != 0 {
+                    return i + mask.trailing_zeros() as usize;
+                }
+                i += 16;
+            }
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        // Portable 8-byte SWAR scan for bytes < 0x20, '"' (0x22), or '\\' (0x5c).
+        const LO: u64 = 0x0101_0101_0101_0101;
+        const HI: u64 = 0x8080_8080_8080_8080;
+        const QUOTE_XOR: u64 = 0x2222_2222_2222_2222;
+        const SLASH_XOR: u64 = 0x5c5c_5c5c_5c5c_5c5c;
+        while i + 8 <= len {
+            let word = u64::from_le_bytes([
+                bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3],
+                bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7],
+            ]);
+            // Unsigned < 0x20: (word - 0x20*LO) & !word & HI
+            let has_ctrl = word.wrapping_sub(LO * 0x20) & !word & HI;
+            let xq = word ^ QUOTE_XOR;
+            let has_quote = xq.wrapping_sub(LO) & !xq & HI;
+            let xs = word ^ SLASH_XOR;
+            let has_slash = xs.wrapping_sub(LO) & !xs & HI;
+            let mask = has_ctrl | has_quote | has_slash;
+            if mask != 0 {
+                return i + (mask.trailing_zeros() as usize >> 3);
+            }
+            i += 8;
+        }
+    }
+    while i < len {
+        if JSON_ESCAPE_LUT[bytes[i] as usize] != 0 {
+            return i;
+        }
+        i += 1;
+    }
+    len
+}
+
+#[inline]
+fn write_json_string_bytes(out: &mut Vec<u8>, raw: &str, html: bool) {
+    let bytes = raw.as_bytes();
+    out.push(b'"');
+    if !html {
+        let first = find_next_json_escape(bytes, 0);
+        if first == bytes.len() {
+            // Fast path: 0 escapes needed, single memcpy.
+            out.extend_from_slice(bytes);
+            out.push(b'"');
+            return;
+        }
+        let mut last = 0;
+        let mut i = first;
+        while i < bytes.len() {
+            if i > last {
+                out.extend_from_slice(&bytes[last..i]);
+            }
+            let b = bytes[i];
+            match JSON_ESCAPE_LUT[b as usize] {
+                b'"' => out.extend_from_slice(b"\\\""),
+                b'\\' => out.extend_from_slice(b"\\\\"),
+                b'n' => out.extend_from_slice(b"\\n"),
+                b'r' => out.extend_from_slice(b"\\r"),
+                b't' => out.extend_from_slice(b"\\t"),
+                b'b' => out.extend_from_slice(b"\\b"),
+                b'f' => out.extend_from_slice(b"\\f"),
+                _ => {
+                    const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                    out.extend_from_slice(&[
+                        b'\\',
+                        b'u',
+                        b'0',
+                        b'0',
+                        HEX[(b >> 4) as usize],
+                        HEX[(b & 0x0f) as usize],
+                    ]);
+                }
+            }
+            last = i + 1;
+            i = find_next_json_escape(bytes, last);
+        }
+        if last < bytes.len() {
+            out.extend_from_slice(&bytes[last..]);
+        }
+        out.push(b'"');
+        return;
+    }
+
+    let mut last = 0;
+    for (i, &b) in bytes.iter().enumerate() {
+        let esc: &[u8] = match b {
+            b'\\' => b"\\\\",
+            b'"' => b"\\u0022",
+            b'\n' => b"\\n",
+            b'\r' => b"\\r",
+            b'\t' => b"\\t",
+            0x08 => b"\\b",
+            0x0c => b"\\f",
+            b'<' => b"\\u003C",
+            b'>' => b"\\u003E",
+            b'&' => b"\\u0026",
+            b'\'' => b"\\u0027",
+            0x00..=0x1f => {
+                if i > last {
+                    out.extend_from_slice(&bytes[last..i]);
+                }
+                const HEX: &[u8; 16] = b"0123456789ABCDEF";
+                out.extend_from_slice(&[
+                    b'\\',
+                    b'u',
+                    b'0',
+                    b'0',
+                    HEX[(b >> 4) as usize],
+                    HEX[(b & 0x0f) as usize],
+                ]);
+                last = i + 1;
+                continue;
+            }
+            _ => continue,
+        };
+        if i > last {
+            out.extend_from_slice(&bytes[last..i]);
+        }
+        out.extend_from_slice(esc);
+        last = i + 1;
+    }
+    if last < bytes.len() {
+        out.extend_from_slice(&bytes[last..]);
+    }
+    out.push(b'"');
+}
+
 fn write_json_string(out: &mut String, raw: &str, options: &JsonEncodeOptions) {
     if options.numeric_check {
         if let Some(number) = json_numeric_string(raw, options.preserve_zero_fraction) {
@@ -9531,53 +9827,8 @@ fn write_json_string(out: &mut String, raw: &str, options: &JsonEncodeOptions) {
             return;
         }
     }
-    out.push('"');
-    let bytes = raw.as_bytes();
-    let mut last = 0;
-    let html = options.html;
-    for (i, &b) in bytes.iter().enumerate() {
-        let esc = match b {
-            b'\\' => "\\\\",
-            b'"' => if html { "\\u0022" } else { "\\\"" },
-            b'\n' => "\\n",
-            b'\r' => "\\r",
-            b'\t' => "\\t",
-            0x08 => "\\b",
-            0x0c => "\\f",
-            b'<' if html => "\\u003C",
-            b'>' if html => "\\u003E",
-            b'&' if html => "\\u0026",
-            b'\'' if html => "\\u0027",
-            0x00..=0x1f => {
-                if i > last {
-                    out.push_str(&raw[last..i]);
-                }
-                const HEX: &[u8; 16] = b"0123456789ABCDEF";
-                let u_seq = [
-                    b'\\',
-                    b'u',
-                    b'0',
-                    b'0',
-                    HEX[(b >> 4) as usize],
-                    HEX[(b & 0x0f) as usize],
-                ];
-                // SAFETY: u_seq is pure ASCII.
-                out.push_str(unsafe { std::str::from_utf8_unchecked(&u_seq) });
-                last = i + 1;
-                continue;
-            }
-            _ => continue,
-        };
-        if i > last {
-            out.push_str(&raw[last..i]);
-        }
-        out.push_str(esc);
-        last = i + 1;
-    }
-    if last < bytes.len() {
-        out.push_str(&raw[last..]);
-    }
-    out.push('"');
+    // SAFETY: write_json_string_bytes preserves UTF-8 validity (raw is valid UTF-8 and escapes are ASCII).
+    write_json_string_bytes(unsafe { out.as_mut_vec() }, raw, options.html);
 }
 
 fn json_numeric_string(raw: &str, preserve_zero_fraction: bool) -> Option<String> {
@@ -9644,114 +9895,114 @@ fn json_numeric_string(raw: &str, preserve_zero_fraction: bool) -> Option<String
 }
 
 fn json_text_is_valid(input: &str) -> bool {
-    let chars: Vec<char> = input.chars().collect();
+    let bytes = input.as_bytes();
     let mut i = 0;
-    skip_ws(&chars, &mut i);
-    if i >= chars.len() {
+    skip_ws_bytes(bytes, &mut i);
+    if i >= bytes.len() {
         return false;
     }
-    if parse_json_strict(&chars, &mut i).is_err() {
+    if parse_json_strict_bytes(input, bytes, &mut i).is_err() {
         return false;
     }
-    skip_ws(&chars, &mut i);
-    i == chars.len()
+    skip_ws_bytes(bytes, &mut i);
+    i == bytes.len()
 }
 
-fn parse_json_strict(chars: &[char], i: &mut usize) -> Result<(), ()> {
-    skip_ws(chars, i);
-    if *i >= chars.len() {
+fn parse_json_strict_bytes(input: &str, bytes: &[u8], i: &mut usize) -> Result<(), ()> {
+    skip_ws_bytes(bytes, i);
+    if *i >= bytes.len() {
         return Err(());
     }
-    match chars[*i] {
-        'n' => expect_json_literal(chars, i, "null"),
-        't' => expect_json_literal(chars, i, "true"),
-        'f' => expect_json_literal(chars, i, "false"),
-        '"' => parse_json_string(chars, i).map(|_| ()).map_err(|_| ()),
-        '[' => {
+    match bytes[*i] {
+        b'n' => expect_json_literal_bytes(bytes, i, b"null"),
+        b't' => expect_json_literal_bytes(bytes, i, b"true"),
+        b'f' => expect_json_literal_bytes(bytes, i, b"false"),
+        b'"' => parse_json_string_bytes(input, bytes, i).map(|_| ()).map_err(|_| ()),
+        b'[' => {
             *i += 1;
-            skip_ws(chars, i);
-            if *i < chars.len() && chars[*i] == ']' {
+            skip_ws_bytes(bytes, i);
+            if *i < bytes.len() && bytes[*i] == b']' {
                 *i += 1;
                 return Ok(());
             }
             loop {
-                parse_json_strict(chars, i)?;
-                skip_ws(chars, i);
-                if *i < chars.len() && chars[*i] == ',' {
+                parse_json_strict_bytes(input, bytes, i)?;
+                skip_ws_bytes(bytes, i);
+                if *i < bytes.len() && bytes[*i] == b',' {
                     *i += 1;
                     continue;
                 }
-                if *i < chars.len() && chars[*i] == ']' {
+                if *i < bytes.len() && bytes[*i] == b']' {
                     *i += 1;
                     return Ok(());
                 }
                 return Err(());
             }
         }
-        '{' => {
+        b'{' => {
             *i += 1;
-            skip_ws(chars, i);
-            if *i < chars.len() && chars[*i] == '}' {
+            skip_ws_bytes(bytes, i);
+            if *i < bytes.len() && bytes[*i] == b'}' {
                 *i += 1;
                 return Ok(());
             }
             loop {
-                skip_ws(chars, i);
-                if *i >= chars.len() || chars[*i] != '"' {
+                skip_ws_bytes(bytes, i);
+                if *i >= bytes.len() || bytes[*i] != b'"' {
                     return Err(());
                 }
-                parse_json_string(chars, i).map_err(|_| ())?;
-                skip_ws(chars, i);
-                if *i >= chars.len() || chars[*i] != ':' {
+                parse_json_string_bytes(input, bytes, i).map_err(|_| ())?;
+                skip_ws_bytes(bytes, i);
+                if *i >= bytes.len() || bytes[*i] != b':' {
                     return Err(());
                 }
                 *i += 1;
-                parse_json_strict(chars, i)?;
-                skip_ws(chars, i);
-                if *i < chars.len() && chars[*i] == ',' {
+                parse_json_strict_bytes(input, bytes, i)?;
+                skip_ws_bytes(bytes, i);
+                if *i < bytes.len() && bytes[*i] == b',' {
                     *i += 1;
                     continue;
                 }
-                if *i < chars.len() && chars[*i] == '}' {
+                if *i < bytes.len() && bytes[*i] == b'}' {
                     *i += 1;
                     return Ok(());
                 }
                 return Err(());
             }
         }
-        '-' | '0'..='9' => {
+        b'-' | b'0'..=b'9' => {
             let start = *i;
-            if chars[*i] == '-' {
+            if bytes[*i] == b'-' {
                 *i += 1;
             }
-            if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+            if *i >= bytes.len() || !bytes[*i].is_ascii_digit() {
                 return Err(());
             }
-            while *i < chars.len() && chars[*i].is_ascii_digit() {
+            while *i < bytes.len() && bytes[*i].is_ascii_digit() {
                 *i += 1;
             }
-            if *i < chars.len() && chars[*i] == '.' {
+            if *i < bytes.len() && bytes[*i] == b'.' {
                 *i += 1;
-                if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+                if *i >= bytes.len() || !bytes[*i].is_ascii_digit() {
                     return Err(());
                 }
-                while *i < chars.len() && chars[*i].is_ascii_digit() {
+                while *i < bytes.len() && bytes[*i].is_ascii_digit() {
                     *i += 1;
                 }
             }
-            if *i < chars.len() && (chars[*i] == 'e' || chars[*i] == 'E') {
+            if *i < bytes.len() && (bytes[*i] == b'e' || bytes[*i] == b'E') {
                 *i += 1;
-                if *i < chars.len() && (chars[*i] == '+' || chars[*i] == '-') {
+                if *i < bytes.len() && (bytes[*i] == b'+' || bytes[*i] == b'-') {
                     *i += 1;
                 }
-                if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+                if *i >= bytes.len() || !bytes[*i].is_ascii_digit() {
                     return Err(());
                 }
-                while *i < chars.len() && chars[*i].is_ascii_digit() {
+                while *i < bytes.len() && bytes[*i].is_ascii_digit() {
                     *i += 1;
                 }
             }
-            let text: String = chars[start..*i].iter().collect();
+            let text = &input[start..*i];
             if text.parse::<f64>().ok().filter(|n| n.is_finite()).is_some() {
                 Ok(())
             } else {
@@ -9762,9 +10013,9 @@ fn parse_json_strict(chars: &[char], i: &mut usize) -> Result<(), ()> {
     }
 }
 
-fn expect_json_literal(chars: &[char], i: &mut usize, literal: &str) -> Result<(), ()> {
-    let expected: Vec<char> = literal.chars().collect();
-    if chars[*i..].starts_with(&expected) {
+#[inline]
+fn expect_json_literal_bytes(bytes: &[u8], i: &mut usize, expected: &[u8]) -> Result<(), ()> {
+    if bytes[*i..].starts_with(expected) {
         *i += expected.len();
         Ok(())
     } else {
@@ -9901,65 +10152,124 @@ fn json_decode_legacy(args: &[PhpValue]) -> FacadeResult {
 pub fn php_value_to_json(val: &PhpValue) -> String {
     match val {
         PhpValue::Null => "null".to_string(),
-        PhpValue::Bool(b) => (if *b { "true" } else { "false" }).to_string(),
-        PhpValue::Int(n) => n.to_string(),
-        PhpValue::Float(fl) => fl.to_string(),
-        PhpValue::String(s) => {
-            let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
-            format!("\"{}\"", escaped)
-        }
-        PhpValue::Rune(c) => {
-            let s = c.to_string();
-            let escaped = s.replace('\\', "\\\\").replace('"', "\\\"");
-            format!("\"{}\"", escaped)
-        }
+        PhpValue::Bool(true) => "true".to_string(),
+        PhpValue::Bool(false) => "false".to_string(),
         PhpValue::EmptyArray => "[]".to_string(),
+        _ => {
+            let mut out = Vec::with_capacity(256);
+            write_php_value_json_fast(&mut out, val);
+            // SAFETY: write_php_value_json_fast only writes valid UTF-8 sequences.
+            unsafe { String::from_utf8_unchecked(out) }
+        }
+    }
+}
+
+fn write_php_value_json_fast(out: &mut Vec<u8>, val: &PhpValue) {
+    use std::io::Write as _;
+    match val {
+        PhpValue::Null => out.extend_from_slice(b"null"),
+        PhpValue::Bool(true) => out.extend_from_slice(b"true"),
+        PhpValue::Bool(false) => out.extend_from_slice(b"false"),
+        PhpValue::Int(n) => push_json_i64_bytes(out, *n),
+        PhpValue::Float(fl) => {
+            let _ = write!(out, "{}", fl);
+        }
+        PhpValue::String(s) => write_json_string_bytes(out, s, false),
+        PhpValue::Rune(c) => {
+            let mut buf = [0u8; 4];
+            write_json_string_bytes(out, c.encode_utf8(&mut buf), false);
+        }
+        PhpValue::EmptyArray => out.extend_from_slice(b"[]"),
         PhpValue::Array(a) | PhpValue::List(a) => {
-            let items: Vec<String> = a.borrow().iter().map(php_value_to_json).collect();
-            format!("[{}]", items.join(","))
+            let guard = a.borrow();
+            if guard.is_empty() {
+                out.extend_from_slice(b"[]");
+                return;
+            }
+            out.push(b'[');
+            for (i, item) in guard.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_php_value_json_fast(out, item);
+            }
+            out.push(b']');
         }
         PhpValue::Set(s) => {
-            let items: Vec<String> = s.borrow().iter().map(php_value_to_json).collect();
-            format!("[{}]", items.join(","))
+            let guard = s.borrow();
+            if guard.is_empty() {
+                out.extend_from_slice(b"[]");
+                return;
+            }
+            out.push(b'[');
+            for (i, item) in guard.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_php_value_json_fast(out, item);
+            }
+            out.push(b']');
         }
         PhpValue::Dict(d) => {
-            let entries: Vec<String> = d
-                .borrow()
-                .iter()
-                .map(|(k, v)| {
-                    let escaped_k = k.replace('\\', "\\\\").replace('"', "\\\"");
-                    format!("\"{}\":{}", escaped_k, php_value_to_json(v))
-                })
-                .collect();
-            format!("{{{}}}", entries.join(","))
+            let guard = d.borrow();
+            if guard.is_empty() {
+                out.extend_from_slice(b"{}");
+                return;
+            }
+            out.push(b'{');
+            for (i, (k, v)) in guard.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_json_string_bytes(out, k, false);
+                out.push(b':');
+                write_php_value_json_fast(out, v);
+            }
+            out.push(b'}');
         }
         PhpValue::HashMap(m) => {
-            let entries: Vec<String> = m
-                .borrow()
-                .iter()
-                .map(|(k, v)| {
-                    let escaped_k = k.to_php_string().replace('\\', "\\\\").replace('"', "\\\"");
-                    format!("\"{}\":{}", escaped_k, php_value_to_json(v))
-                })
-                .collect();
-            format!("{{{}}}", entries.join(","))
+            let guard = m.borrow();
+            if guard.is_empty() {
+                out.extend_from_slice(b"{}");
+                return;
+            }
+            out.push(b'{');
+            for (i, (k, v)) in guard.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                let ks = k.to_php_string();
+                write_json_string_bytes(out, &ks, false);
+                out.push(b':');
+                write_php_value_json_fast(out, v);
+            }
+            out.push(b'}');
         }
         PhpValue::Object(o) => {
             let obj = o.borrow();
             if obj.class_name == "Time" || obj.class_name == "Duration" {
                 if let Some(iso) = obj.get_property("iso") {
-                    let escaped = iso.to_php_string().replace('\\', "\\\\").replace('"', "\\\"");
-                    return format!("\"{}\"", escaped);
+                    let s = iso.to_php_string();
+                    write_json_string_bytes(out, &s, false);
+                    return;
                 }
             }
-            let mut entries = Vec::new();
-            for (k, v) in obj.properties.iter() {
-                let escaped_k = k.replace('\\', "\\\\").replace('"', "\\\"");
-                entries.push(format!("\"{}\":{}", escaped_k, php_value_to_json(v)));
+            if obj.properties.is_empty() {
+                out.extend_from_slice(b"{}");
+                return;
             }
-            format!("{{{}}}", entries.join(","))
+            out.push(b'{');
+            for (i, (k, v)) in obj.properties.iter().enumerate() {
+                if i > 0 {
+                    out.push(b',');
+                }
+                write_json_string_bytes(out, k, false);
+                out.push(b':');
+                write_php_value_json_fast(out, v);
+            }
+            out.push(b'}');
         }
-        _ => "null".to_string(),
+        _ => out.extend_from_slice(b"null"),
     }
 }
 
@@ -10112,18 +10422,18 @@ fn parse_json_value_with_options(
     input: &str,
     options: &JsonDecodeOptions,
 ) -> Result<PhpValue, JsonDecodeError> {
-    let chars: Vec<char> = input.chars().collect();
+    let bytes = input.as_bytes();
     let mut i = 0;
-    skip_ws(&chars, &mut i);
-    if i >= chars.len() {
+    skip_ws_bytes(bytes, &mut i);
+    if i >= bytes.len() {
         return Err(JsonDecodeError {
             code: JSON_ERROR_SYNTAX,
             message: "Syntax error",
         });
     }
-    let val = parse_raw_json(&chars, &mut i, options, 0)?;
-    skip_ws(&chars, &mut i);
-    if i != chars.len() {
+    let val = parse_raw_json_bytes(input, bytes, &mut i, options, 0)?;
+    skip_ws_bytes(bytes, &mut i);
+    if i != bytes.len() {
         return Err(JsonDecodeError {
             code: JSON_ERROR_SYNTAX,
             message: "Syntax error",
@@ -10132,10 +10442,72 @@ fn parse_json_value_with_options(
     Ok(val)
 }
 
-fn skip_ws(chars: &[char], i: &mut usize) {
-    while *i < chars.len() && chars[*i].is_whitespace() {
+thread_local! {
+    static JSON_SCRATCH_ITEMS: RefCell<Vec<PhpValue>> = RefCell::new(Vec::with_capacity(64));
+    static JSON_SCRATCH_ENTRIES: RefCell<Vec<(String, PhpValue)>> = RefCell::new(Vec::with_capacity(64));
+}
+
+#[inline]
+fn skip_ws_bytes(bytes: &[u8], i: &mut usize) {
+    let len = bytes.len();
+    // Fast single-byte check first (most JSON tokens are separated by 0 or 1 space).
+    if *i >= len || !matches!(bytes[*i], b' ' | b'\t' | b'\n' | b'\r') {
+        return;
+    }
+    *i += 1;
+    #[cfg(target_arch = "x86_64")]
+    if *i + 16 <= len && matches!(bytes[*i], b' ' | b'\t' | b'\n' | b'\r') {
+        use std::arch::x86_64::*;
+        // SAFETY: SSE2 is baseline on all x86_64 targets.
+        unsafe {
+            let v_sp = _mm_set1_epi8(b' ' as i8);
+            let v_tab = _mm_set1_epi8(b'\t' as i8);
+            let v_nl = _mm_set1_epi8(b'\n' as i8);
+            let v_cr = _mm_set1_epi8(b'\r' as i8);
+            while *i + 16 <= len {
+                let chunk = _mm_loadu_si128(bytes.as_ptr().add(*i) as *const __m128i);
+                let ws = _mm_or_si128(
+                    _mm_or_si128(_mm_cmpeq_epi8(chunk, v_sp), _mm_cmpeq_epi8(chunk, v_tab)),
+                    _mm_or_si128(_mm_cmpeq_epi8(chunk, v_nl), _mm_cmpeq_epi8(chunk, v_cr)),
+                );
+                let mask = _mm_movemask_epi8(ws) as u32;
+                if mask != 0xFFFF {
+                    *i += (!mask).trailing_zeros() as usize;
+                    return;
+                }
+                *i += 16;
+            }
+        }
+    }
+    while *i < len && matches!(bytes[*i], b' ' | b'\t' | b'\n' | b'\r') {
         *i += 1;
     }
+}
+
+#[inline]
+fn parse_json_i64_bytes(bytes: &[u8]) -> Option<i64> {
+    if bytes.is_empty() {
+        return None;
+    }
+    let (neg, digits) = if bytes[0] == b'-' {
+        (true, &bytes[1..])
+    } else {
+        (false, bytes)
+    };
+    if digits.is_empty() {
+        return None;
+    }
+    let mut acc: i64 = 0;
+    if neg {
+        for &b in digits {
+            acc = acc.checked_mul(10)?.checked_sub((b - b'0') as i64)?;
+        }
+    } else {
+        for &b in digits {
+            acc = acc.checked_mul(10)?.checked_add((b - b'0') as i64)?;
+        }
+    }
+    Some(acc)
 }
 
 fn syntax_err() -> JsonDecodeError {
@@ -10145,46 +10517,47 @@ fn syntax_err() -> JsonDecodeError {
     }
 }
 
-fn parse_raw_json(
-    chars: &[char],
+fn parse_raw_json_bytes(
+    input: &str,
+    bytes: &[u8],
     i: &mut usize,
     options: &JsonDecodeOptions,
     level: usize,
 ) -> Result<PhpValue, JsonDecodeError> {
-    skip_ws(chars, i);
-    if *i >= chars.len() {
+    skip_ws_bytes(bytes, i);
+    if *i >= bytes.len() {
         return Err(syntax_err());
     }
-    match chars[*i] {
-        'n' => {
-            if chars[*i..].starts_with(&['n', 'u', 'l', 'l']) {
+    match bytes[*i] {
+        b'n' => {
+            if bytes[*i..].starts_with(b"null") {
                 *i += 4;
                 Ok(PhpValue::Null)
             } else {
                 Err(syntax_err())
             }
         }
-        't' => {
-            if chars[*i..].starts_with(&['t', 'r', 'u', 'e']) {
+        b't' => {
+            if bytes[*i..].starts_with(b"true") {
                 *i += 4;
                 Ok(PhpValue::Bool(true))
             } else {
                 Err(syntax_err())
             }
         }
-        'f' => {
-            if chars[*i..].starts_with(&['f', 'a', 'l', 's', 'e']) {
+        b'f' => {
+            if bytes[*i..].starts_with(b"false") {
                 *i += 5;
                 Ok(PhpValue::Bool(false))
             } else {
                 Err(syntax_err())
             }
         }
-        '"' => {
-            let s = parse_json_string(chars, i).map_err(|_| syntax_err())?;
+        b'"' => {
+            let s = parse_json_string_bytes(input, bytes, i).map_err(|_| syntax_err())?;
             Ok(PhpValue::string(s))
         }
-        '[' => {
+        b'[' => {
             if level + 1 > options.depth {
                 return Err(JsonDecodeError {
                     code: JSON_ERROR_DEPTH,
@@ -10192,29 +10565,40 @@ fn parse_raw_json(
                 });
             }
             *i += 1; // skip '['
-            let mut items = Vec::new();
-            skip_ws(chars, i);
-            if *i < chars.len() && chars[*i] == ']' {
+            skip_ws_bytes(bytes, i);
+            if *i < bytes.len() && bytes[*i] == b']' {
                 *i += 1;
-                return Ok(PhpValue::list(items));
+                return Ok(PhpValue::list(Vec::new()));
             }
+            let base = JSON_SCRATCH_ITEMS.with(|s| s.borrow().len());
             loop {
-                let elem = parse_raw_json(chars, i, options, level + 1)?;
-                items.push(elem);
-                skip_ws(chars, i);
-                if *i < chars.len() && chars[*i] == ',' {
+                let elem = match parse_raw_json_bytes(input, bytes, i, options, level + 1) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        JSON_SCRATCH_ITEMS.with(|s| s.borrow_mut().truncate(base));
+                        return Err(e);
+                    }
+                };
+                JSON_SCRATCH_ITEMS.with(|s| s.borrow_mut().push(elem));
+                skip_ws_bytes(bytes, i);
+                if *i < bytes.len() && bytes[*i] == b',' {
                     *i += 1;
-                    skip_ws(chars, i);
-                } else if *i < chars.len() && chars[*i] == ']' {
+                    skip_ws_bytes(bytes, i);
+                } else if *i < bytes.len() && bytes[*i] == b']' {
                     *i += 1;
                     break;
                 } else {
+                    JSON_SCRATCH_ITEMS.with(|s| s.borrow_mut().truncate(base));
                     return Err(syntax_err());
                 }
             }
+            let items = JSON_SCRATCH_ITEMS.with(|s| {
+                let mut stack = s.borrow_mut();
+                stack.drain(base..).collect::<Vec<PhpValue>>()
+            });
             Ok(PhpValue::list(items))
         }
-        '{' => {
+        b'{' => {
             if level + 1 > options.depth {
                 return Err(JsonDecodeError {
                     code: JSON_ERROR_DEPTH,
@@ -10222,75 +10606,100 @@ fn parse_raw_json(
                 });
             }
             *i += 1; // skip '{'
-            let mut map = IndexMap::new();
-            skip_ws(chars, i);
-            if *i < chars.len() && chars[*i] == '}' {
+            skip_ws_bytes(bytes, i);
+            if *i < bytes.len() && bytes[*i] == b'}' {
                 *i += 1;
-                return Ok(PhpValue::dict(map));
+                return Ok(PhpValue::dict(IndexMap::new()));
             }
+            let base = JSON_SCRATCH_ENTRIES.with(|s| s.borrow().len());
             loop {
-                skip_ws(chars, i);
-                if *i >= chars.len() || chars[*i] != '"' {
+                skip_ws_bytes(bytes, i);
+                if *i >= bytes.len() || bytes[*i] != b'"' {
+                    JSON_SCRATCH_ENTRIES.with(|s| s.borrow_mut().truncate(base));
                     return Err(syntax_err());
                 }
-                let key = parse_json_string(chars, i).map_err(|_| syntax_err())?;
-                skip_ws(chars, i);
-                if *i >= chars.len() || chars[*i] != ':' {
+                let key = match parse_json_string_bytes(input, bytes, i) {
+                    Ok(k) => k,
+                    Err(_) => {
+                        JSON_SCRATCH_ENTRIES.with(|s| s.borrow_mut().truncate(base));
+                        return Err(syntax_err());
+                    }
+                };
+                skip_ws_bytes(bytes, i);
+                if *i >= bytes.len() || bytes[*i] != b':' {
+                    JSON_SCRATCH_ENTRIES.with(|s| s.borrow_mut().truncate(base));
                     return Err(syntax_err());
                 }
                 *i += 1;
-                skip_ws(chars, i);
-                let val = parse_raw_json(chars, i, options, level + 1)?;
-                map.insert(key, val);
-                skip_ws(chars, i);
-                if *i < chars.len() && chars[*i] == ',' {
+                skip_ws_bytes(bytes, i);
+                let val = match parse_raw_json_bytes(input, bytes, i, options, level + 1) {
+                    Ok(v) => v,
+                    Err(e) => {
+                        JSON_SCRATCH_ENTRIES.with(|s| s.borrow_mut().truncate(base));
+                        return Err(e);
+                    }
+                };
+                JSON_SCRATCH_ENTRIES.with(|s| s.borrow_mut().push((key, val)));
+                skip_ws_bytes(bytes, i);
+                if *i < bytes.len() && bytes[*i] == b',' {
                     *i += 1;
-                    skip_ws(chars, i);
-                } else if *i < chars.len() && chars[*i] == '}' {
+                    skip_ws_bytes(bytes, i);
+                } else if *i < bytes.len() && bytes[*i] == b'}' {
                     *i += 1;
                     break;
                 } else {
+                    JSON_SCRATCH_ENTRIES.with(|s| s.borrow_mut().truncate(base));
                     return Err(syntax_err());
                 }
             }
+            let map = JSON_SCRATCH_ENTRIES.with(|s| {
+                let mut stack = s.borrow_mut();
+                let count = stack.len() - base;
+                let mut m = IndexMap::with_capacity(count);
+                for (k, v) in stack.drain(base..) {
+                    m.insert(k, v);
+                }
+                m
+            });
             Ok(PhpValue::dict(map))
         }
-        '-' | '0'..='9' => {
+        b'-' | b'0'..=b'9' => {
             let start = *i;
-            if chars[*i] == '-' {
+            if bytes[*i] == b'-' {
                 *i += 1;
             }
-            if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+            if *i >= bytes.len() || !bytes[*i].is_ascii_digit() {
                 return Err(syntax_err());
             }
-            while *i < chars.len() && chars[*i].is_ascii_digit() {
+            while *i < bytes.len() && bytes[*i].is_ascii_digit() {
                 *i += 1;
             }
             let mut is_float = false;
-            if *i < chars.len() && chars[*i] == '.' {
+            if *i < bytes.len() && bytes[*i] == b'.' {
                 is_float = true;
                 *i += 1;
-                if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+                if *i >= bytes.len() || !bytes[*i].is_ascii_digit() {
                     return Err(syntax_err());
                 }
-                while *i < chars.len() && chars[*i].is_ascii_digit() {
+                while *i < bytes.len() && bytes[*i].is_ascii_digit() {
                     *i += 1;
                 }
             }
-            if *i < chars.len() && (chars[*i] == 'e' || chars[*i] == 'E') {
+            if *i < bytes.len() && (bytes[*i] == b'e' || bytes[*i] == b'E') {
                 is_float = true;
                 *i += 1;
-                if *i < chars.len() && (chars[*i] == '+' || chars[*i] == '-') {
+                if *i < bytes.len() && (bytes[*i] == b'+' || bytes[*i] == b'-') {
                     *i += 1;
                 }
-                if *i >= chars.len() || !chars[*i].is_ascii_digit() {
+                if *i >= bytes.len() || !bytes[*i].is_ascii_digit() {
                     return Err(syntax_err());
                 }
-                while *i < chars.len() && chars[*i].is_ascii_digit() {
+                while *i < bytes.len() && bytes[*i].is_ascii_digit() {
                     *i += 1;
                 }
             }
-            let num_str: String = chars[start..*i].iter().collect();
+            let num_bytes = &bytes[start..*i];
+            let num_str = &input[start..*i];
             if is_float {
                 let f: f64 = num_str
                     .parse()
@@ -10298,7 +10707,7 @@ fn parse_raw_json(
                     .filter(|n: &f64| n.is_finite())
                     .ok_or_else(syntax_err)?;
                 Ok(PhpValue::float(f))
-            } else if let Ok(n) = num_str.parse::<i64>() {
+            } else if let Some(n) = parse_json_i64_bytes(num_bytes) {
                 Ok(PhpValue::Int(n))
             } else if options.bigint_as_string {
                 Ok(PhpValue::string(num_str))
@@ -10315,49 +10724,138 @@ fn parse_raw_json(
     }
 }
 
-fn parse_json_string(chars: &[char], i: &mut usize) -> Result<String, String> {
-    if *i >= chars.len() || chars[*i] != '"' {
+#[inline]
+fn find_next_json_quote_or_slash(bytes: &[u8], mut i: usize) -> usize {
+    let len = bytes.len();
+    #[cfg(target_arch = "x86_64")]
+    {
+        use std::arch::x86_64::*;
+        // SAFETY: SSE2 is baseline on all x86_64 targets.
+        unsafe {
+            let v_quote = _mm_set1_epi8(b'"' as i8);
+            let v_slash = _mm_set1_epi8(b'\\' as i8);
+            while i + 16 <= len {
+                let chunk = _mm_loadu_si128(bytes.as_ptr().add(i) as *const __m128i);
+                let quote = _mm_cmpeq_epi8(chunk, v_quote);
+                let slash = _mm_cmpeq_epi8(chunk, v_slash);
+                let mask = _mm_movemask_epi8(_mm_or_si128(quote, slash));
+                if mask != 0 {
+                    return i + mask.trailing_zeros() as usize;
+                }
+                i += 16;
+            }
+        }
+    }
+    #[cfg(not(target_arch = "x86_64"))]
+    {
+        const LO: u64 = 0x0101_0101_0101_0101;
+        const HI: u64 = 0x8080_8080_8080_8080;
+        const QUOTE_XOR: u64 = 0x2222_2222_2222_2222;
+        const SLASH_XOR: u64 = 0x5c5c_5c5c_5c5c_5c5c;
+        while i + 8 <= len {
+            let word = u64::from_le_bytes([
+                bytes[i], bytes[i + 1], bytes[i + 2], bytes[i + 3],
+                bytes[i + 4], bytes[i + 5], bytes[i + 6], bytes[i + 7],
+            ]);
+            let xq = word ^ QUOTE_XOR;
+            let has_quote = xq.wrapping_sub(LO) & !xq & HI;
+            let xs = word ^ SLASH_XOR;
+            let has_slash = xs.wrapping_sub(LO) & !xs & HI;
+            let mask = has_quote | has_slash;
+            if mask != 0 {
+                return i + (mask.trailing_zeros() as usize >> 3);
+            }
+            i += 8;
+        }
+    }
+    while i < len {
+        let b = bytes[i];
+        if b == b'"' || b == b'\\' {
+            return i;
+        }
+        i += 1;
+    }
+    len
+}
+
+thread_local! {
+    static JSON_PARSE_SCRATCH: RefCell<String> = RefCell::new(String::with_capacity(256));
+}
+
+fn parse_json_string_bytes(input: &str, bytes: &[u8], i: &mut usize) -> Result<String, String> {
+    if *i >= bytes.len() || bytes[*i] != b'"' {
         return Err("Expected string quote".to_string());
     }
     *i += 1; // skip opening quote
-    let mut out = String::new();
-    while *i < chars.len() {
-        let ch = chars[*i];
-        *i += 1;
-        if ch == '"' {
-            return Ok(out);
-        } else if ch == '\\' {
-            if *i < chars.len() {
-                let esc = chars[*i];
+    let start = *i;
+    let first = find_next_json_quote_or_slash(bytes, *i);
+    if first >= bytes.len() {
+        *i = bytes.len();
+        return Err("Unterminated string".to_string());
+    }
+    if bytes[first] == b'"' {
+        *i = first + 1;
+        return Ok(input[start..first].to_string());
+    }
+
+    // Escaped string path: reuse thread-local scratch buffer (mirrors Bun's json_stage2 scratch_str).
+    JSON_PARSE_SCRATCH.with(|cell| {
+        let mut out = cell.borrow_mut();
+        out.clear();
+        out.push_str(&input[start..first]);
+        *i = first;
+        while *i < bytes.len() {
+            let b = bytes[*i];
+            if b == b'"' {
                 *i += 1;
-                match esc {
-                    '"' => out.push('"'),
-                    '\\' => out.push('\\'),
-                    '/' => out.push('/'),
-                    'n' => out.push('\n'),
-                    'r' => out.push('\r'),
-                    't' => out.push('\t'),
-                    'b' => out.push('\x08'),
-                    'f' => out.push('\x0C'),
-                    'u' => {
-                        if *i + 4 <= chars.len() {
-                            let hex_str: String = chars[*i..*i + 4].iter().collect();
-                            *i += 4;
-                            if let Ok(code) = u32::from_str_radix(&hex_str, 16) {
-                                if let Some(c) = char::from_u32(code) {
-                                    out.push(c);
+                return Ok(out.clone());
+            } else if b == b'\\' {
+                *i += 1;
+                if *i < bytes.len() {
+                    let esc = bytes[*i];
+                    *i += 1;
+                    match esc {
+                        b'"' => out.push('"'),
+                        b'\\' => out.push('\\'),
+                        b'/' => out.push('/'),
+                        b'n' => out.push('\n'),
+                        b'r' => out.push('\r'),
+                        b't' => out.push('\t'),
+                        b'b' => out.push('\x08'),
+                        b'f' => out.push('\x0C'),
+                        b'u' => {
+                            if *i + 4 <= bytes.len() {
+                                if let Ok(hex_str) = std::str::from_utf8(&bytes[*i..*i + 4]) {
+                                    *i += 4;
+                                    if let Ok(code) = u32::from_str_radix(hex_str, 16) {
+                                        if let Some(c) = char::from_u32(code) {
+                                            out.push(c);
+                                        }
+                                    }
+                                }
+                            }
+                        }
+                        other => {
+                            if other < 0x80 {
+                                out.push(other as char);
+                            } else {
+                                let rest = &input[*i - 1..];
+                                if let Some(ch) = rest.chars().next() {
+                                    out.push(ch);
+                                    *i += ch.len_utf8() - 1;
                                 }
                             }
                         }
                     }
-                    _ => out.push(esc),
                 }
+            } else {
+                let next = find_next_json_quote_or_slash(bytes, *i);
+                out.push_str(&input[*i..next]);
+                *i = next;
             }
-        } else {
-            out.push(ch);
         }
-    }
-    Err("Unterminated string".to_string())
+        Err("Unterminated string".to_string())
+    })
 }
 
 // =========================================================================
@@ -11460,5 +11958,34 @@ mod tests {
         opts.html = true;
         let html_out = write_json_text(&PhpValue::string("<a&'b\">"), &opts, 0).expect("html encode");
         assert_eq!(html_out, r#""\u003Ca\u0026\u0027b\u0022\u003E""#);
+    }
+
+    #[test]
+    fn test_fast_json_simd_and_roundtrip() {
+        let mut map = IndexMap::new();
+        map.insert("status".to_string(), PhpValue::string("ok"));
+        map.insert("message".to_string(), PhpValue::string("Hello, World!"));
+        map.insert("s15".to_string(), PhpValue::string("0123456789abcde"));
+        map.insert("s16".to_string(), PhpValue::string("0123456789abcdef"));
+        map.insert("s17".to_string(), PhpValue::string("0123456789abcdefg"));
+        map.insert("escaped".to_string(), PhpValue::string("0123456789abcdef\"\\\n\r\t\x07end"));
+        map.insert("utf8".to_string(), PhpValue::string("héllo 🚀 world — 0123456789abcdef"));
+        map.insert("min_i64".to_string(), PhpValue::Int(i64::MIN));
+        map.insert("max_i64".to_string(), PhpValue::Int(i64::MAX));
+        let dict = PhpValue::dict_from_map(map);
+
+        let encoded = php_value_to_json(&dict);
+        assert!(json_text_is_valid(&encoded), "invalid JSON: {encoded}");
+        let decoded = parse_json_value(&encoded).expect("decode roundtrip");
+        assert_eq!(php_value_to_json(&decoded), encoded);
+
+        let resp = dispatch_response("json", &[dict.clone(), PhpValue::Int(201)]).expect("Response::json");
+        if let PhpValue::Object(obj) = resp {
+            let b = obj.borrow();
+            assert_eq!(b.get_property("status").and_then(|v| v.to_i64()), Some(201));
+            assert_eq!(b.get_property("content").map(|v| v.to_php_string()), Some(encoded));
+        } else {
+            panic!("Expected Response object");
+        }
     }
 }
