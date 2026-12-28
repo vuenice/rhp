@@ -9,6 +9,20 @@ order: 2
 
 - Continuous optimizations and performance benchmarks.
 
+## v0.2.4-alpha.1 (December 2026)
+
+The v0.2.4-alpha.1 release delivers workspace crate modularization, runtime/VM/JIT optimizations, and container packaging:
+
+### Highlights:
+- **Runtime, VM & JIT Performance:**
+  - Optimized JSON, HTTP headers, keep-alive cursor, fiber context, compute paths, and `DB::select` / fiber `DB::execute` with thin LTO.
+  - Added `FxHashMap` / `ObjectPool` collections, `RequestArena`, hardened HTTP/1.1 reactor, and optimized JIT/VM enum & IR paths.
+- **Type System & Workspace Architecture:**
+  - Extracted `rhp-collections`, `rhp-diagnostic`, `rhp-lexer`, and `rhp-ast` workspace crates.
+  - Improved type system inference for untyped closures (`Mixed` to `Dynamic`), `File`/`AFile` temp helpers, `UploadedFile` typing, and `LoggerChannel` method registration.
+- **Packaging & Tooling:**
+  - Added multi-stage `Dockerfile` and `.dockerignore`.
+
 ## v0.2.3-alpha.1 (December 2026)
 
 The v0.2.3-alpha.1 release delivers thread-per-core HTTP/runtime performance, non-blocking DB pipelining, and telemetry configuration:

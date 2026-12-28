@@ -3468,9 +3468,10 @@ impl TypeChecker {
                         }
                         (RhpType::Int, acc.unwrap_or(RhpType::Mixed))
                     }
-                    RhpType::Class(_) | RhpType::Object => {
-                        (RhpType::Union(vec![RhpType::Int, RhpType::String]), RhpType::Mixed)
-                    }
+                    RhpType::Class(_) | RhpType::Object => (
+                        RhpType::Union(vec![RhpType::Int, RhpType::String]),
+                        RhpType::Dynamic,
+                    ),
                     _ => (RhpType::Dynamic, RhpType::Dynamic),
                 };
 

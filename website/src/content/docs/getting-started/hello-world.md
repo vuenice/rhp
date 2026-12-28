@@ -49,7 +49,7 @@ rhp run dev hello.rhp
 Output:
 ```text
 Output: hello-world-from-rhp-engine
-RHP Version: 0.2.3-alpha.1
+RHP Version: 0.2.4-alpha.1
 ```
 
 > **How it works:** Development Mode uses a direct tree-walking AST interpreter. It evaluates parse tree nodes directly in memory without emitting bytecode or waiting for JIT compilation, delivering cold startup times under 5 milliseconds.

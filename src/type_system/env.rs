@@ -1456,8 +1456,9 @@ pub fn resolve_builtin_fluent_method(
                 "where" | "orderBy" | "limit" | "select" => {
                     Some(RhpType::Class("QueryBuilder".to_string()))
                 }
+                "paginate" => Some(RhpType::Class("LengthAwarePaginator".to_string())),
                 "get" => Some(RhpType::Collection(CollectionSubtype::List(Box::new(
-                    RhpType::Mixed,
+                    RhpType::Dynamic,
                 )))),
                 "find" | "first" => Some(RhpType::Dynamic),
                 "count" => Some(RhpType::Int),
@@ -1497,6 +1498,31 @@ pub fn resolve_builtin_fluent_method(
                 | "getContent" | "read" => Some(RhpType::String),
                 "size" | "getSize" => Some(RhpType::Int),
                 "isValid" => Some(RhpType::Bool),
+                _ => None,
+            },
+            "ArrayIterator" => match method {
+                "count" => Some(RhpType::Int),
+                "getArrayCopy" => Some(RhpType::Array(Box::new(RhpType::Dynamic))),
+                "rewind" | "next" => Some(RhpType::Void),
+                "valid" => Some(RhpType::Bool),
+                "current" => Some(RhpType::Dynamic),
+                "key" => Some(RhpType::Union(vec![RhpType::Int, RhpType::String])),
+                "getIterator" => Some(RhpType::Class("ArrayIterator".to_string())),
+                _ => None,
+            },
+            "Collection" | "Illuminate\\Support\\Collection" => match method {
+                "all" | "toArray" | "items" => Some(RhpType::Array(Box::new(RhpType::Dynamic))),
+                "count" => Some(RhpType::Int),
+                "getIterator" => Some(RhpType::Class("ArrayIterator".to_string())),
+                _ => Some(RhpType::Dynamic),
+            },
+            "LengthAwarePaginator"
+            | "Paginator"
+            | "Illuminate\\Pagination\\LengthAwarePaginator"
+            | "Illuminate\\Pagination\\Paginator" => match method {
+                "items" => Some(RhpType::Array(Box::new(RhpType::Dynamic))),
+                "total" | "perPage" | "currentPage" | "count" => Some(RhpType::Int),
+                "getIterator" => Some(RhpType::Class("ArrayIterator".to_string())),
                 _ => None,
             },
             "Duration" => match method {
