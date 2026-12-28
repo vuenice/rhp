@@ -91,10 +91,10 @@ fn bytes_prefix_does_not_interpolate_and_plain_string_is_not_bytes() {
     assert_eq!(backtick_bytes[0].token, Token::BacktickBytes(r"b`\n`"));
     assert_eq!(backtick_bytes[0].token.unescape_bytes().unwrap(), br"\n".to_vec());
 
-    let bad = run_source("$b: bytes = \"hi\"; return $b;");
+    let bad = run_source("$s = \"hi\"; $b: bytes = $s; return $b;");
     assert!(bad.is_err(), "plain string must not become bytes");
 
-    let interp = run_source("$b: bytes = b\"hi\"; return \"x{$b}\";");
+    let interp = run_source("$b: bytes = byte(\"hi\"); return \"x{$b}\";");
     assert!(interp.is_err(), "bytes must not interpolate into a string");
 }
 
