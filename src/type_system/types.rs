@@ -216,7 +216,7 @@ impl RhpType {
                     "mixed" | "any" => Ok(RhpType::Mixed),
                     "null" | "Null" => Ok(RhpType::Null),
                     "object" => Ok(RhpType::Object),
-                    "array" => Ok(RhpType::Array(Box::new(RhpType::Mixed))),
+                    "array" => Ok(RhpType::Array(Box::new(RhpType::Dynamic))),
                     "iterable" => Ok(RhpType::Iterable(Box::new(RhpType::Dynamic))),
                     "callable" => Ok(RhpType::Callable {
                         params: None,
@@ -321,7 +321,7 @@ impl RhpType {
                 return_type: None,
                 effects: None,
             }),
-            TypeHintKind::Array => Ok(RhpType::Array(Box::new(RhpType::Mixed))),
+            TypeHintKind::Array => Ok(RhpType::Array(Box::new(RhpType::Dynamic))),
             TypeHintKind::Iterable => Ok(RhpType::Iterable(Box::new(RhpType::Dynamic))),
         }
     }
