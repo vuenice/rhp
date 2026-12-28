@@ -919,11 +919,11 @@ pub fn resolve_facade_static_call(
             "set" => Ok(RhpType::String),
             "clear" => Ok(RhpType::Void),
             "query" | "body" => Ok(RhpType::String),
-            "get" | "input" => Ok(RhpType::Mixed),
+            "get" | "input" => Ok(RhpType::Dynamic),
             "all" | "only" | "format" | "merge" => {
-                Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Mixed))))
+                Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Dynamic))))
             }
-            _ => Ok(RhpType::Mixed),
+            _ => Ok(RhpType::Dynamic),
         },
         "Response" => match method {
             "json" | "html" | "make" | "redirect" | "redirectTo" | "noContent" | "download" => {
@@ -1131,10 +1131,10 @@ pub fn resolve_facade_static_call(
             "encode" | "stringify" | "serialize" | "lastErrorMsg" => Ok(RhpType::String),
             "lastError" => Ok(RhpType::Int),
             "parse" => Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(
-                RhpType::Mixed,
+                RhpType::Dynamic,
             )))),
             "validate" => Ok(RhpType::Bool),
-            "decode" | "deserialize" => Ok(RhpType::Mixed),
+            "decode" | "deserialize" => Ok(RhpType::Dynamic),
             _ => Ok(RhpType::Dynamic),
         },
         "phpFun" => {
@@ -1142,7 +1142,7 @@ pub fn resolve_facade_static_call(
                 return Ok(RhpType::String);
             }
             if method == "unserialize" {
-                return Ok(RhpType::Mixed);
+                return Ok(RhpType::Dynamic);
             }
             if let Some(mapping) = crate::lexer::facade::get_legacy_php_function(method) {
                 if mapping.rhp_facade != "phpFun" {
@@ -1485,6 +1485,18 @@ pub fn resolve_builtin_fluent_method(
                 | "alert" | "emergency" | "log" => Some(RhpType::Void),
                 "isEnabled" | "is_enabled" => Some(RhpType::Bool),
                 "getChannel" | "channel" => Some(RhpType::String),
+                _ => None,
+            },
+            "TestLogHandler" => match method {
+                "records" | "history" | "getRecords" => Some(RhpType::Collection(
+                    CollectionSubtype::List(Box::new(RhpType::Dynamic)),
+                )),
+                "count" => Some(RhpType::Int),
+                "clear" => Some(RhpType::Void),
+                "last" | "lastLog" => Some(RhpType::Nullable(Box::new(RhpType::Collection(
+                    CollectionSubtype::Dict(Box::new(RhpType::Dynamic)),
+                )))),
+                "has" | "hasMessage" | "assertLogged" | "assertCount" => Some(RhpType::Bool),
                 _ => None,
             },
             "UploadedFile" => match method {

@@ -10,7 +10,7 @@ fn integration_struct_end_to_end_pipeline() {
     struct UserRow {
         id: int,
         name: string,
-        email: string?,
+        email: ?string,
         note: any,
         age: int,
         tags: list,

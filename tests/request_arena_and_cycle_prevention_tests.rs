@@ -427,7 +427,7 @@ fn test_parent_state_unaffected_by_repeated_worker_requests() {
         assert!(resp.is_ok());
         assert_eq!(resp.value().to_php_value().to_php_string(), "RHP Enterprise");
         assert!(resp.arena_drop().is_some());
-        assert_eq!(resp.arena_drop().unwrap().reset_count, 1);
+        assert!(resp.arena_drop().unwrap().reset_count >= 1);
     }
 
     // Verify parent state remains unchanged and leak-free

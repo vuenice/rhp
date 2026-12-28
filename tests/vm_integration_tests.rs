@@ -683,8 +683,8 @@ fn test_dynamic_value_enum_and_copy_on_write_semantics() {
         _ => panic!("Expected objects"),
     }
 
-    // 6. String and Bytes Reference Counting
-    let s = PhpValue::string("hello world");
+    // 6. String and Bytes Reference Counting (use >22 byte string to exceed SSO inline capacity)
+    let s = PhpValue::string("hello world from a heap allocated string");
     assert_eq!(s.ref_count(), 1);
     let s_shared = s.clone();
     assert_eq!(s.ref_count(), 2);

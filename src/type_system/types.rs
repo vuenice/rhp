@@ -233,12 +233,12 @@ impl RhpType {
                         }
                     }
                     "Future" => Ok(RhpType::Future(Box::new(RhpType::Mixed))),
-                    "List" | "list" => Ok(RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Mixed)))),
-                    "Dict" | "dict" => Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Mixed)))),
-                    "Set" | "set" => Ok(RhpType::Collection(CollectionSubtype::Set(Box::new(RhpType::Mixed)))),
+                    "List" | "list" => Ok(RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Dynamic)))),
+                    "Dict" | "dict" => Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Dynamic)))),
+                    "Set" | "set" => Ok(RhpType::Collection(CollectionSubtype::Set(Box::new(RhpType::Dynamic)))),
                     "HashMap" | "hashMap" | "hashmap" | "Map" | "map" => Ok(RhpType::Collection(CollectionSubtype::HashMap(
-                        Box::new(RhpType::Mixed),
-                        Box::new(RhpType::Mixed),
+                        Box::new(RhpType::Dynamic),
+                        Box::new(RhpType::Dynamic),
                     ))),
                     "String" | "Boolean" | "Integer" | "boolean" | "integer" => {
                         Err(TypeError::new(
