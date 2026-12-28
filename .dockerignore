@@ -1,0 +1,15 @@
+# Build & artifact outputs
+target/
+dist/
+playground/target/
+
+# Node dependencies & frontend builds
+website/node_modules/
+website/dist/
+playground/node_modules/
+
+# VCS, CI, and editor/tooling metadata
+.git/
+.github/
+.cursor/
+.rhp/
