@@ -474,7 +474,7 @@ impl EngineState {
     }
 
     /// Rehydrate static properties map into active [`PhpValue`]s.
-    pub fn rehydrate_static_properties(&self) -> HashMap<(String, String), PhpValue> {
+    pub fn rehydrate_static_properties(&self) -> rustc_hash::FxHashMap<(String, String), PhpValue> {
         self.static_properties
             .iter()
             .map(|(k, v)| (k.clone(), v.to_php_value()))

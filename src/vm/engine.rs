@@ -335,7 +335,7 @@ pub struct VM {
     /// Global variables (`global $x;`).
     globals: HashMap<String, PhpValue>,
     /// Static class properties (`Class::$prop`).
-    static_properties: HashMap<(String, String), PhpValue>,
+    static_properties: rustc_hash::FxHashMap<(String, String), PhpValue>,
     /// Cached evaluated class constants and enum cases (`Class::CONST`).
     class_constants: HashMap<(String, String), PhpValue>,
     /// Captured standard output from `print()`, `println()`, and `dd()`.
@@ -432,7 +432,7 @@ impl VM {
             arg_buffer: Vec::with_capacity(16),
             upvalue_buffer: Vec::with_capacity(8),
             globals: HashMap::new(),
-            static_properties: HashMap::new(),
+            static_properties: rustc_hash::FxHashMap::default(),
             class_constants: HashMap::new(),
             output_buffer: String::new(),
             defer_queue: Vec::new(),
@@ -1165,7 +1165,7 @@ impl VM {
     }
 
     /// Reference to evaluated static class properties (`(Class, Prop) -> Value`).
-    pub fn static_properties(&self) -> &HashMap<(String, String), PhpValue> {
+    pub fn static_properties(&self) -> &rustc_hash::FxHashMap<(String, String), PhpValue> {
         &self.static_properties
     }
 
@@ -1180,7 +1180,7 @@ impl VM {
     }
 
     /// Set static properties map (e.g. from persistent parent process state).
-    pub fn set_static_properties(&mut self, props: HashMap<(String, String), PhpValue>) {
+    pub fn set_static_properties(&mut self, props: rustc_hash::FxHashMap<(String, String), PhpValue>) {
         self.static_properties = props;
     }
 
@@ -1200,7 +1200,7 @@ impl VM {
     }
 
     /// Mutable reference to static class properties map.
-    pub fn static_properties_mut(&mut self) -> &mut HashMap<(String, String), PhpValue> {
+    pub fn static_properties_mut(&mut self) -> &mut rustc_hash::FxHashMap<(String, String), PhpValue> {
         &mut self.static_properties
     }
 

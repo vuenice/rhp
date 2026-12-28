@@ -880,7 +880,7 @@ pub fn execute_isolated_request(
 pub struct FastHttpResponse {
     pub is_success: bool,
     pub status_code: u16,
-    pub headers: Vec<(String, String)>,
+    pub headers: smallvec::SmallVec<[(String, String); 4]>,
     pub body: String,
     pub error: Option<String>,
 }
@@ -905,7 +905,7 @@ pub fn execute_http_request(
             FastHttpResponse {
                 is_success: false,
                 status_code: 500,
-                headers: vec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
+                headers: smallvec::smallvec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
                 body: String::new(),
                 error: Some(extract_panic_message(&panic_payload)),
             }
@@ -949,7 +949,7 @@ pub async fn execute_http_request_async(
                 Err(panic_payload) => FastHttpResponse {
                     is_success: false,
                     status_code: 500,
-                    headers: vec![(
+                    headers: smallvec::smallvec![(
                         "Content-Type".to_string(),
                         "text/html; charset=utf-8".to_string(),
                     )],
@@ -1074,7 +1074,7 @@ fn execute_http_request_body(state: &EngineState, worker_id: usize) -> FastHttpR
         Err(e) => FastHttpResponse {
             is_success: false,
             status_code: 500,
-            headers: vec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
+            headers: smallvec::smallvec![("Content-Type".to_string(), "text/html; charset=utf-8".to_string())],
             body: String::new(),
             error: Some(e.to_string()),
         },
@@ -1364,7 +1364,7 @@ fn finalize_vm_execution(
                 trace_id: trace_id_opt,
                 span_id: span_id_opt,
                 status_code,
-                headers,
+                headers: headers.into_vec(),
             }
         }
         Err(err) => {
@@ -1395,7 +1395,9 @@ fn finalize_vm_execution(
     }
 }
 
-fn extract_response_metadata(run_res: &Result<PhpValue, crate::vm::error::RuntimeError>) -> (u16, Vec<(String, String)>) {
+fn extract_response_metadata(
+    run_res: &Result<PhpValue, crate::vm::error::RuntimeError>,
+) -> (u16, smallvec::SmallVec<[(String, String); 4]>) {
     let (active_status, active_hdrs, active_cookies, _) = crate::vm::facade::get_active_response();
     if let Ok(val) = run_res {
         if let PhpValue::Object(o) = val {
@@ -1424,20 +1426,20 @@ fn extract_response_metadata(run_res: &Result<PhpValue, crate::vm::error::Runtim
                         }
                     }
                 }
-                let mut result_headers: Vec<(String, String)> = map.into_iter().collect();
+                let mut result_headers: smallvec::SmallVec<[(String, String); 4]> = map.into_iter().collect();
                 for c in all_cookies {
                     result_headers.push(("Set-Cookie".to_string(), c));
                 }
                 return (status, result_headers);
             }
         }
-        let mut result_headers: Vec<(String, String)> = active_hdrs.into_iter().collect();
+        let mut result_headers: smallvec::SmallVec<[(String, String); 4]> = active_hdrs.into_iter().collect();
         for c in active_cookies {
             result_headers.push(("Set-Cookie".to_string(), c));
         }
         (active_status, result_headers)
     } else {
-        (500, Vec::new())
+        (500, smallvec::SmallVec::new())
     }
 }
 

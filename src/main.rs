@@ -1972,8 +1972,10 @@ async fn serve_http_connection_async(
     use tokio::io::{AsyncReadExt, AsyncWriteExt};
 
     let mut read_buf: Vec<u8> = Vec::with_capacity(8192);
+    let mut read_pos: usize = 0;
     let mut tmp = [0u8; 4096];
     let mut resp_buf: Vec<u8> = Vec::with_capacity(4096);
+    let mut header_ranges: Vec<((usize, usize), (usize, usize))> = Vec::with_capacity(16);
     let mut port_itoa = [0u8; 8];
     let port_str = {
         let mut n = port;
@@ -1994,16 +1996,23 @@ async fn serve_http_connection_async(
     let parent_dir = Path::new(script_path.as_ref()).parent().unwrap_or(Path::new("."));
 
     loop {
+        if read_pos > 0 && (read_pos >= 32 * 1024 || read_buf.len() >= 64 * 1024) {
+            let rem = read_buf.len() - read_pos;
+            read_buf.copy_within(read_pos.., 0);
+            read_buf.truncate(rem);
+            read_pos = 0;
+        }
+
         // Read until we have the full HTTP header block
         let (header_end, sep_len) = loop {
-            if let Some(found) = find_http_header_end(&read_buf) {
-                break found;
+            if let Some((rel_end, sep_len)) = find_http_header_end(&read_buf[read_pos..]) {
+                break (read_pos + rel_end, sep_len);
             }
             match stream.read(&mut tmp).await {
                 Ok(0) | Err(_) => return,
                 Ok(n) => {
                     read_buf.extend_from_slice(&tmp[..n]);
-                    if read_buf.len() > 64 * 1024 {
+                    if read_buf.len() - read_pos > 64 * 1024 {
                         return;
                     }
                 }
@@ -2011,25 +2020,34 @@ async fn serve_http_connection_async(
         };
 
         let body_start = header_end + sep_len;
-        let header_str = match std::str::from_utf8(&read_buf[..header_end]) {
+        let header_str = match std::str::from_utf8(&read_buf[read_pos..header_end]) {
             Ok(s) => s,
             Err(_) => return,
         };
 
-        // Parse request line + headers zero-copy from header_str
+        // Parse request line + headers zero-copy from header_str (single pass)
+        let base_ptr = header_str.as_ptr() as usize;
         let mut lines = header_str.split('\n');
         let req_line = match lines.next() {
             Some(l) => l.trim_end_matches('\r'),
             None => return,
         };
         let mut parts = req_line.split_ascii_whitespace();
-        let _method = match parts.next() {
+        let method_str = match parts.next() {
             Some(m) => m,
             None => return,
         };
-        let _full_uri = match parts.next() {
+        let full_uri_str = match parts.next() {
             Some(u) => u,
             None => return,
+        };
+        let method_range = {
+            let s = method_str.as_ptr() as usize - base_ptr;
+            (s, s + method_str.len())
+        };
+        let uri_range = {
+            let s = full_uri_str.as_ptr() as usize - base_ptr;
+            (s, s + full_uri_str.len())
         };
         let http_version = parts.next().unwrap_or("HTTP/1.1");
         let is_http_1_0 = http_version.eq_ignore_ascii_case("HTTP/1.0");
@@ -2040,10 +2058,7 @@ async fn serve_http_connection_async(
         let mut is_ws_upgrade = false;
         let mut ws_key: Option<&str> = None;
 
-        // Store header ranges temporarily so we don't hold borrow on read_buf if we need to read body
-        let mut header_ranges: Vec<((usize, usize), (usize, usize))> = Vec::with_capacity(16);
-        let base_ptr = header_str.as_ptr() as usize;
-
+        header_ranges.clear();
         for raw_line in lines {
             let trimmed = raw_line.trim_end_matches('\r').trim();
             if trimmed.is_empty() {
@@ -2117,28 +2132,17 @@ async fn serve_http_connection_async(
             }
         }
 
-        // Re-borrow slices from read_buf now that read_buf won't reallocate for this request
-        let header_str = match std::str::from_utf8(&read_buf[..header_end]) {
+        // Re-borrow slices from read_buf[read_pos..header_end] using pre-parsed byte ranges
+        let header_str = match std::str::from_utf8(&read_buf[read_pos..header_end]) {
             Ok(s) => s,
             Err(_) => return,
         };
-        let mut parts = header_str
-            .split('\n')
-            .next()
-            .unwrap_or("")
-            .trim_end_matches('\r')
-            .split_ascii_whitespace();
-        let method = parts.next().unwrap_or("GET");
-        let full_uri = parts.next().unwrap_or("/");
+        let method = &header_str[method_range.0..method_range.1];
+        let full_uri = &header_str[uri_range.0..uri_range.1];
         let (path, query_str) = match full_uri.split_once('?') {
             Some((p, q)) => (p, q),
             None => (full_uri, ""),
         };
-
-        let mut header_slices: Vec<(&str, &str)> = Vec::with_capacity(header_ranges.len());
-        for &((ks, ke), (vs, ve)) in &header_ranges {
-            header_slices.push((&header_str[ks..ke], &header_str[vs..ve]));
-        }
 
         if rhp::telemetry::is_metrics_enabled() && method == "GET" && path == "/metrics" {
             let body = rhp::telemetry::render_metrics_json();
@@ -2156,7 +2160,12 @@ async fn serve_http_connection_async(
             if !keep_alive {
                 return;
             }
-            read_buf.drain(..total_len);
+            if total_len >= read_buf.len() {
+                read_buf.clear();
+                read_pos = 0;
+            } else {
+                read_pos = total_len;
+            }
             continue;
         }
 
@@ -2198,25 +2207,37 @@ async fn serve_http_connection_async(
                 if !keep_alive {
                     return;
                 }
-                read_buf.drain(..total_len);
+                if total_len >= read_buf.len() {
+                    read_buf.clear();
+                    read_pos = 0;
+                } else {
+                    read_pos = total_len;
+                }
                 continue;
             }
         }
 
-        let body_bytes = &read_buf[body_start..total_len];
-        let fast_req = rhp::FastHttpRequest {
-            method,
-            full_uri,
-            path,
-            query_str,
-            host: host.as_ref(),
-            port_str,
-            headers: &header_slices,
-            body: body_bytes,
-        };
+        let resp = {
+            let mut header_slices: smallvec::SmallVec<[(&str, &str); 16]> =
+                smallvec::SmallVec::with_capacity(header_ranges.len());
+            for &((ks, ke), (vs, ve)) in &header_ranges {
+                header_slices.push((&header_str[ks..ke], &header_str[vs..ve]));
+            }
+            let body_bytes = &read_buf[body_start..total_len];
+            let fast_req = rhp::FastHttpRequest {
+                method,
+                full_uri,
+                path,
+                query_str,
+                host: host.as_ref(),
+                port_str,
+                headers: &header_slices,
+                body: body_bytes,
+            };
 
-        let state = state_provider.get_state();
-        let resp = rhp::execute_http_request_async(state, &fast_req, worker_id).await;
+            let state = state_provider.get_state();
+            rhp::execute_http_request_async(state, &fast_req, worker_id).await
+        };
 
         resp_buf.clear();
         if resp.is_success {
@@ -2292,7 +2313,12 @@ async fn serve_http_connection_async(
         if !keep_alive {
             return;
         }
-        read_buf.drain(..total_len);
+        if total_len >= read_buf.len() {
+            read_buf.clear();
+            read_pos = 0;
+        } else {
+            read_pos = total_len;
+        }
     }
 }
 

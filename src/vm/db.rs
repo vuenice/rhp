@@ -134,7 +134,7 @@ struct CachedPgStmt {
 struct PgWorkerConn {
     dsn: String,
     client: Client,
-    stmts: HashMap<String, CachedPgStmt>,
+    stmts: rustc_hash::FxHashMap<String, CachedPgStmt>,
 }
 
 struct SqliteWorkerConn {
@@ -174,7 +174,7 @@ impl WorkerDbThread {
 struct LocalAsyncPgConn {
     dsn: String,
     client: std::rc::Rc<Client>,
-    stmts: HashMap<String, CachedPgStmt>,
+    stmts: rustc_hash::FxHashMap<String, CachedPgStmt>,
 }
 
 thread_local! {
@@ -519,7 +519,7 @@ fn pg_select_sync(dsn: &str, sql: &str, params: &[PhpValue]) -> Result<PhpValue,
                     *borrow = Some(PgWorkerConn {
                         dsn: dsn_owned,
                         client,
-                        stmts: HashMap::with_capacity(32),
+                        stmts: rustc_hash::FxHashMap::default(),
                     });
                 }
 
@@ -578,7 +578,7 @@ fn pg_execute_sync(dsn: &str, sql: &str, params: &[PhpValue]) -> Result<PhpValue
                     *borrow = Some(PgWorkerConn {
                         dsn: dsn_owned,
                         client,
-                        stmts: HashMap::with_capacity(32),
+                        stmts: rustc_hash::FxHashMap::default(),
                     });
                 }
 
@@ -639,7 +639,7 @@ fn pg_select_batch_sync(
                     *borrow = Some(PgWorkerConn {
                         dsn: dsn_owned,
                         client,
-                        stmts: HashMap::with_capacity(32),
+                        stmts: rustc_hash::FxHashMap::default(),
                     });
                 }
 
@@ -942,7 +942,7 @@ async fn get_or_connect_local_pg(dsn: &str) -> Result<std::rc::Rc<Client>, Runti
         *cell.borrow_mut() = Some(LocalAsyncPgConn {
             dsn: dsn.to_string(),
             client: std::rc::Rc::clone(&client),
-            stmts: HashMap::with_capacity(32),
+            stmts: rustc_hash::FxHashMap::default(),
         });
     });
 
@@ -1014,7 +1014,7 @@ pub async fn local_async_pg_select(
 pub async fn local_async_pg_select_php(
     dsn: String,
     sql: String,
-    args: Vec<PgArg>,
+    args: smallvec::SmallVec<[PgArg; 4]>,
 ) -> Result<PhpValue, RuntimeErrorKind> {
     let client = get_or_connect_local_pg(&dsn).await?;
     let (stmt, col_names, col_kinds) = get_or_prepare_local_pg(&dsn, &client, &sql).await?;
@@ -1025,17 +1025,46 @@ pub async fn local_async_pg_select_php(
             .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?
     } else {
         let param_types = stmt.params();
-        let mut bound: Vec<PgParam> = Vec::with_capacity(args.len());
+        let mut bound: smallvec::SmallVec<[PgParam; 4]> = smallvec::SmallVec::with_capacity(args.len());
         for (idx, arg) in args.into_iter().enumerate() {
             bound.push(arg.into_pg_param(param_types.get(idx)));
         }
-        let refs: Vec<&(dyn ToSql + Sync)> = bound.iter().map(|p| p.as_to_sql()).collect();
+        let refs: smallvec::SmallVec<[&(dyn ToSql + Sync); 4]> = bound.iter().map(|p| p.as_to_sql()).collect();
         client
             .query(&stmt, &refs)
             .await
             .map_err(|e| db_err(format!("PostgreSQL query error: {}", e)))?
     };
     Ok(decode_pg_rows_to_list(&rows, &col_names, &col_kinds))
+}
+
+/// Non-blocking worker-local PostgreSQL execute for `DB::insert`/`update`/`delete`/`statement`
+/// inside a `corosensei` HTTP fiber, sharing `LOCAL_ASYNC_PG_CONN` with `local_async_pg_select_php`.
+pub async fn local_async_pg_execute_php(
+    dsn: String,
+    sql: String,
+    args: smallvec::SmallVec<[PgArg; 4]>,
+) -> Result<PhpValue, RuntimeErrorKind> {
+    let client = get_or_connect_local_pg(&dsn).await?;
+    let (stmt, _, _) = get_or_prepare_local_pg(&dsn, &client, &sql).await?;
+    let affected = if args.is_empty() {
+        client
+            .execute(&stmt, &[])
+            .await
+            .map_err(|e| db_err(format!("PostgreSQL execute error: {}", e)))?
+    } else {
+        let param_types = stmt.params();
+        let mut bound: smallvec::SmallVec<[PgParam; 4]> = smallvec::SmallVec::with_capacity(args.len());
+        for (idx, arg) in args.into_iter().enumerate() {
+            bound.push(arg.into_pg_param(param_types.get(idx)));
+        }
+        let refs: smallvec::SmallVec<[&(dyn ToSql + Sync); 4]> = bound.iter().map(|p| p.as_to_sql()).collect();
+        client
+            .execute(&stmt, &refs)
+            .await
+            .map_err(|e| db_err(format!("PostgreSQL execute error: {}", e)))?
+    };
+    Ok(PhpValue::Int(affected as i64))
 }
 
 /// Worker-local non-blocking PostgreSQL execute for `ADB::insert`/`update`/`delete` on a Tokio `LocalSet`.

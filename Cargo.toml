@@ -43,6 +43,12 @@ parking_lot = "0.12"
 tokio-postgres = "0.7"
 rusqlite = { version = "0.32", features = ["bundled"] }
 mimalloc = "0.1"
+rustc-hash = "2.1"
+smallvec = "1.16"
 
 [target.'cfg(unix)'.dependencies]
 libc = "0.2"
+
+[profile.release]
+lto = "thin"
+codegen-units = 1

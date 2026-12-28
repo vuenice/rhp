@@ -194,13 +194,13 @@ thread_local! {
     static REQUEST_PARAMS: RefCell<IndexMap<String, PhpValue>> = RefCell::new(IndexMap::new());
 
     /// Configured type formatting rules for request parameters.
-    static REQUEST_TYPE_FORMATS: RefCell<HashMap<String, String>> = RefCell::new(HashMap::new());
+    static REQUEST_TYPE_FORMATS: RefCell<rustc_hash::FxHashMap<String, String>> = RefCell::new(rustc_hash::FxHashMap::default());
 
     /// Active HTTP request headers.
-    static REQUEST_HEADERS: RefCell<IndexMap<String, String>> = RefCell::new(IndexMap::new());
+    static REQUEST_HEADERS: RefCell<IndexMap<String, String, rustc_hash::FxBuildHasher>> = RefCell::new(IndexMap::with_hasher(rustc_hash::FxBuildHasher));
 
     /// Active server variables (Request::server).
-    static REQUEST_SERVER: RefCell<IndexMap<String, String>> = RefCell::new(IndexMap::new());
+    static REQUEST_SERVER: RefCell<IndexMap<String, String, rustc_hash::FxBuildHasher>> = RefCell::new(IndexMap::with_hasher(rustc_hash::FxBuildHasher));
 
     /// Active session state.
     static SESSION_DATA: RefCell<IndexMap<String, PhpValue>> = RefCell::new(IndexMap::new());
@@ -214,7 +214,7 @@ thread_local! {
     /// Active HTTP response state (status code, headers, content).
     pub(crate) static ACTIVE_RESPONSE: RefCell<ActiveResponseState> = RefCell::new(ActiveResponseState {
         status: 200,
-        headers: IndexMap::new(),
+        headers: IndexMap::with_hasher(rustc_hash::FxBuildHasher),
         cookies: Vec::new(),
         content: None,
     });
@@ -224,7 +224,7 @@ thread_local! {
 #[derive(Debug, Clone)]
 pub struct ActiveResponseState {
     pub status: u16,
-    pub headers: IndexMap<String, String>,
+    pub headers: IndexMap<String, String, rustc_hash::FxBuildHasher>,
     pub cookies: Vec<String>,
     pub content: Option<String>,
 }
@@ -294,9 +294,9 @@ thread_local! {
 /// suspend/resume so concurrent fibers on one worker thread never clobber each other.
 pub struct FiberRequestContext {
     request_params: IndexMap<String, PhpValue>,
-    request_type_formats: HashMap<String, String>,
-    request_headers: IndexMap<String, String>,
-    request_server: IndexMap<String, String>,
+    request_type_formats: rustc_hash::FxHashMap<String, String>,
+    request_headers: IndexMap<String, String, rustc_hash::FxBuildHasher>,
+    request_server: IndexMap<String, String, rustc_hash::FxBuildHasher>,
     session_data: IndexMap<String, PhpValue>,
     cookie_data: IndexMap<String, PhpValue>,
     request_files: IndexMap<String, PhpValue>,
@@ -311,15 +311,15 @@ impl FiberRequestContext {
     pub fn new() -> Self {
         Self {
             request_params: IndexMap::new(),
-            request_type_formats: HashMap::new(),
-            request_headers: IndexMap::new(),
-            request_server: IndexMap::new(),
+            request_type_formats: rustc_hash::FxHashMap::default(),
+            request_headers: IndexMap::with_hasher(rustc_hash::FxBuildHasher),
+            request_server: IndexMap::with_hasher(rustc_hash::FxBuildHasher),
             session_data: IndexMap::new(),
             cookie_data: IndexMap::new(),
             request_files: IndexMap::new(),
             active_response: ActiveResponseState {
                 status: 200,
-                headers: IndexMap::new(),
+                headers: IndexMap::with_hasher(rustc_hash::FxBuildHasher),
                 cookies: Vec::new(),
                 content: None,
             },
@@ -767,7 +767,7 @@ pub fn clear_response_context() {
 }
 
 /// Retrieve the active HTTP response status, headers, cookies, and content.
-pub fn get_active_response() -> (u16, IndexMap<String, String>, Vec<String>, Option<String>) {
+pub fn get_active_response() -> (u16, IndexMap<String, String, rustc_hash::FxBuildHasher>, Vec<String>, Option<String>) {
     ACTIVE_RESPONSE.with(|cell| {
         let b = cell.borrow();
         (b.status, b.headers.clone(), b.cookies.clone(), b.content.clone())
@@ -5621,7 +5621,7 @@ fn dispatch_db(method: &str, args: &[PhpValue]) -> FacadeResult {
             let out = if crate::vm::fiber::has_active_coro_yielder() {
                 if let Some(dsn) = crate::vm::db::resolve_dsn() {
                     if crate::vm::db::detect_backend(&dsn) == crate::vm::db::DbBackend::Postgres {
-                        let pg_args: Vec<crate::vm::db::PgArg> =
+                        let pg_args: smallvec::SmallVec<[crate::vm::db::PgArg; 4]> =
                             params.iter().map(crate::vm::db::PgArg::from_php_value).collect();
                         match crate::vm::fiber::try_fiber_await(
                             crate::vm::db::local_async_pg_select_php(dsn, sql, pg_args),
@@ -5677,7 +5677,28 @@ fn dispatch_db(method: &str, args: &[PhpValue]) -> FacadeResult {
             }
             let sql = args.first().map(|v| v.to_php_string()).unwrap_or_default();
             let params = args.get(1).map(extract_array_elements).unwrap_or_default();
-            let out = if let Some(res) = crate::vm::db::try_execute(&sql, &params) {
+            let out = if crate::vm::fiber::has_active_coro_yielder() {
+                if let Some(dsn) = crate::vm::db::resolve_dsn() {
+                    if crate::vm::db::detect_backend(&dsn) == crate::vm::db::DbBackend::Postgres {
+                        let pg_args: smallvec::SmallVec<[crate::vm::db::PgArg; 4]> =
+                            params.iter().map(crate::vm::db::PgArg::from_php_value).collect();
+                        match crate::vm::fiber::try_fiber_await(
+                            crate::vm::db::local_async_pg_execute_php(dsn, sql, pg_args),
+                        ) {
+                            Ok(res) => res?,
+                            Err(_) => PhpValue::Int(1),
+                        }
+                    } else if let Some(res) = crate::vm::db::try_execute(&sql, &params) {
+                        res?
+                    } else {
+                        PhpValue::Int(1)
+                    }
+                } else if let Some(res) = crate::vm::db::try_execute(&sql, &params) {
+                    res?
+                } else {
+                    PhpValue::Int(1)
+                }
+            } else if let Some(res) = crate::vm::db::try_execute(&sql, &params) {
                 res?
             } else {
                 PhpValue::Int(1)
