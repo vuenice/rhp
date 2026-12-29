@@ -2561,7 +2561,7 @@ fn test_migrate_fixes_function_parameter_order_and_named_arguments() {
 fn test_migrate_byte_parameters_automatically_added() {
     let input = concat!(
         "<?php\n",
-        "function parsePacket(binary $header, $payload = b\"\\x00\\x01\\x02\") {\n",
+        "function parsePacket(binary $header, $payload = byte(\"\\x00\\x01\\x02\")) {\n",
         "    return true;\n",
         "}\n",
         "$fn = function($raw = \"\\xFF\\xFE\") {\n",
@@ -2572,7 +2572,7 @@ fn test_migrate_byte_parameters_automatically_added() {
     assert!(res.modified);
     assert!(res.byte_param_count >= 3, "Expected at least 3 byte parameters updated, got: {}", res.byte_param_count);
     assert!(
-        res.migrated_content.contains("function parsePacket($header: byte, $payload: byte = b\"\\x00\\x01\\x02\")"),
+        res.migrated_content.contains("function parsePacket($header: byte, $payload: byte = byte(\"\\x00\\x01\\x02\"))"),
         "Expected byte $header and byte $payload in parsePacket, got:\n{}",
         res.migrated_content
     );

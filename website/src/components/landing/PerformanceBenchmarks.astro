@@ -5,42 +5,42 @@ const benchmarksRepoUrl = "https://github.com/vuenice/rhp-examples/tree/main/ben
 const rows = [
   {
     route: "/json",
-    rhp: "391,970 req/s (50.6 MB)",
-    php: "94,155 req/s (477.0 MB)",
-    node: "67,268 req/s (92.3 MB)",
-    bun: "270,488 req/s (40.5 MB)",
+    rhp: "391k req/s (50.6 MB)",
+    php: "94k req/s (477.0 MB)",
+    node: "67k req/s (92.3 MB)",
+    bun: "270k req/s (40.5 MB)",
     highlight: true,
   },
   {
     route: "/io",
-    rhp: "89,952 req/s (56.2 MB)",
-    php: "38,888 req/s (507.8 MB)",
-    node: "28,627 req/s (234.5 MB*)",
-    bun: "105,685 req/s (1,075.4 MB*)",
+    rhp: "89k req/s (56.2 MB)",
+    php: "38k req/s (507.8 MB)",
+    node: "28k req/s (234.5 MB*)",
+    bun: "105k req/s (1,075.4 MB*)",
     highlight: false,
   },
   {
     route: "/compute",
-    rhp: "46,158 req/s (57.4 MB)",
-    php: "44,666 req/s (477.7 MB)",
-    node: "19,183 req/s (93.8 MB)",
-    bun: "39,716 req/s (43.0 MB)",
+    rhp: "46k req/s (57.4 MB)",
+    php: "44k req/s (477.7 MB)",
+    node: "19k req/s (93.8 MB)",
+    bun: "39k req/s (43.0 MB)",
     highlight: true,
   },
   {
     route: "/db?queries=20",
-    rhp: "5,820 req/s / 116k QPS (56.1 MB)",
-    php: "7,192 req/s / 144k QPS (507.5 MB)",
-    node: "4,175 req/s / 84k QPS (103.0 MB)",
+    rhp: "5k req/s / 116k QPS (56.1 MB)",
+    php: "7k req/s / 144k QPS (507.5 MB)",
+    node: "4k req/s / 84k QPS (103.0 MB)",
     bun: "713 req/s / 14k QPS (68.4 MB)",
     highlight: false,
   },
   {
     route: "/app",
-    rhp: "49,578 req/s (56.3 MB)",
-    php: "15,661 req/s (507.8 MB)",
-    node: "10,438 req/s (465.2 MB*)",
-    bun: "3,699 req/s (1,776.1 MB*)",
+    rhp: "49k req/s (56.3 MB)",
+    php: "15k req/s (507.8 MB)",
+    node: "10k req/s (465.2 MB*)",
+    bun: "3k req/s (1,776.1 MB*)",
     highlight: true,
   },
 ];
@@ -55,7 +55,7 @@ const rows = [
         Empirical Benchmarks
       </div>
       <h2 class="text-3xl sm:text-4xl font-extrabold tracking-tight text-slate-900 dark:text-white">
-        391,970 req/s. Flat ~56 MB Memory.
+        391k req/s. Flat ~56 MB Memory.
       </h2>
       <p class="text-base sm:text-lg text-slate-600 dark:text-slate-400">
         Cross-runtime comparison of <strong class="text-slate-900 dark:text-slate-200">RHP</strong> vs. <strong class="text-slate-900 dark:text-slate-200">PHP-FPM</strong>, <strong class="text-slate-900 dark:text-slate-200">Node.js (v22.24.0)</strong>, and <strong class="text-slate-900 dark:text-slate-200">Bun (1.5.0)</strong>.
@@ -69,7 +69,7 @@ const rows = [
           JSON (/json)
         </div>
         <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
-          391,970 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
+          391k <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
           <strong class="text-emerald-600 dark:text-emerald-400">4.16x</strong> vs PHP-FPM · <strong class="text-emerald-600 dark:text-emerald-400">5.83x</strong> vs Node.js · <strong class="text-emerald-600 dark:text-emerald-400">1.45x</strong> vs Bun.
@@ -81,7 +81,7 @@ const rows = [
           Full App (/app)
         </div>
         <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
-          49,578 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
+          49k <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
           <strong class="text-emerald-600 dark:text-emerald-400">3.17x</strong> vs PHP-FPM · <strong class="text-emerald-600 dark:text-emerald-400">4.75x</strong> vs Node.js · <strong class="text-emerald-600 dark:text-emerald-400">13.4x</strong> vs Bun.
@@ -93,10 +93,10 @@ const rows = [
           CPU Loop (/compute)
         </div>
         <div class="text-2xl sm:text-3xl font-extrabold text-slate-900 dark:text-white mb-1">
-          46,158 <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
+          46k <span class="text-sm font-medium text-slate-500 dark:text-slate-400">req/s</span>
         </div>
         <p class="text-sm text-slate-600 dark:text-slate-400">
-          Beats PHP-FPM (<span class="font-mono text-xs">44,666</span>), Node.js (<span class="font-mono text-xs">19,183</span>), and Bun (<span class="font-mono text-xs">39,716</span>).
+          Beats PHP-FPM (<span class="font-mono text-xs">44k</span>), Node.js (<span class="font-mono text-xs">19k</span>), and Bun (<span class="font-mono text-xs">39k</span>).
         </p>
       </div>
 
@@ -147,7 +147,7 @@ const rows = [
         <div class="font-semibold text-slate-800 dark:text-slate-200">Methodology Notes</div>
         <ul class="list-disc pl-5 space-y-1">
           <li>
-            <strong>Flat RSS under load:</strong> RHP stays between <code class="font-mono">50.6 MB</code> and <code class="font-mono">57.4 MB</code> across all 5 routes, including <code class="font-mono">/db?queries=20</code> (<code class="font-mono">116k QPS</code>) and <code class="font-mono">/app</code> (<code class="font-mono">49,578 req/s</code>).
+            <strong>Flat RSS under load:</strong> RHP stays between <code class="font-mono">50.6 MB</code> and <code class="font-mono">57.4 MB</code> across all 5 routes, including <code class="font-mono">/db?queries=20</code> (<code class="font-mono">116k QPS</code>) and <code class="font-mono">/app</code> (<code class="font-mono">49k req/s</code>).
           </li>
           <li>
             <strong>*Session RSS growth on <code class="font-mono">/io</code> &amp; <code class="font-mono">/app</code>:</strong> Because <code class="font-mono">oha</code> does not send cookies, each <code class="font-mono">/io</code> and <code class="font-mono">/app</code> request allocates a new entry in the in-memory session Map for Node.js and Bun, causing their RSS to grow under sustained load.

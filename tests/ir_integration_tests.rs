@@ -199,11 +199,10 @@ fn test_rust_numeric_wrappers_and_fluent_methods() {
     "#;
 
     let module = compile_source(source).expect("i64 arithmetic should compile");
-    assert!(module
-        .main_chunk
-        .instructions
-        .iter()
-        .any(|op| matches!(op, OpCode::Binary { op: BinaryOp::Add, .. })));
+    assert!(module.main_chunk.instructions.iter().any(|op| matches!(
+        op,
+        OpCode::IntAdd { .. } | OpCode::Binary { op: BinaryOp::Add, .. }
+    )));
 }
 
 #[test]
@@ -544,7 +543,7 @@ $res = add(10, 20);
     assert!(disasm.contains("=== <main>"));
     assert!(disasm.contains("=== fn add"));
     assert!(disasm.contains("ASSERT_TYPE"));
-    assert!(disasm.contains("BINARY"));
+    assert!(disasm.contains("INT_ADD") || disasm.contains("BINARY"));
     assert!(disasm.contains("CALL_FUNC"));
 
     // Verify type constant is stored in `add` function's constant pool

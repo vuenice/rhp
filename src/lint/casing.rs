@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 
 use crate::ast::{
     expr::{Expr, ExprKind, Literal, StringPart},
@@ -345,10 +345,10 @@ impl<'a> CasingCollector<'a> {
             file_name,
             edits: Vec::new(),
             issues: Vec::new(),
-            declared_classes: HashMap::new(),
-            declared_functions: HashMap::new(),
-            declared_methods: HashMap::new(),
-            declared_properties: HashMap::new(),
+            declared_classes: HashMap::default(),
+            declared_functions: HashMap::default(),
+            declared_methods: HashMap::default(),
+            declared_properties: HashMap::default(),
         }
     }
 

@@ -715,15 +715,15 @@ fn test_collection_and_scalar_type_hint_boundary_contracts() {
     );
     assert_eq!(
         typed.type_info.inferred_var_type("transformData", "$items"),
-        Some(&RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Mixed))))
+        Some(&RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Dynamic))))
     );
     assert_eq!(
         typed.type_info.inferred_var_type("transformData", "$attributes"),
-        Some(&RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Mixed))))
+        Some(&RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Dynamic))))
     );
     assert_eq!(
         typed.type_info.top_level_var_type("$result"),
-        Some(&RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Mixed))))
+        Some(&RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Dynamic))))
     );
 
     // Verify passing mismatched type (e.g., int passed to List parameter) produces ArgumentTypeMismatch

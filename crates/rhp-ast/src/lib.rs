@@ -24,7 +24,7 @@ pub use types::{
 };
 pub use visitor::{walk_expr, walk_program, walk_stmt, AstVisitor};
 
-use crate::lexer::span::Span;
+use rhp_lexer::span::Span;
 
 /// Root program node representing a parsed RHP script or compilation unit.
 #[derive(Debug, Clone, PartialEq)]

@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 use std::fmt;
 
 use crate::ast::{expr::BinaryOp, types::CastType};
@@ -227,6 +227,50 @@ pub enum OpCode {
         lhs: Reg,
         rhs: Reg,
     },
+
+    // Specialized unboxed typed opcodes (bypass generic PhpValue::clone + exec_binary)
+    IntAdd { dst: Reg, lhs: Reg, rhs: Reg },
+    IntSub { dst: Reg, lhs: Reg, rhs: Reg },
+    IntMul { dst: Reg, lhs: Reg, rhs: Reg },
+    IntMod { dst: Reg, lhs: Reg, rhs: Reg },
+    IntLt { dst: Reg, lhs: Reg, rhs: Reg },
+    IntLe { dst: Reg, lhs: Reg, rhs: Reg },
+    IntGt { dst: Reg, lhs: Reg, rhs: Reg },
+    IntGe { dst: Reg, lhs: Reg, rhs: Reg },
+    IntEq { dst: Reg, lhs: Reg, rhs: Reg },
+    IntNe { dst: Reg, lhs: Reg, rhs: Reg },
+
+    FloatAdd { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatSub { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatMul { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatDiv { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatLt { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatLe { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatGt { dst: Reg, lhs: Reg, rhs: Reg },
+    FloatGe { dst: Reg, lhs: Reg, rhs: Reg },
+
+    StrConcat { dst: Reg, lhs: Reg, rhs: Reg },
+
+    // Boundary box/unbox opcodes between unboxed typed banks and dynamic PhpValue registers
+    BoxInt { dst: Reg, src: Reg },
+    UnboxInt { dst: Reg, src: Reg },
+    BoxFloat { dst: Reg, src: Reg },
+    UnboxFloat { dst: Reg, src: Reg },
+    BoxBool { dst: Reg, src: Reg },
+    UnboxBool { dst: Reg, src: Reg },
+    BoxRune { dst: Reg, src: Reg },
+    UnboxRune { dst: Reg, src: Reg },
+    BoxStr { dst: Reg, src: Reg },
+    UnboxStr { dst: Reg, src: Reg },
+    BoxBytes { dst: Reg, src: Reg },
+    UnboxBytes { dst: Reg, src: Reg },
+
+    // Compile-time specialized Json::encode overloads (zero-box scalar/string encoding)
+    JsonEncodeInt { dst: Reg, src: Reg },
+    JsonEncodeFloat { dst: Reg, src: Reg },
+    JsonEncodeBool { dst: Reg, src: Reg },
+    JsonEncodeRune { dst: Reg, src: Reg },
+    JsonEncodeStr { dst: Reg, src: Reg },
 
     /// `dst = src + 1` (if `is_inc`) or `src - 1`
     IncDec { dst: Reg, src: Reg, is_inc: bool },
@@ -574,6 +618,42 @@ impl fmt::Display for OpCode {
             OpCode::Binary { dst, op, lhs, rhs } => {
                 write!(f, "BINARY          {}, {} {} {}", dst, lhs, op, rhs)
             }
+            OpCode::IntAdd { dst, lhs, rhs } => write!(f, "INT_ADD         {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntSub { dst, lhs, rhs } => write!(f, "INT_SUB         {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntMul { dst, lhs, rhs } => write!(f, "INT_MUL         {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntMod { dst, lhs, rhs } => write!(f, "INT_MOD         {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntLt { dst, lhs, rhs } => write!(f, "INT_LT          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntLe { dst, lhs, rhs } => write!(f, "INT_LE          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntGt { dst, lhs, rhs } => write!(f, "INT_GT          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntGe { dst, lhs, rhs } => write!(f, "INT_GE          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntEq { dst, lhs, rhs } => write!(f, "INT_EQ          {}, {}, {}", dst, lhs, rhs),
+            OpCode::IntNe { dst, lhs, rhs } => write!(f, "INT_NE          {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatAdd { dst, lhs, rhs } => write!(f, "FLOAT_ADD       {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatSub { dst, lhs, rhs } => write!(f, "FLOAT_SUB       {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatMul { dst, lhs, rhs } => write!(f, "FLOAT_MUL       {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatDiv { dst, lhs, rhs } => write!(f, "FLOAT_DIV       {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatLt { dst, lhs, rhs } => write!(f, "FLOAT_LT        {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatLe { dst, lhs, rhs } => write!(f, "FLOAT_LE        {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatGt { dst, lhs, rhs } => write!(f, "FLOAT_GT        {}, {}, {}", dst, lhs, rhs),
+            OpCode::FloatGe { dst, lhs, rhs } => write!(f, "FLOAT_GE        {}, {}, {}", dst, lhs, rhs),
+            OpCode::StrConcat { dst, lhs, rhs } => write!(f, "STR_CONCAT      {}, {}, {}", dst, lhs, rhs),
+            OpCode::BoxInt { dst, src } => write!(f, "BOX_INT         {}, {}", dst, src),
+            OpCode::UnboxInt { dst, src } => write!(f, "UNBOX_INT       {}, {}", dst, src),
+            OpCode::BoxFloat { dst, src } => write!(f, "BOX_FLOAT       {}, {}", dst, src),
+            OpCode::UnboxFloat { dst, src } => write!(f, "UNBOX_FLOAT     {}, {}", dst, src),
+            OpCode::BoxBool { dst, src } => write!(f, "BOX_BOOL        {}, {}", dst, src),
+            OpCode::UnboxBool { dst, src } => write!(f, "UNBOX_BOOL      {}, {}", dst, src),
+            OpCode::BoxRune { dst, src } => write!(f, "BOX_RUNE        {}, {}", dst, src),
+            OpCode::UnboxRune { dst, src } => write!(f, "UNBOX_RUNE      {}, {}", dst, src),
+            OpCode::BoxStr { dst, src } => write!(f, "BOX_STR         {}, {}", dst, src),
+            OpCode::UnboxStr { dst, src } => write!(f, "UNBOX_STR       {}, {}", dst, src),
+            OpCode::BoxBytes { dst, src } => write!(f, "BOX_BYTES       {}, {}", dst, src),
+            OpCode::UnboxBytes { dst, src } => write!(f, "UNBOX_BYTES     {}, {}", dst, src),
+            OpCode::JsonEncodeInt { dst, src } => write!(f, "JSON_ENC_INT    {}, {}", dst, src),
+            OpCode::JsonEncodeFloat { dst, src } => write!(f, "JSON_ENC_FLOAT  {}, {}", dst, src),
+            OpCode::JsonEncodeBool { dst, src } => write!(f, "JSON_ENC_BOOL   {}, {}", dst, src),
+            OpCode::JsonEncodeRune { dst, src } => write!(f, "JSON_ENC_RUNE   {}, {}", dst, src),
+            OpCode::JsonEncodeStr { dst, src } => write!(f, "JSON_ENC_STR    {}, {}", dst, src),
             OpCode::IncDec { dst, src, is_inc } => {
                 let op = if *is_inc { "INC" } else { "DEC" };
                 write!(f, "{:<15} {}, {}", op, dst, src)
@@ -868,6 +948,39 @@ impl fmt::Display for OpCode {
     }
 }
 
+/// Storage bank for a virtual register: typed scalars/primitives live in unboxed
+/// primitive banks, while dynamic/collection/object values live in `Dyn` (`PhpValue`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq, Default)]
+pub enum RegisterBank {
+    Int,
+    Float,
+    Bool,
+    Rune,
+    Str,
+    Bytes,
+    #[default]
+    Dyn,
+}
+
+impl RegisterBank {
+    /// Map a static [`RhpType`] to its storage bank when locked/known.
+    #[inline]
+    pub fn from_type(ty: &RhpType, is_locked: bool) -> Self {
+        if !is_locked {
+            return Self::Dyn;
+        }
+        match ty {
+            RhpType::Int => Self::Int,
+            RhpType::Float => Self::Float,
+            RhpType::Bool => Self::Bool,
+            RhpType::Rune => Self::Rune,
+            RhpType::String => Self::Str,
+            RhpType::Bytes => Self::Bytes,
+            _ => Self::Dyn,
+        }
+    }
+}
+
 /// Metadata describing a virtual register allocated in a [`BytecodeChunk`].
 #[derive(Debug, Clone, PartialEq)]
 pub struct RegisterInfo {
@@ -880,6 +993,10 @@ pub struct RegisterInfo {
     pub is_param: bool,
     /// True if this variable has an explicit locked type annotation (`int $x` or parameter type).
     pub is_locked_type: bool,
+    /// Storage bank (`Int`, `Float`, `Bool`, `Rune`, `Str`, `Bytes`, or `Dyn`).
+    pub bank: RegisterBank,
+    /// Zero-based slot index within `bank`.
+    pub bank_index: u16,
 }
 
 /// Catch clause dispatch descriptor within an [`ExceptionHandler`].
@@ -919,6 +1036,18 @@ pub struct BytecodeChunk {
     pub constants: Vec<Constant>,
     /// Total number of virtual registers allocated by this chunk.
     pub num_registers: u16,
+    /// Number of unboxed `i64` registers allocated in `int_regs`.
+    pub num_int_regs: usize,
+    /// Number of unboxed `f64` registers allocated in `float_regs`.
+    pub num_float_regs: usize,
+    /// Number of unboxed `bool` registers allocated in `bool_regs`.
+    pub num_bool_regs: usize,
+    /// Number of unboxed `char` registers allocated in `rune_regs`.
+    pub num_rune_regs: usize,
+    /// Number of unboxed `RhpString` registers allocated in `str_regs`.
+    pub num_str_regs: usize,
+    /// Number of unboxed `Rc<[u8]>` registers allocated in `bytes_regs`.
+    pub num_bytes_regs: usize,
     /// Metadata for allocated registers (`register_info.len() == num_registers as usize`).
     pub register_info: Vec<RegisterInfo>,
     /// Map from named local variable (`$name`) to its dedicated virtual register.

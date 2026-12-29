@@ -430,11 +430,8 @@ fn test_list_type_boundary_contracts() {
             return $items->count();
         }
 
-        function testBridge($x: mixed): int {
-            return requireListDynamic($x);
-        }
-
-        testBridge('not a list');
+        $x = Json::decode('"not a list"');
+        requireListDynamic($x);
     "#;
 
     let err_runtime = run_source(source_runtime_invalid).expect_err("Dynamic invalid type must violate runtime boundary contract");

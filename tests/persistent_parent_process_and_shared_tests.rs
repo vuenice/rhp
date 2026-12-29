@@ -596,8 +596,8 @@ fn test_shared_class_arc_rwlock_concurrency_and_zero_copy() {
             let shared_val = PhpValue::SharedObject(arc_clone);
             let worker_src = r##"
                 shared class AppConfig {
-                    public readonly $appName: string;
-                    public readonly $version: int;
+                    public readonly $appName: string = "";
+                    public readonly $version: int = 0;
 
                     public function getAppName(): string {
                         return $this->appName;

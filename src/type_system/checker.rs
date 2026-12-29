@@ -1,4 +1,4 @@
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 
 use crate::ast::{
     expr::{Argument, AssignOp, BinaryOp, Expr, ExprKind, Literal, UnaryOp},
@@ -113,7 +113,7 @@ impl TypeChecker {
         Self {
             result: TypeCheckResult::default(),
             current_namespace: None,
-            use_aliases: HashMap::new(),
+            use_aliases: HashMap::default(),
         }
     }
 
@@ -130,7 +130,7 @@ impl TypeChecker {
                 ..Default::default()
             },
             current_namespace: None,
-            use_aliases: HashMap::new(),
+            use_aliases: HashMap::default(),
         }
     }
 
@@ -797,7 +797,7 @@ impl TypeChecker {
         iface: &InterfaceDecl<'_>,
     ) -> Result<InterfaceTypeInfo, TypeError> {
         let iface_name = iface.name.name;
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         for m in &iface.methods {
             let display_name = format!("{}::{}", iface_name, m.function.name.name);
             let sig = self.build_function_signature(
@@ -824,9 +824,9 @@ impl TypeChecker {
 
     fn build_trait_info(&self, tr: &TraitDecl<'_>) -> Result<ClassTypeInfo, TypeError> {
         let trait_name = tr.name.name;
-        let mut properties = HashMap::new();
-        let mut constants = HashMap::new();
-        let mut methods = HashMap::new();
+        let mut properties = HashMap::default();
+        let mut constants = HashMap::default();
+        let mut methods = HashMap::default();
         let mut traits = Vec::new();
         let mut trait_uses = Vec::new();
 
@@ -938,7 +938,7 @@ impl TypeChecker {
             None
         };
 
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         for m in &enm.methods {
             let display_name = format!("{}::{}", enum_name, m.function.name.name);
             let sig = self.build_function_signature(
@@ -1031,7 +1031,7 @@ impl TypeChecker {
             }
         }
 
-        let mut properties = HashMap::new();
+        let mut properties = HashMap::default();
         properties.insert(
             "name".to_string(),
             PropertyTypeInfo {
@@ -1081,7 +1081,7 @@ impl TypeChecker {
         };
 
         let mut fields = Vec::with_capacity(st.fields.len());
-        let mut field_indices = HashMap::with_capacity(st.fields.len());
+        let mut field_indices = HashMap::with_capacity_and_hasher(st.fields.len(), crate::collections::FxBuildHasher);
 
         for (slot_index, f) in st.fields.iter().enumerate() {
             let fname = f.name.name.to_string();
@@ -1230,9 +1230,9 @@ impl TypeChecker {
 
     fn build_class_info(&self, cls: &ClassDecl<'_>) -> Result<ClassTypeInfo, TypeError> {
         let class_name = cls.name.name;
-        let mut properties = HashMap::new();
-        let mut constants = HashMap::new();
-        let mut methods = HashMap::new();
+        let mut properties = HashMap::default();
+        let mut constants = HashMap::default();
+        let mut methods = HashMap::default();
         let mut traits = Vec::new();
         let mut trait_uses = Vec::new();
 
@@ -1590,7 +1590,7 @@ impl TypeChecker {
         }
 
         // 3. Collect candidates for each method provided by used traits
-        let mut candidates_map: HashMap<String, Vec<(String, FunctionSignature)>> = HashMap::new();
+        let mut candidates_map: HashMap<String, Vec<(String, FunctionSignature)>> = HashMap::default();
         for tr_name in &target_info.traits {
             if let Some(tr_info) = find_trait(tr_name) {
                 for (m_name, sig) in &tr_info.methods {
@@ -3468,9 +3468,10 @@ impl TypeChecker {
                         }
                         (RhpType::Int, acc.unwrap_or(RhpType::Mixed))
                     }
-                    RhpType::Class(_) | RhpType::Object => {
-                        (RhpType::Union(vec![RhpType::Int, RhpType::String]), RhpType::Mixed)
-                    }
+                    RhpType::Class(_) | RhpType::Object => (
+                        RhpType::Union(vec![RhpType::Int, RhpType::String]),
+                        RhpType::Dynamic,
+                    ),
                     _ => (RhpType::Dynamic, RhpType::Dynamic),
                 };
 
@@ -7631,19 +7632,19 @@ fn collect_definitely_initialized_props(stmts: &[Stmt<'_>]) -> std::collections:
             } => {
                 let mut branch_sets: Vec<HashSet<String>> = Vec::new();
                 if !stmt_terminates(then_branch) {
-                    let mut s = HashSet::new();
+                    let mut s = HashSet::default();
                     collect_stmt(then_branch, &mut s);
                     branch_sets.push(s);
                 }
                 for elif in elseif_branches {
                     if !stmt_terminates(&elif.body) {
-                        let mut s = HashSet::new();
+                        let mut s = HashSet::default();
                         collect_stmt(&elif.body, &mut s);
                         branch_sets.push(s);
                     }
                 }
                 if !stmt_terminates(else_b) {
-                    let mut s = HashSet::new();
+                    let mut s = HashSet::default();
                     collect_stmt(else_b, &mut s);
                     branch_sets.push(s);
                 }
@@ -7659,7 +7660,7 @@ fn collect_definitely_initialized_props(stmts: &[Stmt<'_>]) -> std::collections:
         }
     }
 
-    let mut set = HashSet::new();
+    let mut set = HashSet::default();
     for s in stmts {
         collect_stmt(s, &mut set);
     }

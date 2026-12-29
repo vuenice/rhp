@@ -322,7 +322,10 @@ pub fn pkcs7_unpad(data: &[u8]) -> Result<&[u8], &'static str> {
     if data.is_empty() || data.len() % 16 != 0 {
         return Err("Invalid padded data length");
     }
-    let pad_len = *data.last().unwrap() as usize;
+    let Some(&last) = data.last() else {
+        return Err("Invalid padded data length");
+    };
+    let pad_len = last as usize;
     if pad_len == 0 || pad_len > 16 || pad_len > data.len() {
         return Err("Invalid PKCS7 padding length");
     }

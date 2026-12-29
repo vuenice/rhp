@@ -4,7 +4,7 @@
 //! resolved at link time for classes, abstract classes, interfaces, and traits.
 //! Single inheritance with PHP-compliant trait precedence (class > trait > parent).
 
-use std::collections::{HashMap, HashSet};
+use crate::collections::{FxHashMap as HashMap, FxHashSet as HashSet};
 use std::sync::Arc;
 
 use crate::ast::types::Visibility;
@@ -87,20 +87,20 @@ impl ClassInfo {
             is_static_only: false,
             is_trait: false,
             is_interface: false,
-            own_methods: HashMap::new(),
+            own_methods: HashMap::default(),
             own_props: Vec::new(),
-            vtable: HashMap::new(),
+            vtable: HashMap::default(),
             static_forward: None,
             call_slot: None,
             constructor_slot: None,
             is_escaped: false,
             method_slots: Vec::new(),
-            method_indices: HashMap::new(),
-            final_methods: HashSet::new(),
+            method_indices: HashMap::default(),
+            final_methods: HashSet::default(),
             prop_layout: Vec::new(),
-            prop_indices: HashMap::new(),
-            ancestors: HashSet::new(),
-            ancestor_names: HashSet::new(),
+            prop_indices: HashMap::default(),
+            ancestors: HashSet::default(),
+            ancestor_names: HashSet::default(),
             span,
         }
     }
@@ -269,8 +269,8 @@ impl ClassTable {
 
     fn link_interface(&mut self, id: ClassId) -> Result<(), IrError> {
         let idx = id.index();
-        let mut ancestors = HashSet::new();
-        let mut ancestor_names = HashSet::new();
+        let mut ancestors = HashSet::default();
+        let mut ancestor_names = HashSet::default();
 
         ancestors.insert(id);
         ancestor_names.insert(self.classes[idx].name.to_string());
@@ -298,7 +298,7 @@ impl ClassTable {
         self.classes[idx].call_slot = vtable.get("__call").copied();
         self.classes[idx].constructor_slot = vtable.get("__construct").copied();
         let mut method_slots = Vec::with_capacity(vtable.len());
-        let mut method_indices = HashMap::with_capacity(vtable.len());
+        let mut method_indices = HashMap::with_capacity_and_hasher(vtable.len(), crate::collections::FxBuildHasher);
         for (m_name, &mid) in &vtable {
             let slot = method_slots.len();
             method_slots.push(mid);
@@ -318,8 +318,8 @@ impl ClassTable {
     ) -> Result<(), IrError> {
         let idx = id.index();
         let mut vtable = self.classes[idx].own_methods.clone();
-        let mut ancestors = HashSet::new();
-        let mut ancestor_names = HashSet::new();
+        let mut ancestors = HashSet::default();
+        let mut ancestor_names = HashSet::default();
 
         ancestors.insert(id);
         ancestor_names.insert(self.classes[idx].name.to_string());
@@ -349,7 +349,7 @@ impl ClassTable {
         self.classes[idx].call_slot = vtable.get("__call").copied();
         self.classes[idx].constructor_slot = vtable.get("__construct").copied();
         let mut method_slots = Vec::with_capacity(vtable.len());
-        let mut method_indices = HashMap::with_capacity(vtable.len());
+        let mut method_indices = HashMap::with_capacity_and_hasher(vtable.len(), crate::collections::FxBuildHasher);
         for (m_name, &mid) in &vtable {
             let slot = method_slots.len();
             method_slots.push(mid);
@@ -372,13 +372,13 @@ impl ClassTable {
         let span = self.classes[idx].span;
         let is_abstract = self.classes[idx].is_abstract;
 
-        let mut vtable = HashMap::new();
+        let mut vtable = HashMap::default();
         let mut static_forward = None;
-        let mut final_methods = HashSet::new();
+        let mut final_methods = HashSet::default();
         let mut prop_layout = Vec::new();
-        let mut prop_indices = HashMap::new();
-        let mut ancestors = HashSet::new();
-        let mut ancestor_names = HashSet::new();
+        let mut prop_indices = HashMap::default();
+        let mut ancestors = HashSet::default();
+        let mut ancestor_names = HashSet::default();
 
         ancestors.insert(id);
         ancestor_names.insert(class_name.to_string());
@@ -422,7 +422,7 @@ impl ClassTable {
 
         // 2. Apply each used Trait: Trait methods override inherited parent methods
         let used_traits = self.classes[idx].traits.clone();
-        let mut trait_method_providers: HashMap<Arc<str>, ClassId> = HashMap::new();
+        let mut trait_method_providers: HashMap<Arc<str>, ClassId> = HashMap::default();
         for tr_id in &used_traits {
             let tr_idx = tr_id.index();
             if tr_idx < self.classes.len() {
@@ -691,7 +691,7 @@ impl ClassTable {
         self.classes[idx].call_slot = vtable.get("__call").copied();
         self.classes[idx].constructor_slot = vtable.get("__construct").copied();
         let mut method_slots = Vec::with_capacity(vtable.len());
-        let mut method_indices = HashMap::with_capacity(vtable.len());
+        let mut method_indices = HashMap::with_capacity_and_hasher(vtable.len(), crate::collections::FxBuildHasher);
         for (m_name, &mid) in &vtable {
             let slot = method_slots.len();
             method_slots.push(mid);

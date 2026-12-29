@@ -1,8 +1,8 @@
-use crate::ast::{
+use crate::{
     stmt::{ClassDecl, Param, Stmt},
     types::{CastType, Ident, TypeHint, Variable},
 };
-use crate::lexer::span::Span;
+use rhp_lexer::span::Span;
 use std::fmt;
 
 /// Strongly-typed expression node in the Abstract Syntax Tree.

@@ -446,7 +446,7 @@ fn test_bytes_and_rune_contracts_and_indexing() {
 #returns u8 | null
 function inspect($raw: bytes, $ch: rune, $runes: list): int | null {
     #var $buf: bytes
-    $buf: bytes = b"AB\x00";
+    $buf: bytes = byte("AB\x00");
     #var $items: list<rune>
     $items: list = [rune("a"), $ch];
     return $raw[0];
@@ -489,7 +489,7 @@ fn test_runtime_contract_guard_for_bytes_and_rune() {
 function first_byte($raw: bytes, $ch: rune): int {
     return $raw[0];
 }
-return first_byte(b"\x2A\x00", rune("x"));
+return first_byte(byte("\x2A\x00"), rune("x"));
 "#;
     let typed = parse_and_check(ok_code).unwrap();
     let module = IrLowerer::new(Some(&typed.type_info))

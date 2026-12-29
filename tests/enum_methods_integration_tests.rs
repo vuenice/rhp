@@ -1,4 +1,4 @@
-use rhp::{run_source, PhpValue, ExecutionError, RuntimeErrorKind};
+use rhp::{run_source, CompilationError, ExecutionError, PhpValue, RuntimeErrorKind, TypeErrorKind};
 
 #[test]
 fn test_enum_from_string_backed() {
@@ -205,7 +205,7 @@ fn test_enum_from_int_backed() {
 
 #[test]
 fn test_pure_enum_from_throws_undefined_method() {
-    let source = r#"
+    let static_source = r#"
         enum PlanType {
             case Free;
             case Pro;
@@ -214,7 +214,33 @@ fn test_pure_enum_from_throws_undefined_method() {
         PlanType::from('Free');
     "#;
 
-    let err = run_source(source).expect_err("Calling from() on non-backed enum should fail");
+    let err = run_source(static_source).expect_err("Calling from() on non-backed enum should fail");
+    match err {
+        ExecutionError::Compilation(CompilationError::Type(te)) => match te.kind {
+            TypeErrorKind::UndefinedStaticMethod {
+                class_name,
+                method_name,
+            } => {
+                assert_eq!(class_name, "PlanType");
+                assert_eq!(method_name, "from");
+            }
+            other => panic!("Expected UndefinedStaticMethod, got {:?}", other),
+        },
+        other => panic!("Expected TypeError, got {:?}", other),
+    }
+
+    let dynamic_source = r#"
+        enum PlanType {
+            case Free;
+            case Pro;
+        }
+
+        $className = 'PlanType';
+        $className::from('Free');
+    "#;
+
+    let err = run_source(dynamic_source)
+        .expect_err("Dynamically calling from() on non-backed enum should fail at runtime");
     match err {
         ExecutionError::Runtime(rt) => match rt.kind {
             RuntimeErrorKind::UndefinedMethod { class, method } => {

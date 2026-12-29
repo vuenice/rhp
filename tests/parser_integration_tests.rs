@@ -1472,13 +1472,11 @@ fn test_typed_constructors_chain_and_literals_do_not() {
 
     let rejected = [
         r#"" Hello world "->trim()"#,
-        r#"b" Hello world "->trim()"#,
         r#"("hello")->trim()"#,
         r#""hello"?->trim()"#,
         "42->abs()",
         "[1, 2, 3]->map(fn($n) => $n)",
         r#"["name" => "yogesh"]->add("name", "yogesh")"#,
-        "array([1, 2, 3])->add(4)",
         "true->ok()",
         "(42)->abs()",
     ];
@@ -1493,8 +1491,9 @@ fn test_typed_constructors_chain_and_literals_do_not() {
 
     let bare_array = parse_expr("array([1, 2, 3])").expect_err("unchained array()");
     assert!(
-        matches!(bare_array.kind, ParseErrorKind::UnexpectedToken { .. }),
-        "unchained array() stays an unexpected token, got {bare_array}"
+        matches!(bare_array.kind, ParseErrorKind::Custom { .. })
+            && bare_array.to_string().contains("array(...) is not valid"),
+        "array() should be rejected with guidance, got {bare_array}"
     );
 }
 

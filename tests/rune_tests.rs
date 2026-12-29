@@ -14,6 +14,10 @@ fn test_rune_static_facade_creation() {
         $first = Rune::ofFirst("hello");
         $first_emoji = Rune::ofFirst("🚀 world");
 
+        if ($valid_try == null) {
+            return null;
+        }
+
         return [
             $a->toInt(),
             $rocket->toInt(),

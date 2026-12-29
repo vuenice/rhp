@@ -16,7 +16,7 @@
 //!    into a thread-safe global runtime macro registry with zero performance cost on core types.
 
 use std::borrow::Cow;
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 use std::sync::{OnceLock, RwLock};
 
 /// Facade tier classification as defined in the architectural tiering strategy.
@@ -1689,9 +1689,9 @@ impl FacadeRegistry {
     /// Create a new `FacadeRegistry` pre-populated with Tier 1 Native Facades.
     pub fn new() -> Self {
         let registry = Self {
-            tier1: RwLock::new(HashMap::new()),
-            tier2: RwLock::new(HashMap::new()),
-            tier3: RwLock::new(HashMap::new()),
+            tier1: RwLock::new(HashMap::default()),
+            tier2: RwLock::new(HashMap::default()),
+            tier3: RwLock::new(HashMap::default()),
         };
         for facade in NATIVE_FACADES {
             registry.register_tier1(facade.clone());
@@ -1982,7 +1982,7 @@ impl MacroRegistry {
     /// Create a new empty `MacroRegistry`.
     pub fn new() -> Self {
         Self {
-            macros: RwLock::new(HashMap::new()),
+            macros: RwLock::new(HashMap::default()),
         }
     }
 

@@ -4,7 +4,7 @@ use crate::type_system::{
     error::{TypeError, TypeErrorKind},
     types::{CollectionSubtype, RhpType, TypeHierarchy},
 };
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 
 /// Tracks a local variable's dynamically inferred type and optional locked type annotation (`int $x`).
 #[derive(Debug, Clone, PartialEq)]
@@ -33,9 +33,9 @@ pub struct TypeEnvironment {
 impl TypeEnvironment {
     pub fn new() -> Self {
         Self {
-            vars: HashMap::new(),
-            string_specs: HashMap::new(),
-            readonly_prop_overrides: HashMap::new(),
+            vars: HashMap::default(),
+            string_specs: HashMap::default(),
+            readonly_prop_overrides: HashMap::default(),
         }
     }
 
@@ -640,6 +640,18 @@ pub fn resolve_facade_static_call(
             }
             "writeStream" | "write_stream" => Ok(RhpType::Mixed),
             "readStream" | "read_stream" => Ok(RhpType::Mixed),
+            "fromRequest" => {
+                if arg_types.is_empty() || matches!(arg_types.first(), Some(RhpType::Null)) {
+                    Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(
+                        RhpType::Class("UploadedFile".to_string()),
+                    ))))
+                } else {
+                    Ok(RhpType::Nullable(Box::new(RhpType::Class(
+                        "UploadedFile".to_string(),
+                    ))))
+                }
+            }
+            "createUploadedFile" => Ok(RhpType::Class("UploadedFile".to_string())),
             _ => Ok(RhpType::Mixed),
         },
 
@@ -892,15 +904,26 @@ pub fn resolve_facade_static_call(
             _ => Ok(RhpType::Mixed),
         },
         "Request" => match method {
-            "has" => Ok(RhpType::Bool),
+            "has" | "hasFile" => Ok(RhpType::Bool),
+            "file" => {
+                if arg_types.is_empty() || matches!(arg_types.first(), Some(RhpType::Null)) {
+                    Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(
+                        RhpType::Class("UploadedFile".to_string()),
+                    ))))
+                } else {
+                    Ok(RhpType::Nullable(Box::new(RhpType::Class(
+                        "UploadedFile".to_string(),
+                    ))))
+                }
+            }
             "set" => Ok(RhpType::String),
             "clear" => Ok(RhpType::Void),
             "query" | "body" => Ok(RhpType::String),
-            "get" | "input" => Ok(RhpType::Mixed),
+            "get" | "input" => Ok(RhpType::Dynamic),
             "all" | "only" | "format" | "merge" => {
-                Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Mixed))))
+                Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Dynamic))))
             }
-            _ => Ok(RhpType::Mixed),
+            _ => Ok(RhpType::Dynamic),
         },
         "Response" => match method {
             "json" | "html" | "make" | "redirect" | "redirectTo" | "noContent" | "download" => {
@@ -1108,10 +1131,10 @@ pub fn resolve_facade_static_call(
             "encode" | "stringify" | "serialize" | "lastErrorMsg" => Ok(RhpType::String),
             "lastError" => Ok(RhpType::Int),
             "parse" => Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(
-                RhpType::Mixed,
+                RhpType::Dynamic,
             )))),
             "validate" => Ok(RhpType::Bool),
-            "decode" | "deserialize" => Ok(RhpType::Mixed),
+            "decode" | "deserialize" => Ok(RhpType::Dynamic),
             _ => Ok(RhpType::Dynamic),
         },
         "phpFun" => {
@@ -1119,7 +1142,7 @@ pub fn resolve_facade_static_call(
                 return Ok(RhpType::String);
             }
             if method == "unserialize" {
-                return Ok(RhpType::Mixed);
+                return Ok(RhpType::Dynamic);
             }
             if let Some(mapping) = crate::lexer::facade::get_legacy_php_function(method) {
                 if mapping.rhp_facade != "phpFun" {
@@ -1433,8 +1456,9 @@ pub fn resolve_builtin_fluent_method(
                 "where" | "orderBy" | "limit" | "select" => {
                     Some(RhpType::Class("QueryBuilder".to_string()))
                 }
+                "paginate" => Some(RhpType::Class("LengthAwarePaginator".to_string())),
                 "get" => Some(RhpType::Collection(CollectionSubtype::List(Box::new(
-                    RhpType::Mixed,
+                    RhpType::Dynamic,
                 )))),
                 "find" | "first" => Some(RhpType::Dynamic),
                 "count" => Some(RhpType::Int),
@@ -1455,6 +1479,63 @@ pub fn resolve_builtin_fluent_method(
                 "get" => Some(RhpType::Nullable(Box::new(RhpType::Mixed))),
                 "isValid" => Some(RhpType::Bool),
                 _ => Some(RhpType::Dynamic),
+            },
+            "LoggerChannel" => match method {
+                "debug" | "info" | "notice" | "warn" | "warning" | "error" | "critical"
+                | "alert" | "emergency" | "log" => Some(RhpType::Void),
+                "isEnabled" | "is_enabled" => Some(RhpType::Bool),
+                "getChannel" | "channel" => Some(RhpType::String),
+                _ => None,
+            },
+            "TestLogHandler" => match method {
+                "records" | "history" | "getRecords" => Some(RhpType::Collection(
+                    CollectionSubtype::List(Box::new(RhpType::Dynamic)),
+                )),
+                "count" => Some(RhpType::Int),
+                "clear" => Some(RhpType::Void),
+                "last" | "lastLog" => Some(RhpType::Nullable(Box::new(RhpType::Collection(
+                    CollectionSubtype::Dict(Box::new(RhpType::Dynamic)),
+                )))),
+                "has" | "hasMessage" | "assertLogged" | "assertCount" => Some(RhpType::Bool),
+                _ => None,
+            },
+            "UploadedFile" => match method {
+                "path" | "getRealPath" | "getPath"
+                | "clientName" | "getClientOriginalName"
+                | "mimeType" | "getMimeType"
+                | "clientMimeType" | "getClientMimeType"
+                | "extension" | "getClientOriginalExtension"
+                | "guessExtension"
+                | "move" | "store"
+                | "getContent" | "read" => Some(RhpType::String),
+                "size" | "getSize" => Some(RhpType::Int),
+                "isValid" => Some(RhpType::Bool),
+                _ => None,
+            },
+            "ArrayIterator" => match method {
+                "count" => Some(RhpType::Int),
+                "getArrayCopy" => Some(RhpType::Array(Box::new(RhpType::Dynamic))),
+                "rewind" | "next" => Some(RhpType::Void),
+                "valid" => Some(RhpType::Bool),
+                "current" => Some(RhpType::Dynamic),
+                "key" => Some(RhpType::Union(vec![RhpType::Int, RhpType::String])),
+                "getIterator" => Some(RhpType::Class("ArrayIterator".to_string())),
+                _ => None,
+            },
+            "Collection" | "Illuminate\\Support\\Collection" => match method {
+                "all" | "toArray" | "items" => Some(RhpType::Array(Box::new(RhpType::Dynamic))),
+                "count" => Some(RhpType::Int),
+                "getIterator" => Some(RhpType::Class("ArrayIterator".to_string())),
+                _ => Some(RhpType::Dynamic),
+            },
+            "LengthAwarePaginator"
+            | "Paginator"
+            | "Illuminate\\Pagination\\LengthAwarePaginator"
+            | "Illuminate\\Pagination\\Paginator" => match method {
+                "items" => Some(RhpType::Array(Box::new(RhpType::Dynamic))),
+                "total" | "perPage" | "currentPage" | "count" => Some(RhpType::Int),
+                "getIterator" => Some(RhpType::Class("ArrayIterator".to_string())),
+                _ => None,
             },
             "Duration" => match method {
                 "spec" | "format" | "forHumans" | "toString" | "toIso8601String" | "toDateInterval" => {

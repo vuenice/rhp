@@ -1,7 +1,7 @@
 use crate::ast::types::{TypeHint, TypeHintKind, Visibility};
 use crate::lexer::span::Span;
 use crate::type_system::error::{TypeError, TypeErrorKind};
-use std::collections::HashMap;
+use crate::collections::FxHashMap as HashMap;
 use std::fmt;
 
 
@@ -216,8 +216,8 @@ impl RhpType {
                     "mixed" | "any" => Ok(RhpType::Mixed),
                     "null" | "Null" => Ok(RhpType::Null),
                     "object" => Ok(RhpType::Object),
-                    "array" => Ok(RhpType::Array(Box::new(RhpType::Mixed))),
-                    "iterable" => Ok(RhpType::Iterable(Box::new(RhpType::Mixed))),
+                    "array" => Ok(RhpType::Array(Box::new(RhpType::Dynamic))),
+                    "iterable" => Ok(RhpType::Iterable(Box::new(RhpType::Dynamic))),
                     "callable" => Ok(RhpType::Callable {
                         params: None,
                         return_type: None,
@@ -233,12 +233,12 @@ impl RhpType {
                         }
                     }
                     "Future" => Ok(RhpType::Future(Box::new(RhpType::Mixed))),
-                    "List" | "list" => Ok(RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Mixed)))),
-                    "Dict" | "dict" => Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Mixed)))),
-                    "Set" | "set" => Ok(RhpType::Collection(CollectionSubtype::Set(Box::new(RhpType::Mixed)))),
+                    "List" | "list" => Ok(RhpType::Collection(CollectionSubtype::List(Box::new(RhpType::Dynamic)))),
+                    "Dict" | "dict" => Ok(RhpType::Collection(CollectionSubtype::Dict(Box::new(RhpType::Dynamic)))),
+                    "Set" | "set" => Ok(RhpType::Collection(CollectionSubtype::Set(Box::new(RhpType::Dynamic)))),
                     "HashMap" | "hashMap" | "hashmap" | "Map" | "map" => Ok(RhpType::Collection(CollectionSubtype::HashMap(
-                        Box::new(RhpType::Mixed),
-                        Box::new(RhpType::Mixed),
+                        Box::new(RhpType::Dynamic),
+                        Box::new(RhpType::Dynamic),
                     ))),
                     "String" | "Boolean" | "Integer" | "boolean" | "integer" => {
                         Err(TypeError::new(
@@ -321,8 +321,8 @@ impl RhpType {
                 return_type: None,
                 effects: None,
             }),
-            TypeHintKind::Array => Ok(RhpType::Array(Box::new(RhpType::Mixed))),
-            TypeHintKind::Iterable => Ok(RhpType::Iterable(Box::new(RhpType::Mixed))),
+            TypeHintKind::Array => Ok(RhpType::Array(Box::new(RhpType::Dynamic))),
+            TypeHintKind::Iterable => Ok(RhpType::Iterable(Box::new(RhpType::Dynamic))),
         }
     }
 
@@ -1155,7 +1155,7 @@ pub struct TypeHierarchy {
 }
 
 fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
-    let mut interfaces = HashMap::new();
+    let mut interfaces = HashMap::default();
 
     // 1. Traversable
     interfaces.insert(
@@ -1163,13 +1163,13 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
         InterfaceTypeInfo {
             name: "Traversable".to_string(),
             extends: Vec::new(),
-            methods: HashMap::new(),
+            methods: HashMap::default(),
             span: Span::default(),
         },
     );
 
     // 2. IteratorAggregate
-    let mut iter_agg_methods = HashMap::new();
+    let mut iter_agg_methods = HashMap::default();
     iter_agg_methods.insert(
         "getIterator".to_string(),
         FunctionSignature {
@@ -1197,7 +1197,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
     );
 
     // 3. Iterator
-    let mut iter_methods = HashMap::new();
+    let mut iter_methods = HashMap::default();
     for (m_name, ret_ty) in [
         ("current", RhpType::Mixed),
         ("next", RhpType::Void),
@@ -1233,7 +1233,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
     );
 
     // 4. Countable
-    let mut countable_methods = HashMap::new();
+    let mut countable_methods = HashMap::default();
     countable_methods.insert(
         "count".to_string(),
         FunctionSignature {
@@ -1261,7 +1261,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
     );
 
     // 5. ArrayAccess
-    let mut array_access_methods = HashMap::new();
+    let mut array_access_methods = HashMap::default();
     array_access_methods.insert(
         "offsetExists".to_string(),
         FunctionSignature {
@@ -1375,7 +1375,7 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
     );
 
     // 6. RouteBindable
-    let mut route_bindable_methods = HashMap::new();
+    let mut route_bindable_methods = HashMap::default();
     route_bindable_methods.insert(
         "resolveRouteBinding".to_string(),
         FunctionSignature {
@@ -1415,11 +1415,11 @@ fn default_standard_interfaces() -> HashMap<String, InterfaceTypeInfo> {
 impl Default for TypeHierarchy {
     fn default() -> Self {
         Self {
-            classes: HashMap::new(),
+            classes: HashMap::default(),
             interfaces: default_standard_interfaces(),
-            traits: HashMap::new(),
-            enums: HashMap::new(),
-            structs: HashMap::new(),
+            traits: HashMap::default(),
+            enums: HashMap::default(),
+            structs: HashMap::default(),
         }
     }
 }

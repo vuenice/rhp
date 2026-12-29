@@ -1,0 +1,15 @@
+[package]
+name = "rhp-diagnostic"
+description = "Structured diagnostic types, error codes, and human/NDJSON renderers for RHP"
+version.workspace = true
+edition.workspace = true
+license.workspace = true
+authors.workspace = true
+repository.workspace = true
+
+[dependencies]
+serde = { workspace = true }
+serde_json = { workspace = true }
+
+[lints]
+workspace = true

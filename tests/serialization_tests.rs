@@ -268,7 +268,7 @@ fn injected_service_is_omitted_and_optional_service_stays_default() {
         class Job {
             public function __construct(
                 public $label: string,
-                $logger: Logger? = null
+                $logger: ?Logger = null
             ) {}
         }
 

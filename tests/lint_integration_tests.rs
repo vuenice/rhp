@@ -54,14 +54,14 @@ $dict = Arr::dict(['name' => 'Alice']);
 fn test_autotype_bytes_and_string_literals() {
     let unformatted = r#"
 $utf8 = "Hello world";
-$b1 = b"abc";
+$b1 = byte('abc');
 $b2 = byte("xyz");
 $b3 = Str::toEncoding($utf8, "Shift-JIS");
 "#;
 
     let typed = add_variable_types(unformatted);
     assert!(typed.contains("$utf8: string = \"Hello world\";"), "Got: {}", typed);
-    assert!(typed.contains("$b1: byte = b\"abc\";"), "Got: {}", typed);
+    assert!(typed.contains("$b1: byte = byte('abc');"), "Got: {}", typed);
     assert!(typed.contains("$b2: byte = byte(\"xyz\");"), "Got: {}", typed);
     assert!(typed.contains("$b3: byte = Str::toEncoding($utf8, \"Shift-JIS\");"), "Got: {}", typed);
 }
@@ -1346,11 +1346,11 @@ fn test_legacy_php_functions_not_rewritten_to_phpfun() {
 
     assert!(!out.contains("PhpFun"), "Unexpected PhpFun in output:\n{}", out);
     assert!(out.contains("htmlspecialchars("), "Missing htmlspecialchars in:\n{}", out);
-    assert!(out.contains("str_replace("), "Missing str_replace in:\n{}", out);
+    assert!(out.contains("$page->replace('-', ' ')"), "Missing $page->replace in:\n{}", out);
     assert!(out.contains("basename("), "Missing basename in:\n{}", out);
     assert!(out.contains("dirname("), "Missing dirname in:\n{}", out);
-    assert!(out.contains("file_exists("), "Missing file_exists in:\n{}", out);
-    assert!(out.contains("file_get_contents("), "Missing file_get_contents in:\n{}", out);
+    assert!(out.contains("File::exists("), "Missing File::exists in:\n{}", out);
+    assert!(out.contains("File::read("), "Missing File::read in:\n{}", out);
     assert!(out.contains("function pageTitle()"), "Expected page_title -> pageTitle in:\n{}", out);
     assert!(out.contains("function pageContent()"), "Expected page_content -> pageContent in:\n{}", out);
 }

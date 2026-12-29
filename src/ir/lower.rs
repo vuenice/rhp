@@ -1,4 +1,4 @@
-use std::collections::{HashMap, HashSet};
+use crate::collections::{FxHashMap as HashMap, FxHashSet as HashSet};
 
 use crate::ast::{
     expr::{Argument, ArrayElement, AssignOp, BinaryOp, Expr, ExprKind, Literal, StringPart, UnaryOp},
@@ -14,7 +14,7 @@ use crate::ir::{
     error::{IrError, IrErrorKind},
     opcode::{
         BytecodeChunk, CatchTarget, ClassId, Constant, ConstantId, ExceptionHandler, FunctionId,
-        IrCollectionKind, IrUnaryOp, OpCode, Reg, RegisterInfo,
+        IrCollectionKind, IrUnaryOp, OpCode, Reg, RegisterBank, RegisterInfo,
     },
     ClosureCategory, CompiledClass, CompiledClassConst, CompiledEnum, CompiledEnumCase,
     CompiledFunction, CompiledInterface, CompiledParam, CompiledProperty, CompiledTraitAdaptation,
@@ -78,16 +78,16 @@ impl ChunkBuilder {
         Self {
             scope_name: scope_name.into(),
             chunk: BytecodeChunk::new(),
-            string_pool: HashMap::new(),
-            int_pool: HashMap::new(),
-            type_pool: HashMap::new(),
-            globals: HashSet::new(),
+            string_pool: HashMap::default(),
+            int_pool: HashMap::default(),
+            type_pool: HashMap::default(),
+            globals: HashSet::default(),
             loop_stack: Vec::new(),
             expected_return_type,
             enclosing_class,
             inferred_var_types,
             return_contract: None,
-            var_contracts: HashMap::new(),
+            var_contracts: HashMap::default(),
         }
     }
 
@@ -100,10 +100,51 @@ impl ChunkBuilder {
     /// Emit a single flat `OpCode` with its corresponding source `Span`, returning its instruction index.
     #[inline]
     fn emit(&mut self, op: OpCode, span: Span) -> usize {
+        let op = match op {
+            OpCode::Binary { dst, op: bop, lhs, rhs } => self.specialize_binary(dst, bop, lhs, rhs),
+            other => other,
+        };
         let idx = self.chunk.instructions.len();
         self.chunk.instructions.push(op);
         self.chunk.spans.push(span);
         idx
+    }
+
+    #[inline]
+    fn specialize_binary(&self, dst: Reg, op: BinaryOp, lhs: Reg, rhs: Reg) -> OpCode {
+        let lhs_ty = self.chunk.register_info.get(lhs.index()).map(|r| &r.rhp_type);
+        let rhs_ty = self.chunk.register_info.get(rhs.index()).map(|r| &r.rhp_type);
+        match (lhs_ty, rhs_ty) {
+            (Some(RhpType::Int), Some(RhpType::Int)) => match op {
+                BinaryOp::Add => OpCode::IntAdd { dst, lhs, rhs },
+                BinaryOp::Sub => OpCode::IntSub { dst, lhs, rhs },
+                BinaryOp::Mul => OpCode::IntMul { dst, lhs, rhs },
+                BinaryOp::Mod => OpCode::IntMod { dst, lhs, rhs },
+                BinaryOp::Lt => OpCode::IntLt { dst, lhs, rhs },
+                BinaryOp::LtEq => OpCode::IntLe { dst, lhs, rhs },
+                BinaryOp::Gt => OpCode::IntGt { dst, lhs, rhs },
+                BinaryOp::GtEq => OpCode::IntGe { dst, lhs, rhs },
+                BinaryOp::Eq | BinaryOp::Identical => OpCode::IntEq { dst, lhs, rhs },
+                BinaryOp::NotEq | BinaryOp::NotIdentical => OpCode::IntNe { dst, lhs, rhs },
+                _ => OpCode::Binary { dst, op, lhs, rhs },
+            },
+            (Some(RhpType::Float), Some(RhpType::Float)) => match op {
+                BinaryOp::Add => OpCode::FloatAdd { dst, lhs, rhs },
+                BinaryOp::Sub => OpCode::FloatSub { dst, lhs, rhs },
+                BinaryOp::Mul => OpCode::FloatMul { dst, lhs, rhs },
+                BinaryOp::Div => OpCode::FloatDiv { dst, lhs, rhs },
+                BinaryOp::Lt => OpCode::FloatLt { dst, lhs, rhs },
+                BinaryOp::LtEq => OpCode::FloatLe { dst, lhs, rhs },
+                BinaryOp::Gt => OpCode::FloatGt { dst, lhs, rhs },
+                BinaryOp::GtEq => OpCode::FloatGe { dst, lhs, rhs },
+                _ => OpCode::Binary { dst, op, lhs, rhs },
+            },
+            (Some(RhpType::String), Some(RhpType::String)) => match op {
+                BinaryOp::Add | BinaryOp::Concat => OpCode::StrConcat { dst, lhs, rhs },
+                _ => OpCode::Binary { dst, op, lhs, rhs },
+            },
+            _ => OpCode::Binary { dst, op, lhs, rhs },
+        }
     }
 
     /// Patch the jump target of a previously emitted jump/branch/iterator instruction at `instr_idx`.
@@ -137,14 +178,55 @@ impl ChunkBuilder {
         }
         let reg = Reg(self.chunk.num_registers);
         self.chunk.num_registers += 1;
+        let bank = RegisterBank::from_type(&rhp_type, true);
+        let bank_index = self.alloc_bank_slot(bank, reg);
         self.chunk.register_info.push(RegisterInfo {
             reg,
             name: None,
             rhp_type,
             is_param: false,
             is_locked_type: false,
+            bank,
+            bank_index,
         });
         Ok(reg)
+    }
+
+    #[inline]
+    fn alloc_bank_slot(&mut self, bank: RegisterBank, reg: Reg) -> u16 {
+        match bank {
+            RegisterBank::Int => {
+                let idx = self.chunk.num_int_regs as u16;
+                self.chunk.num_int_regs += 1;
+                idx
+            }
+            RegisterBank::Float => {
+                let idx = self.chunk.num_float_regs as u16;
+                self.chunk.num_float_regs += 1;
+                idx
+            }
+            RegisterBank::Bool => {
+                let idx = self.chunk.num_bool_regs as u16;
+                self.chunk.num_bool_regs += 1;
+                idx
+            }
+            RegisterBank::Rune => {
+                let idx = self.chunk.num_rune_regs as u16;
+                self.chunk.num_rune_regs += 1;
+                idx
+            }
+            RegisterBank::Str => {
+                let idx = self.chunk.num_str_regs as u16;
+                self.chunk.num_str_regs += 1;
+                idx
+            }
+            RegisterBank::Bytes => {
+                let idx = self.chunk.num_bytes_regs as u16;
+                self.chunk.num_bytes_regs += 1;
+                idx
+            }
+            RegisterBank::Dyn => reg.0,
+        }
     }
 
     /// Get or allocate a dedicated virtual register for a named local variable (`$var`).
@@ -186,6 +268,9 @@ impl ChunkBuilder {
             .or_else(|| self.inferred_var_types.get(&name).cloned())
             .unwrap_or(RhpType::Dynamic);
 
+        let bank = RegisterBank::from_type(&rhp_type, is_locked_type);
+        let bank_index = self.alloc_bank_slot(bank, reg);
+
         self.chunk.local_map.insert(name.clone(), reg);
         self.chunk.register_info.push(RegisterInfo {
             reg,
@@ -193,6 +278,8 @@ impl ChunkBuilder {
             rhp_type,
             is_param,
             is_locked_type,
+            bank,
+            bank_index,
         });
         Ok(reg)
     }
@@ -272,10 +359,10 @@ impl<'a> IrLowerer<'a> {
             type_info,
             module: IrModule::new(),
             current_namespace: None,
-            use_aliases: HashMap::new(),
+            use_aliases: HashMap::default(),
             synthetic_counter: 0,
-            escaped_classes: HashSet::new(),
-            empty_promotions: HashMap::new(),
+            escaped_classes: HashSet::default(),
+            empty_promotions: HashMap::default(),
             emit_contract_guards: cfg!(debug_assertions),
         }
     }
@@ -292,10 +379,10 @@ impl<'a> IrLowerer<'a> {
             type_info,
             module: base_module,
             current_namespace: None,
-            use_aliases: HashMap::new(),
+            use_aliases: HashMap::default(),
             synthetic_counter: 0,
-            escaped_classes: HashSet::new(),
-            empty_promotions: HashMap::new(),
+            escaped_classes: HashSet::default(),
+            empty_promotions: HashMap::default(),
             emit_contract_guards: cfg!(debug_assertions),
         }
     }
@@ -374,7 +461,7 @@ impl<'a> IrLowerer<'a> {
     /// Lower a single standalone [`Expr`] (`ASTNode`) into a [`BytecodeChunk`] that evaluates
     /// the expression and returns its resulting register value.
     pub fn lower_expr_standalone(mut self, expr: &Expr<'_>) -> Result<BytecodeChunk, IrError> {
-        let mut builder = ChunkBuilder::new("<expr>", None, None, HashMap::new());
+        let mut builder = ChunkBuilder::new("<expr>", None, None, HashMap::default());
         let result_reg = self.lower_expr(&mut builder, expr, None)?;
         builder.emit(
             OpCode::Return {
@@ -477,7 +564,7 @@ impl<'a> IrLowerer<'a> {
                     if !self.module.struct_index.contains_key(&name) {
                         let id = self.module.structs.len() as u32;
                         let mut fields = Vec::with_capacity(st.fields.len());
-                        let mut field_indices = HashMap::with_capacity(st.fields.len());
+                        let mut field_indices = HashMap::with_capacity_and_hasher(st.fields.len(), crate::collections::FxBuildHasher);
                         for (slot_index, f) in st.fields.iter().enumerate() {
                             let mut ty = self
                                 .resolve_type_hint(&f.type_hint, None)
@@ -2264,6 +2351,52 @@ impl<'a> IrLowerer<'a> {
                     let clean_target = target_name.strip_prefix('\\').unwrap_or(target_name);
                     // 5. Tier 1 Native Facades & Tier 2 Rust Plugins
                     if is_native_or_plugin_facade(clean_target) {
+                        if clean_target == "Json"
+                            && method_name == "encode"
+                            && args.len() == 1
+                            && !args[0].is_unpack
+                            && !args[0].is_reference
+                            && !args[0].is_skipped
+                            && args[0].name.is_none()
+                        {
+                            let arg_reg = self.lower_expr(b, &args[0].value, None)?;
+                            let specialized = b.chunk.register_info.get(arg_reg.index()).and_then(|info| {
+                                match info.rhp_type {
+                                    RhpType::Int => Some(OpCode::JsonEncodeInt { dst, src: arg_reg }),
+                                    RhpType::Float => Some(OpCode::JsonEncodeFloat { dst, src: arg_reg }),
+                                    RhpType::Bool => Some(OpCode::JsonEncodeBool { dst, src: arg_reg }),
+                                    RhpType::Rune => Some(OpCode::JsonEncodeRune { dst, src: arg_reg }),
+                                    RhpType::String => Some(OpCode::JsonEncodeStr { dst, src: arg_reg }),
+                                    _ => None,
+                                }
+                            });
+                            if let Some(op) = specialized {
+                                b.emit(op, expr.span);
+                                return Ok(dst);
+                            }
+                            b.emit(
+                                OpCode::PushArg {
+                                    src: arg_reg,
+                                    name: None,
+                                    is_unpack: false,
+                                    is_reference: false,
+                                    is_skipped: false,
+                                },
+                                args[0].span,
+                            );
+                            let facade_const = b.intern_string(clean_target);
+                            let method_const = b.intern_string(method_name);
+                            b.emit(
+                                OpCode::FacadeCall {
+                                    dst,
+                                    facade: facade_const,
+                                    method: method_const,
+                                    arg_count: 1,
+                                },
+                                expr.span,
+                            );
+                            return Ok(dst);
+                        }
                         let arg_count = if clean_target == "Str" && method_name == "replaceWithCount" {
                             self.evaluate_and_push_args_with_ref_idx(b, args, Some(3))?
                         } else {
@@ -4123,7 +4256,7 @@ impl<'a> IrLowerer<'a> {
         // Reserve r0 for `$this` to support instance method receivers and dynamic macros
         let _ = fb.get_or_alloc_local("$this", None, false, false, span);
 
-        let mut param_names = HashSet::new();
+        let mut param_names = HashSet::default();
         let mut compiled_params = Vec::with_capacity(params.len());
         for param in params {
             let norm = normalize_var_name(param.name.name);
@@ -4416,7 +4549,7 @@ impl<'a> IrLowerer<'a> {
         };
         let mut properties = Vec::new();
         let mut constants = Vec::new();
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         let mut traits = Vec::new();
         let mut trait_uses = Vec::new();
 
@@ -4579,7 +4712,7 @@ impl<'a> IrLowerer<'a> {
         };
         let mut properties = Vec::new();
         let mut constants = Vec::new();
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         let mut traits = Vec::new();
         let mut trait_uses = Vec::new();
 
@@ -4751,7 +4884,7 @@ impl<'a> IrLowerer<'a> {
         };
 
         // 1. Collect candidates for each method provided by used traits
-        let mut candidates_map: HashMap<String, Vec<(String, FunctionId)>> = HashMap::new();
+        let mut candidates_map: HashMap<String, Vec<(String, FunctionId)>> = HashMap::default();
         for tr_name in &cls_traits {
             let clean = tr_name.strip_prefix('\\').unwrap_or(tr_name);
             let tr_class = self
@@ -4860,7 +4993,7 @@ impl<'a> IrLowerer<'a> {
         } else {
             iface.name.name.to_string()
         };
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         for m in &iface.methods {
             let method_key = format!("{}::{}", iface_name, m.function.name.name);
             let is_blocking = m.attributes.iter().chain(&m.function.attributes).any(|a| {
@@ -4930,7 +5063,7 @@ impl<'a> IrLowerer<'a> {
             });
         }
 
-        let mut methods = HashMap::new();
+        let mut methods = HashMap::default();
         for m in &enm.methods {
             let method_key = format!("{}::{}", enum_name, m.function.name.name);
             let is_blocking = m.attributes.iter().chain(&m.function.attributes).any(|a| {
@@ -4988,7 +5121,7 @@ impl<'a> IrLowerer<'a> {
             format!("{}::<init>", enclosing_class),
             None,
             Some(enclosing_class.to_string()),
-            HashMap::new(),
+            HashMap::default(),
         );
         let reg = self.lower_expr(&mut b, expr, None)?;
         b.emit(OpCode::Return { value: Some(reg) }, expr.span);
@@ -5469,8 +5602,8 @@ impl<'s> AstVisitor<'s> for EmptyPromo<'s> {
 
 fn collect_empty_promotions(stmts: &[Stmt<'_>]) -> HashMap<(usize, usize, usize), IrCollectionKind> {
     let mut promo = EmptyPromo {
-        open: HashMap::new(),
-        out: HashMap::new(),
+        open: HashMap::default(),
+        out: HashMap::default(),
         _life: std::marker::PhantomData,
     };
     for stmt in stmts {

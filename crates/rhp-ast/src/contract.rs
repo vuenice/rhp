@@ -1,5 +1,5 @@
-use crate::ast::types::{Ident, Variable};
-use crate::lexer::span::Span;
+use crate::types::{Ident, Variable};
+use rhp_lexer::span::Span;
 use serde::Serialize;
 use std::fmt;
 
