@@ -20,9 +20,9 @@ const rawSearchIndex: SearchItem[] = [
   {
     title: "Comparison",
     section: "Getting Started",
-    description: "How RHP compares to Rust, JavaScript, Python, Go, PHP, Dart, and TypeScript.",
+    description: "How RHP compares to Rust, JavaScript, Python, Go, PHP, Swoole, Dart, TypeScript, and Zero.",
     url: "/docs/getting-started/comparison",
-    keywords: ["comparison", "rust", "javascript", "python", "go", "php", "dart", "typescript", "benchmarks", "compilation", "linter", "async"]
+    keywords: ["comparison", "rust", "javascript", "python", "go", "php", "oop", "swoole", "dart", "typescript", "zero", "jsonl", "ndjson", "ai", "agent", "shared class", "benchmarks", "compilation", "linter", "async"]
   },
   {
     title: "Hello World",
