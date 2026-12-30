@@ -634,6 +634,7 @@ fn is_contract_directive_line(trimmed: &str) -> bool {
         || trimmed.starts_with("#returns")
         || trimmed.starts_with("#throws")
         || trimmed.starts_with("#var")
+        || trimmed.starts_with("#const")
 }
 
 fn format_contract_directive_line(line: &str) -> String {

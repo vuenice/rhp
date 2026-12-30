@@ -71,8 +71,8 @@ impl<'s> CombinatorStream<'s> {
 
         // 3a. Contract directives preceding functions or local variable declarations
         if let Some(contract) = self.parse_optional_contract()? {
-            if !contract.vars().is_empty() {
-                // Local `#var` contract must be immediately followed by `$var: type [= expr];`
+            if let Some((_, _, is_const, _)) = contract.local_var_directive() {
+                // Local `#var` / `#const` contract must be immediately followed by `$var: type [= expr];`
                 if let Some(tok) = self.peek() {
                     if matches!(tok.token, Token::Variable(_))
                         && self.peek_nth(1).map(|t| &t.token) == Some(&Token::Colon)
@@ -101,9 +101,13 @@ impl<'s> CombinatorStream<'s> {
                         ));
                     }
                 }
+                let directive = if is_const { "#const" } else { "#var" };
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "`#var` contract must be immediately followed by a typed local variable declaration (`$name: type = ...;`).".to_string(),
+                        message: format!(
+                            "`{}` contract must be immediately followed by a typed local variable declaration (`$name: type = ...;`).",
+                            directive
+                        ),
                     },
                     contract.span,
                 ));
@@ -1035,10 +1039,14 @@ impl<'s> CombinatorStream<'s> {
     ) -> Result<Stmt<'s>, ParseError> {
         let contract = self.parse_optional_contract()?;
         if let Some(ref c) = contract {
-            if !c.vars().is_empty() {
+            if let Some((_, _, is_const, _)) = c.local_var_directive() {
+                let directive = if is_const { "#const" } else { "#var" };
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "`#var` contract is only valid immediately above a local variable declaration.".to_string(),
+                        message: format!(
+                            "`{}` contract is only valid immediately above a local variable declaration.",
+                            directive
+                        ),
                     },
                     c.span,
                 ));
@@ -1466,10 +1474,14 @@ impl<'s> CombinatorStream<'s> {
         let attributes = self.parse_attributes()?;
         let contract = self.parse_optional_contract()?;
         if let Some(ref c) = contract {
-            if !c.vars().is_empty() {
+            if let Some((_, _, is_const, _)) = c.local_var_directive() {
+                let directive = if is_const { "#const" } else { "#var" };
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "`#var` contract is only valid immediately above a local variable declaration.".to_string(),
+                        message: format!(
+                            "`{}` contract is only valid immediately above a local variable declaration.",
+                            directive
+                        ),
                     },
                     c.span,
                 ));

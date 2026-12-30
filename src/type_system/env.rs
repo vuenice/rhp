@@ -12,6 +12,7 @@ pub struct VariableBinding {
     pub name: String,
     pub inferred_type: RhpType,
     pub locked_type: Option<RhpType>,
+    pub is_const: bool,
     pub span: Span,
 }
 
@@ -48,7 +49,47 @@ impl TypeEnvironment {
         span: Span,
         hierarchy: Option<&TypeHierarchy>,
     ) -> Result<(), TypeError> {
+        self.declare_typed_inner(name, declared_type, init_type, false, span, hierarchy)
+    }
+
+    /// Declare a `#const` variable with an explicit locked type annotation.
+    pub fn declare_const(
+        &mut self,
+        name: impl Into<String>,
+        declared_type: RhpType,
+        init_type: Option<&RhpType>,
+        span: Span,
+        hierarchy: Option<&TypeHierarchy>,
+    ) -> Result<(), TypeError> {
+        self.declare_typed_inner(name, declared_type, init_type, true, span, hierarchy)
+    }
+
+    fn declare_typed_inner(
+        &mut self,
+        name: impl Into<String>,
+        declared_type: RhpType,
+        init_type: Option<&RhpType>,
+        is_const: bool,
+        span: Span,
+        hierarchy: Option<&TypeHierarchy>,
+    ) -> Result<(), TypeError> {
         let var_name = normalize_var_name(name.into());
+
+        if let Some(existing) = self.vars.get(&var_name) {
+            if existing.is_const {
+                return Err(TypeError::new(
+                    TypeErrorKind::ContractViolation {
+                        rule: "Rule 6: Local #const".to_string(),
+                        message: format!("Cannot redeclare or reassign `#const` variable '{}'", var_name),
+                    },
+                    span,
+                )
+                .with_secondary_label(
+                    existing.span,
+                    format!("`#const` variable '{}' declared here", var_name),
+                ));
+            }
+        }
 
         if let Some(actual) = init_type {
             if !actual.is_assignable_to(&declared_type, hierarchy) {
@@ -70,6 +111,7 @@ impl TypeEnvironment {
                 name: var_name,
                 inferred_type: inferred,
                 locked_type: Some(declared_type),
+                is_const,
                 span,
             },
         );
@@ -78,6 +120,7 @@ impl TypeEnvironment {
 
     /// Assign or dynamically infer a variable's type within a function body (`$subtotal = $q * $p;`).
     ///
+    /// - If the variable was declared as `#const`, rejects reassignment.
     /// - If the variable was declared with an explicit locked type (`int $x` or a typed parameter),
     ///   enforces compatibility against the locked type.
     /// - If the variable is untyped, dynamically updates its inferred type to `value_type`.
@@ -91,6 +134,19 @@ impl TypeEnvironment {
         let var_name = normalize_var_name(name.into());
 
         if let Some(existing) = self.vars.get_mut(&var_name) {
+            if existing.is_const {
+                return Err(TypeError::new(
+                    TypeErrorKind::ContractViolation {
+                        rule: "Rule 6: Local #const".to_string(),
+                        message: format!("Cannot reassign `#const` variable '{}'", var_name),
+                    },
+                    span,
+                )
+                .with_secondary_label(
+                    existing.span,
+                    format!("`#const` variable '{}' declared here", var_name),
+                ));
+            }
             if let Some(ref locked) = existing.locked_type {
                 if !value_type.is_assignable_to(locked, hierarchy) {
                     return Err(TypeError::new(
@@ -117,10 +173,17 @@ impl TypeEnvironment {
                 name: var_name,
                 inferred_type: value_type.clone(),
                 locked_type: None,
+                is_const: false,
                 span,
             },
         );
         Ok(value_type)
+    }
+
+    /// Returns `true` if `name` is declared as `#const` in this scope.
+    pub fn is_const(&self, name: &str) -> bool {
+        let key = normalize_var_name(name.to_string());
+        self.vars.get(&key).map_or(false, |b| b.is_const)
     }
 
     /// Look up the current type of a variable in the scope.

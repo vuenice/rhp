@@ -740,5 +740,139 @@ return pick_char("ALPHA");
     assert_eq!(suggested.max_len, Some(2));
 }
 
+#[test]
+fn test_const_contract_valid_and_array_inner_mutation() {
+    let code = r#"<?php
+#const $limit: u16
+$limit: int = 100;
+
+#const $items: list<int>
+$items: array = [1, 2, 3];
+$items[0] = 99;
+$items[] = 4;
+return $items[0] + $items[3] + $limit;
+"#;
+
+    let typed = parse_and_check(code).expect("valid #const and inner array mutation should pass");
+    let json = typed.program.contracts_to_json();
+    assert!(json.contains("\"kind\":\"const\""));
+
+    let module = IrLowerer::new(Some(&typed.type_info))
+        .with_contract_guards(true)
+        .lower_program(&typed.program)
+        .unwrap();
+    let mut vm = VM::new(module, false);
+    let res = vm.run().unwrap();
+    assert_eq!(res, rhp::vm::value::PhpValue::Int(203));
+}
+
+#[test]
+fn test_const_contract_rejects_reassignment_and_mutation_of_binding() {
+    let cases = [
+        // Direct reassignment
+        r#"<?php
+#const $x: int
+$x: int = 10;
+$x = 20;
+"#,
+        // Compound assignment
+        r#"<?php
+#const $x: int
+$x: int = 10;
+$x += 5;
+"#,
+        // Postfix increment
+        r#"<?php
+#const $x: int
+$x: int = 10;
+$x++;
+"#,
+        // Redeclaration
+        r#"<?php
+#const $x: int
+$x: int = 10;
+$x: int = 20;
+"#,
+        // Destructuring reassignment
+        r#"<?php
+#const $x: int
+$x: int = 10;
+[$x] = [20];
+"#,
+        // Unset
+        r#"<?php
+#const $x: int
+$x: int = 10;
+unset($x);
+"#,
+        // Array variable reassignment (binding itself cannot change)
+        r#"<?php
+#const $arr: list<int>
+$arr: array = [1, 2];
+$arr = [3, 4];
+"#,
+    ];
+
+    for (idx, code) in cases.iter().enumerate() {
+        let err = match parse_and_check(code) {
+            Err(e) => e,
+            Ok(_) => panic!("case {} unexpectedly succeeded", idx),
+        };
+        let msg = format!("{}", err);
+        assert!(
+            msg.contains("Rule 6: Local #const"),
+            "case {} unexpected error: {}",
+            idx,
+            msg
+        );
+    }
+}
+
+#[test]
+fn test_const_contract_validation_and_formatter() {
+    // Uninitialized #const
+    let uninit = r#"<?php
+#const $x: int
+$x: int;
+"#;
+    let err = parse_and_check(uninit).unwrap_err();
+    assert!(format!("{}", err).contains("must be initialized"));
+
+    // Name mismatch
+    let mismatch = r#"<?php
+#const $other: u8
+$x: int = 10;
+"#;
+    let err2 = parse_and_check(mismatch).unwrap_err();
+    assert!(format!("{}", err2).contains("Rule 6: Local #const"));
+
+    // Out-of-range sized scalar
+    let out_of_range = r#"<?php
+#const $x: u8
+$x: int = 300;
+"#;
+    let err3 = parse_and_check(out_of_range).unwrap_err();
+    assert!(format!("{}", err3).contains("out of range"));
+
+    // Detached #const (blank line)
+    let detached = r#"<?php
+#const $x: int
+
+$x: int = 10;
+"#;
+    assert!(parse(detached).is_err());
+
+    // Formatter canonicalization
+    let unformatted = r#"<?php
+function f(): void {
+    #const   $limit :  u16
+    $limit: int = 10;
+}
+"#;
+    let formatted = format_source(unformatted);
+    assert!(formatted.contains("    #const $limit: u16\n"));
+}
+
+
 
 

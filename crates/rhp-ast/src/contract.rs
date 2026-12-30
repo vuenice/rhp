@@ -312,6 +312,10 @@ pub enum ContractDirectiveKind<'s> {
         var: Variable<'s>,
         ty: ContractType<'s>,
     },
+    Const {
+        var: Variable<'s>,
+        ty: ContractType<'s>,
+    },
     Prop {
         name: Ident<'s>,
         ty: ContractType<'s>,
@@ -329,6 +333,7 @@ impl<'s> fmt::Display for ContractDirective<'s> {
             ContractDirectiveKind::Returns { ty } => write!(f, "#returns {}", ty),
             ContractDirectiveKind::Throws { target } => write!(f, "#throws {}", target),
             ContractDirectiveKind::Var { var, ty } => write!(f, "#var {}: {}", var.name, ty),
+            ContractDirectiveKind::Const { var, ty } => write!(f, "#const {}: {}", var.name, ty),
             ContractDirectiveKind::Prop { name, ty } => write!(f, "#prop {}: {}", name.name, ty),
             ContractDirectiveKind::Pure => write!(f, "#pure"),
             ContractDirectiveKind::Effects { effects } => {
@@ -387,6 +392,25 @@ impl<'s> Contract<'s> {
                 _ => None,
             })
             .collect()
+    }
+
+    pub fn consts(&self) -> Vec<(&Variable<'s>, &ContractType<'s>, Span)> {
+        self.directives
+            .iter()
+            .filter_map(|d| match &d.kind {
+                ContractDirectiveKind::Const { var, ty } => Some((var, ty, d.span)),
+                _ => None,
+            })
+            .collect()
+    }
+
+    /// Returns `(var, ty, is_const, span)` if this contract has a `#var` or `#const` directive.
+    pub fn local_var_directive(&self) -> Option<(&Variable<'s>, &ContractType<'s>, bool, Span)> {
+        self.directives.iter().find_map(|d| match &d.kind {
+            ContractDirectiveKind::Var { var, ty } => Some((var, ty, false, d.span)),
+            ContractDirectiveKind::Const { var, ty } => Some((var, ty, true, d.span)),
+            _ => None,
+        })
     }
 
     pub fn props(&self) -> Vec<(&Ident<'s>, &ContractType<'s>, Span)> {
@@ -474,6 +498,12 @@ impl<'s> ContractDirective<'s> {
             }),
             ContractDirectiveKind::Var { var, ty } => serde_json::json!({
                 "kind": "var",
+                "var": var.name,
+                "type": ty.to_string(),
+                "span": span_obj,
+            }),
+            ContractDirectiveKind::Const { var, ty } => serde_json::json!({
+                "kind": "const",
                 "var": var.name,
                 "type": ty.to_string(),
                 "span": span_obj,
