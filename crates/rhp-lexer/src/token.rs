@@ -58,7 +58,7 @@ fn err_invalid_variable<'s>(_lex: &mut Lexer<'s, Token<'s>>) -> Result<(), LexEr
 fn err_unknown_contract_directive<'s>(lex: &mut Lexer<'s, Token<'s>>) -> Result<(), LexError> {
     let slice = lex.slice();
     Err(LexError::UnknownContractDirective(format!(
-        "Unknown contract directive '{}'. Valid `#` directives are `#param`, `#returns`, `#throws`, `#var`, or `#[...]` attributes (`#` is not a comment in RHP; use `//` for comments).",
+        "Unknown contract directive '{}'. Valid `#` directives are `#param`, `#returns`, `#throws`, `#var`, `#const`, or `#[...]` attributes (`#` is not a comment in RHP; use `//` for comments).",
         slice
     )))
 }
@@ -662,6 +662,9 @@ pub enum Token<'s> {
     #[token("#var")]
     ContractVar,
 
+    #[token("#const")]
+    ContractConst,
+
     #[token("#prop")]
     ContractProp,
 
@@ -912,6 +915,7 @@ impl<'s> Token<'s> {
             Token::ContractReturns => "#returns",
             Token::ContractThrows => "#throws",
             Token::ContractVar => "#var",
+            Token::ContractConst => "#const",
             Token::ContractProp => "#prop",
             Token::ContractPure => "#pure",
             Token::ContractEffects => "#effects",

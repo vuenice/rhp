@@ -733,17 +733,15 @@ impl<'a> IrLowerer<'a> {
                 }
 
                 if let Some(c) = contract {
-                    if let Some(dir) = c.directives.first() {
-                        if let crate::ast::contract::ContractDirectiveKind::Var { ty, .. } = &dir.kind {
-                            let c_ty_info = crate::type_system::contracts::ContractTypeInfo::from_ast(
-                                ty,
-                                &|name| self.resolve_class_name(name, b.enclosing_class.as_deref()),
-                            );
-                            b.var_contracts.insert(normalize_var_name(var.name), c_ty_info.clone());
-                            if self.emit_contract_guards {
-                                let contract_const = b.intern_contract(c_ty_info);
-                                b.emit(OpCode::AssertContract { reg, contract_const }, dir.span);
-                            }
+                    if let Some((_, ty, _, dir_span)) = c.local_var_directive() {
+                        let c_ty_info = crate::type_system::contracts::ContractTypeInfo::from_ast(
+                            ty,
+                            &|name| self.resolve_class_name(name, b.enclosing_class.as_deref()),
+                        );
+                        b.var_contracts.insert(normalize_var_name(var.name), c_ty_info.clone());
+                        if self.emit_contract_guards {
+                            let contract_const = b.intern_contract(c_ty_info);
+                            b.emit(OpCode::AssertContract { reg, contract_const }, dir_span);
                         }
                     }
                 }

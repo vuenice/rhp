@@ -3194,103 +3194,131 @@ impl TypeChecker {
                     None
                 };
 
+                let mut is_const_decl = false;
                 if let Some(c) = contract {
-                    use crate::ast::contract::ContractDirectiveKind;
                     use crate::type_system::contracts::{
                         is_contract_type_refinement, sized_int_bounds, ContractAtomInfo,
                         ContractTypeInfo,
                     };
-                    if let Some(dir) = c.directives.first() {
-                        if let ContractDirectiveKind::Var { var: c_var, ty: c_ty } = &dir.kind {
-                            let c_bare = c_var.bare_name();
-                            let v_bare = var.bare_name();
-                            if c_bare != v_bare {
-                                return Err(TypeError::new(
-                                    TypeErrorKind::ContractViolation {
-                                        rule: "Rule 5: Local #var".to_string(),
-                                        message: format!(
-                                            "`#var` variable '${}' does not match declared variable '${}'",
-                                            c_bare, v_bare
-                                        ),
-                                    },
-                                    dir.span,
-                                )
-                                .with_secondary_label(var.span, "Target variable declared here"));
-                            }
-                            let c_ty_info = ContractTypeInfo::from_ast(c_ty, &|name| {
-                                self.resolve_class_name(name, current_class)
-                            });
-                            let base_ty = declared_ty.as_ref().unwrap_or(&RhpType::Mixed);
-                            if !is_contract_type_refinement(&c_ty_info, base_ty, &self.result.hierarchy) {
-                                return Err(TypeError::new(
-                                    TypeErrorKind::ContractViolation {
-                                        rule: "Rule 1: Refinement".to_string(),
-                                        message: format!(
-                                            "`#var ${}` contract type '{}' is not a refinement of declared type '{}'",
-                                            v_bare, c_ty_info, base_ty
-                                        ),
-                                    },
-                                    dir.span,
-                                )
-                                .with_secondary_label(stmt.span, "Target variable declared here"));
-                            }
-                            if c_ty_info.members.len() == 1 {
-                                match c_ty_info.members[0] {
-                                    ContractAtomInfo::SizedScalar(s) => {
-                                        if let Some(init_expr) = init {
-                                            if let Some((min, max)) = sized_int_bounds(s) {
-                                                if let Some(val) = extract_const_int(init_expr) {
-                                                    if val < min || val > max {
-                                                        return Err(TypeError::new(
-                                                            TypeErrorKind::ContractViolation {
-                                                                rule: "Rule 5: Local #var".to_string(),
-                                                                message: format!(
-                                                                    "Initial value {} for '${}' is out of range for `{}` ({}..={})",
-                                                                    val, v_bare, s, min, max
-                                                                ),
-                                                            },
-                                                            init_expr.span,
-                                                        )
-                                                        .with_secondary_label(dir.span, format!("`#var` contract `{}` declared here", s)));
-                                                    }
+                    if let Some((c_var, c_ty, is_const, dir_span)) = c.local_var_directive() {
+                        is_const_decl = is_const;
+                        let directive_name = if is_const { "#const" } else { "#var" };
+                        let rule_name = if is_const {
+                            "Rule 6: Local #const"
+                        } else {
+                            "Rule 5: Local #var"
+                        };
+                        let c_bare = c_var.bare_name();
+                        let v_bare = var.bare_name();
+                        if c_bare != v_bare {
+                            return Err(TypeError::new(
+                                TypeErrorKind::ContractViolation {
+                                    rule: rule_name.to_string(),
+                                    message: format!(
+                                        "`{}` variable '${}' does not match declared variable '${}'",
+                                        directive_name, c_bare, v_bare
+                                    ),
+                                },
+                                dir_span,
+                            )
+                            .with_secondary_label(var.span, "Target variable declared here"));
+                        }
+                        if is_const && init.is_none() {
+                            return Err(TypeError::new(
+                                TypeErrorKind::ContractViolation {
+                                    rule: rule_name.to_string(),
+                                    message: format!(
+                                        "`#const` variable '${}' must be initialized at declaration",
+                                        v_bare
+                                    ),
+                                },
+                                stmt.span,
+                            )
+                            .with_secondary_label(dir_span, "`#const` contract declared here"));
+                        }
+                        let c_ty_info = ContractTypeInfo::from_ast(c_ty, &|name| {
+                            self.resolve_class_name(name, current_class)
+                        });
+                        let base_ty = declared_ty.as_ref().unwrap_or(&RhpType::Mixed);
+                        if !is_contract_type_refinement(&c_ty_info, base_ty, &self.result.hierarchy) {
+                            return Err(TypeError::new(
+                                TypeErrorKind::ContractViolation {
+                                    rule: "Rule 1: Refinement".to_string(),
+                                    message: format!(
+                                        "`{} ${}` contract type '{}' is not a refinement of declared type '{}'",
+                                        directive_name, v_bare, c_ty_info, base_ty
+                                    ),
+                                },
+                                dir_span,
+                            )
+                            .with_secondary_label(stmt.span, "Target variable declared here"));
+                        }
+                        if c_ty_info.members.len() == 1 {
+                            match c_ty_info.members[0] {
+                                ContractAtomInfo::SizedScalar(s) => {
+                                    if let Some(init_expr) = init {
+                                        if let Some((min, max)) = sized_int_bounds(s) {
+                                            if let Some(val) = extract_const_int(init_expr) {
+                                                if val < min || val > max {
+                                                    return Err(TypeError::new(
+                                                        TypeErrorKind::ContractViolation {
+                                                            rule: rule_name.to_string(),
+                                                            message: format!(
+                                                                "Initial value {} for '${}' is out of range for `{}` ({}..={})",
+                                                                val, v_bare, s, min, max
+                                                            ),
+                                                        },
+                                                        init_expr.span,
+                                                    )
+                                                    .with_secondary_label(dir_span, format!("`{}` contract `{}` declared here", directive_name, s)));
                                                 }
                                             }
                                         }
                                     }
-                                    ContractAtomInfo::String(Some(spec)) => {
-                                        if let Some(init_expr) = init {
-                                            if let Some((actual_spec, is_lit)) = infer_string_spec_from_expr(
-                                                init_expr,
-                                                env,
-                                                &self.result.functions,
-                                            ) {
-                                                check_string_spec_compatibility(
-                                                    actual_spec,
-                                                    is_lit,
-                                                    spec,
-                                                    init_expr.span,
-                                                    "Rule 5: Local #var",
-                                                    &format!("Initial value for `#var ${}`", v_bare),
-                                                )?;
-                                            }
-                                        }
-                                        env.set_string_spec(v_bare, spec);
-                                    }
-                                    _ => {}
                                 }
+                                ContractAtomInfo::String(Some(spec)) => {
+                                    if let Some(init_expr) = init {
+                                        if let Some((actual_spec, is_lit)) = infer_string_spec_from_expr(
+                                            init_expr,
+                                            env,
+                                            &self.result.functions,
+                                        ) {
+                                            check_string_spec_compatibility(
+                                                actual_spec,
+                                                is_lit,
+                                                spec,
+                                                init_expr.span,
+                                                rule_name,
+                                                &format!("Initial value for `{} ${}`", directive_name, v_bare),
+                                            )?;
+                                        }
+                                    }
+                                    env.set_string_spec(v_bare, spec);
+                                }
+                                _ => {}
                             }
                         }
                     }
                 }
 
                 if let Some(declared_ty) = declared_ty {
-                    env.declare_typed(
-                        var.name,
-                        declared_ty,
-                        init_ty.as_ref(),
-                        stmt.span,
-                        Some(&self.result.hierarchy),
-                    )?;
+                    if is_const_decl {
+                        env.declare_const(
+                            var.name,
+                            declared_ty,
+                            init_ty.as_ref(),
+                            stmt.span,
+                            Some(&self.result.hierarchy),
+                        )?;
+                    } else {
+                        env.declare_typed(
+                            var.name,
+                            declared_ty,
+                            init_ty.as_ref(),
+                            stmt.span,
+                            Some(&self.result.hierarchy),
+                        )?;
+                    }
                 } else if let Some(inferred) = init_ty {
                     env.assign_inferred(
                         var.name,
@@ -3768,6 +3796,15 @@ impl TypeChecker {
                 for expr in exprs {
                     match &expr.kind {
                         ExprKind::Variable(var) => {
+                            if env.is_const(var.name) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::ContractViolation {
+                                        rule: "Rule 6: Local #const".to_string(),
+                                        message: format!("Cannot unset `#const` variable '{}'", var.name),
+                                    },
+                                    expr.span,
+                                ));
+                            }
                             let var_ty = env.get_type(var.name).unwrap_or(RhpType::Dynamic);
                             if var_ty.is_object_type() {
                                 return Err(TypeError::new(
@@ -4402,6 +4439,17 @@ impl TypeChecker {
                         }
                     }
                     UnaryOp::PreInc | UnaryOp::PostInc | UnaryOp::PreDec | UnaryOp::PostDec => {
+                        if let ExprKind::Variable(var) = &inner.kind {
+                            if env.is_const(var.name) {
+                                return Err(TypeError::new(
+                                    TypeErrorKind::ContractViolation {
+                                        rule: "Rule 6: Local #const".to_string(),
+                                        message: format!("Cannot reassign `#const` variable '{}'", var.name),
+                                    },
+                                    expr.span,
+                                ));
+                            }
+                        }
                         if matches!(
                             operand_ty,
                             RhpType::Bool | RhpType::Array(_) | RhpType::Collection(_)

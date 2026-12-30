@@ -14,6 +14,7 @@ pub fn is_contract_token(tok: &Token<'_>) -> bool {
             | Token::ContractReturns
             | Token::ContractThrows
             | Token::ContractVar
+            | Token::ContractConst
             | Token::ContractProp
             | Token::ContractPure
             | Token::ContractEffects
@@ -31,6 +32,7 @@ impl<'s> CombinatorStream<'s> {
         let mut directives: Vec<ContractDirective<'s>> = Vec::new();
         let mut seen_returns = false;
         let mut seen_var = false;
+        let mut seen_const = false;
         let mut seen_prop = false;
         let mut seen_pure = false;
         let mut seen_effects = false;
@@ -103,23 +105,46 @@ impl<'s> CombinatorStream<'s> {
                     }
                     seen_var = true;
                 }
+                ContractDirectiveKind::Const { .. } => {
+                    if seen_const {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Duplicate `#const` directive in contract; at most one `#const` is allowed.".to_string(),
+                            },
+                            dir.span,
+                        ));
+                    }
+                    seen_const = true;
+                }
                 ContractDirectiveKind::Prop { .. } => {
                     seen_prop = true;
                 }
             }
 
-            if seen_var && seen_fn_directive {
+            if seen_var && seen_const {
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "Cannot mix `#var` with `#param`, `#returns`, `#throws`, `#pure`, or `#effects` in the same contract.".to_string(),
+                        message: "Cannot mix `#const` and `#var` in the same contract.".to_string(),
                     },
                     dir.span,
                 ));
             }
-            if seen_prop && (seen_var || seen_fn_directive) {
+            if (seen_var || seen_const) && seen_fn_directive {
+                let name = if seen_const { "#const" } else { "#var" };
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "Cannot mix `#prop` with `#var`, `#param`, `#returns`, `#throws`, `#pure`, or `#effects` in the same contract.".to_string(),
+                        message: format!(
+                            "Cannot mix `{}` with `#param`, `#returns`, `#throws`, `#pure`, or `#effects` in the same contract.",
+                            name
+                        ),
+                    },
+                    dir.span,
+                ));
+            }
+            if seen_prop && (seen_var || seen_const || seen_fn_directive) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Cannot mix `#prop` with `#var`, `#const`, `#param`, `#returns`, `#throws`, `#pure`, or `#effects` in the same contract.".to_string(),
                     },
                     dir.span,
                 ));
@@ -235,14 +260,20 @@ impl<'s> CombinatorStream<'s> {
                 let end = ty.span;
                 (ContractDirectiveKind::Param { var, ty }, end)
             }
-            Token::ContractVar => {
+            Token::ContractVar | Token::ContractConst => {
+                let is_const = matches!(kw_tok.token, Token::ContractConst);
                 self.ensure_same_line(dir_line)?;
                 let var = self.expect_variable()?;
                 self.ensure_same_line(dir_line)?;
                 self.expect(Token::Colon)?;
                 let ty = self.parse_contract_type(dir_line)?;
                 let end = ty.span;
-                (ContractDirectiveKind::Var { var, ty }, end)
+                let kind = if is_const {
+                    ContractDirectiveKind::Const { var, ty }
+                } else {
+                    ContractDirectiveKind::Var { var, ty }
+                };
+                (kind, end)
             }
             Token::ContractProp => {
                 self.ensure_same_line(dir_line)?;

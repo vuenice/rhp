@@ -234,7 +234,9 @@ impl ContractInfo {
                         effects_list.push((eff.name.to_ascii_lowercase(), eff.span));
                     }
                 }
-                ContractDirectiveKind::Var { .. } | ContractDirectiveKind::Prop { .. } => {}
+                ContractDirectiveKind::Var { .. }
+                | ContractDirectiveKind::Const { .. }
+                | ContractDirectiveKind::Prop { .. } => {}
             }
         }
 
