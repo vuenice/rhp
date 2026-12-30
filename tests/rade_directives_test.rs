@@ -600,7 +600,7 @@ fn test_compiler_struct_and_compile_tokens() {
     let result = compiler.compile_tokens(&tokens).unwrap();
     assert_eq!(result, "if ($is_admin) {Hello Admin}");
 
-    // Direct compile_directive function test
+    // Direct compile_directive fun test
     let mut stack = DirectiveStack::new();
     let if_compiled = compile_directive("if", Some("$x > 0"), 1, 1, &mut stack).unwrap();
     assert_eq!(if_compiled, "if ($x > 0) {");

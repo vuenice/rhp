@@ -18,20 +18,20 @@ fn test_exit_executes_shutdown_functions_and_destructors() {
         class ResourceCleaner {
             public $name: string;
 
-            public function __construct($name: string) {
+            public fun __construct($name: string) {
                 $this->name = $name;
             }
 
-            public function __destruct() {
+            public fun __destruct() {
                 print("destruct:" + $this->name + ";");
             }
         }
 
-        register_shutdown_function(function() {
+        register_shutdown_function(fn() {
             print("shutdown_fn_1;");
         });
 
-        register_shutdown_function(function() {
+        register_shutdown_function(fn() {
             print("shutdown_fn_2;");
         });
 
@@ -68,12 +68,12 @@ fn test_exit_is_uncatchable_by_try_catch() {
 
     let src = r#"
         class Guard {
-            public function __destruct() {
+            public fun __destruct() {
                 print("guard_destructed;");
             }
         }
 
-        register_shutdown_function(function() {
+        register_shutdown_function(fn() {
             print("shutdown_called;");
         });
 
@@ -117,12 +117,12 @@ fn test_die_switched_functionality_hard_exits_without_shutdown_or_destructors() 
 
     let src = r#"
         class ShouldNotDestruct {
-            public function __destruct() {
+            public fun __destruct() {
                 print("SHOULD_NOT_DESTRUCT;");
             }
         }
 
-        register_shutdown_function(function() {
+        register_shutdown_function(fn() {
             print("SHOULD_NOT_RUN_SHUTDOWN;");
         });
 
@@ -158,7 +158,7 @@ fn test_exit_with_string_message_and_numeric_code() {
     });
 
     let src = r#"
-        register_shutdown_function(function() {
+        register_shutdown_function(fn() {
             print("after_exit_string;");
         });
 
@@ -182,15 +182,15 @@ fn test_normal_completion_also_runs_shutdown_and_destructors() {
     let src = r#"
         class AutoClean {
             public $id: string;
-            public function __construct($id: string) {
+            public fun __construct($id: string) {
                 $this->id = $id;
             }
-            public function __destruct() {
+            public fun __destruct() {
                 print("clean:" + $this->id + ";");
             }
         }
 
-        register_shutdown_function(function($msg) {
+        register_shutdown_function(fn($msg) {
             print("shutdown:" + $msg + ";");
         }, "custom_arg");
 
@@ -215,12 +215,12 @@ fn test_dd_dumps_then_halts_without_shutdown() {
 
     let src = r#"
         class Guard {
-            public function __destruct() {
+            public fun __destruct() {
                 print("destruct;");
             }
         }
 
-        register_shutdown_function(function() {
+        register_shutdown_function(fn() {
             print("shutdown;");
         });
 

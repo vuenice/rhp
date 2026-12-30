@@ -151,7 +151,7 @@ fn test_legacy_php_functions_lowering_and_execution() {
         $valStr = "99.9";
         $valArr = [1, 2];
 
-        // Legacy function calls
+        // Legacy fun calls
         $t_null = is_null($valNull);
         $f_null = is_null($valInt);
 

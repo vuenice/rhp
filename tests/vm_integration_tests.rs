@@ -88,14 +88,14 @@ fn test_arithmetic_bitwise_unary_and_short_circuit_execution() {
 #[test]
 fn test_functions_recursion_default_and_skipped_arguments_and_type_contracts() {
     let source = r#"
-        function fib($n: int): int {
+        fun fib($n: int): int {
             if ($n <= 1) {
                 return $n;
             }
             return fib($n - 1) + fib($n - 2);
         }
 
-        function calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05, $discount: float = 0.0): float {
+        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05, $discount: float = 0.0): float {
             $subtotal = $quantity * $price;
             $tax = $subtotal * $taxRate;
             $total: float = $subtotal + $tax - $discount;
@@ -119,7 +119,7 @@ fn test_functions_recursion_default_and_skipped_arguments_and_type_contracts() {
     );
 
     let named_source = r#"
-        function calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05): float {
+        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05): float {
             return $quantity * $price;
         }
         $res = calculateTotal('price' => 50.0, 'quantity' => 2);
@@ -128,7 +128,7 @@ fn test_functions_recursion_default_and_skipped_arguments_and_type_contracts() {
     assert_eq!(named_vm.get_main_variable("$res"), Some(&PhpValue::Float(100.0)));
 
     let colon_source = r#"
-        function calculateTotal($quantity: int, $price: float): float {
+        fun calculateTotal($quantity: int, $price: float): float {
             return $quantity * $price;
         }
         $res = calculateTotal(price: 50.0, quantity: 2);
@@ -139,10 +139,10 @@ fn test_functions_recursion_default_and_skipped_arguments_and_type_contracts() {
 #[test]
 fn test_runtime_boundary_type_contract_enforcement_and_stack_trace() {
     // Bypass static type-checker using `lower_program(..., None)` so a dynamic runtime type mismatch hits `OpCode::AssertType`
-    let source = r#"function requireInt($x: int): int {
+    let source = r#"fun requireInt($x: int): int {
     return $x + 1;
 }
-function caller($val: mixed): int {
+fun caller($val: mixed): int {
     return requireInt($val);
 }
 $boom = caller('not-an-int');
@@ -282,11 +282,11 @@ fn test_classes_inheritance_constructor_promotion_readonly_enums_and_try_catch()
         }
 
         interface Payable {
-            public function total(): float;
+            public fun total(): float;
         }
 
         class BaseEntity {
-            public function describe(): string {
+            public fun describe(): string {
                 return 'entity';
             }
         }
@@ -294,12 +294,12 @@ fn test_classes_inheritance_constructor_promotion_readonly_enums_and_try_catch()
         class Order extends BaseEntity implements Payable {
             public const CURRENCY = 'USD';
 
-            public function __construct(
+            public fun __construct(
                 public readonly $id: int,
                 private $amount: float
             ) {}
 
-            public function total(): float {
+            public fun total(): float {
                 return $this->amount;
             }
         }
@@ -344,7 +344,7 @@ fn test_readonly_property_mutation_outside_constructor_fails_at_runtime() {
     // Lower without static checker so runtime readonly enforcement in `OpCode::SetProp` is tested directly
     let source = r#"
         class Account {
-            public function __construct(public readonly $id: int) {}
+            public fun __construct(public readonly $id: int) {}
         }
         $acc = new Account(1);
         $acc->id = 2;
@@ -589,9 +589,9 @@ fn test_dynamic_value_enum_and_copy_on_write_semantics() {
     assert_eq!(orig, &expected_orig);
     assert_eq!(copied, &expected_copied);
 
-    // 4. VM runtime: Array Copy-on-Write across function calls
+    // 4. VM runtime: Array Copy-on-Write across fun calls
     let source_func_cow = r#"
-        function mutateList($items: array): array {
+        fun mutateList($items: array): array {
             $items[0] = 777;
             $items[] = 888;
             return $items;
@@ -634,7 +634,7 @@ fn test_dynamic_value_enum_and_copy_on_write_semantics() {
 
     // 4c. VM runtime: Explicit pass-by-reference mutates caller variable in-place
     let source_by_ref = r#"
-        function mutateByRef(&$items: array): void {
+        fun mutateByRef(&$items: array): void {
             $items[0] = 555;
             $items[] = 666;
         }
@@ -729,7 +729,7 @@ fn test_vm_runtime_type_casting_and_collection_boundary_contracts() {
 
     // 2. Runtime Collection & Scalar Boundary Contracts: List $arr, Dict $arr, int $id, string $title
     let source_contracts = r#"
-        function formatEntry($id: int, $title: string, $items: List, $config: Dict): List {
+        fun formatEntry($id: int, $title: string, $items: List, $config: Dict): List {
             return $items;
         }
 

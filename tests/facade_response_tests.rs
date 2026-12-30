@@ -151,7 +151,7 @@ fn test_response_worker_execution_returns_custom_status_and_headers() {
 
     let parent_code = r#"
         class OrderController {
-            public static function store(): object {
+            public static fun store(): object {
                 return Response::json(['order_id' => 999], 201)
                     ->header('X-Inertia', 'true')
                     ->header('Location', '/orders/999');
@@ -187,7 +187,7 @@ fn test_response_worker_execution_with_redirect_302() {
 
     let parent_code = r#"
         class AuthController {
-            public static function logout(): object {
+            public static fun logout(): object {
                 return Response::redirect('/login', 302)
                     ->header('X-Logged-Out', '1');
             }
@@ -287,7 +287,7 @@ fn test_response_macro_custom_inertia() {
     clear_request_context();
 
     let script = r#"
-        Response::macro('inertia', function ($component, $props = []) {
+        Response::macro('inertia', fn($component, $props = []) {
             return Response::json([
                 'component' => $component,
                 'props' => $props,

@@ -179,9 +179,9 @@ fn test_constructors_str_utf8_and_str_bytes() {
 
 #[test]
 fn test_type_hints_string_and_bytes() {
-    // 1. function foo($s: string) accepts Utf8
+    // 1. fun foo($s: string) accepts Utf8
     let code_ok = r#"
-        function takeString($s: string): string {
+        fun takeString($s: string): string {
             return $s;
         }
         return takeString("hello");
@@ -189,9 +189,9 @@ fn test_type_hints_string_and_bytes() {
     let res = run_source(code_ok).expect("takeString with Utf8 should succeed");
     assert_eq!(res.to_php_string(), "hello");
 
-    // 2. function foo($s: string) rejects Bytes
+    // 2. fun foo($s: string) rejects Bytes
     let code_reject_bytes = r#"
-        function takeString($s: string): string {
+        fun takeString($s: string): string {
             return $s;
         }
         return takeString(byte("hello"));
@@ -204,9 +204,9 @@ fn test_type_hints_string_and_bytes() {
         err_str
     );
 
-    // 3. function bar($b: bytes) accepts Bytes
+    // 3. fun bar($b: bytes) accepts Bytes
     let code_bytes_ok = r#"
-        function takeBytes($b: bytes): int {
+        fun takeBytes($b: bytes): int {
             return $b->len();
         }
         return takeBytes(byte("foobar"));
@@ -214,9 +214,9 @@ fn test_type_hints_string_and_bytes() {
     let res_b = run_source(code_bytes_ok).expect("takeBytes with Bytes should succeed");
     assert_eq!(res_b, PhpValue::Int(6));
 
-    // 4. function bar($b: bytes) rejects string variable
+    // 4. fun bar($b: bytes) rejects string variable
     let code_reject_string = r#"
-        function takeBytes($b: bytes): int {
+        fun takeBytes($b: bytes): int {
             return $b->len();
         }
         $s: string = "foobar";
@@ -548,7 +548,7 @@ fn test_contextual_target_typing_bytes_and_string() {
 
     // 4. Function parameter with b-prefixed literal
     let code_fn_param = r#"
-        function sendPayload($data: byte): int {
+        fun sendPayload($data: byte): int {
             return $data->len();
         }
         return sendPayload(byte("PING \x00\x01\r\n"));

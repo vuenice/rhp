@@ -187,6 +187,9 @@ pub enum Token<'s> {
     #[token("fn")]
     Fn,
 
+    #[token("fun")]
+    Fun,
+
     #[token("function")]
     Function,
 
@@ -662,6 +665,9 @@ pub enum Token<'s> {
     #[token("#var")]
     ContractVar,
 
+    #[token("#let")]
+    ContractLet,
+
     #[token("#const")]
     ContractConst,
 
@@ -784,6 +790,7 @@ impl<'s> Token<'s> {
             Token::BacktickString(s) => s,
             Token::BacktickBytes(s) => s,
             Token::Fn => "fn",
+            Token::Fun => "fun",
             Token::Function => "function",
             Token::If => "if",
             Token::Else => "else",
@@ -915,6 +922,7 @@ impl<'s> Token<'s> {
             Token::ContractReturns => "#returns",
             Token::ContractThrows => "#throws",
             Token::ContractVar => "#var",
+            Token::ContractLet => "#let",
             Token::ContractConst => "#const",
             Token::ContractProp => "#prop",
             Token::ContractPure => "#pure",
@@ -965,6 +973,7 @@ impl<'s> Token<'s> {
         matches!(
             self,
             Token::Fn
+                | Token::Fun
                 | Token::Function
                 | Token::If
                 | Token::Else

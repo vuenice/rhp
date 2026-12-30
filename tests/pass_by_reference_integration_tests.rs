@@ -5,7 +5,7 @@ use rhp::{
 #[test]
 fn test_pass_by_reference_basic_scalar_mutation() {
     let source = r#"
-        function addTen(&$val: int): void {
+        fun addTen(&$val: int): void {
             $val = $val + 10;
         }
 
@@ -20,7 +20,7 @@ fn test_pass_by_reference_basic_scalar_mutation() {
 #[test]
 fn test_pass_by_reference_swap_multiple_arguments() {
     let source = r#"
-        function swap(&$a: int, &$b: int): void {
+        fun swap(&$a: int, &$b: int): void {
             $temp = $a;
             $a = $b;
             $b = $temp;
@@ -39,11 +39,11 @@ fn test_pass_by_reference_swap_multiple_arguments() {
 #[test]
 fn test_pass_by_reference_nested_call_frames() {
     let source = r#"
-        function doubleVal(&$x: int): void {
+        fun doubleVal(&$x: int): void {
             $x = $x * 2;
         }
 
-        function calculate(&$val: int): void {
+        fun calculate(&$val: int): void {
             doubleVal(&$val);
             $val = $val + 5;
         }
@@ -60,7 +60,7 @@ fn test_pass_by_reference_nested_call_frames() {
 #[test]
 fn test_pass_by_reference_array_mutation() {
     let source = r#"
-        function appendNumber(&$arr: array, $num: int): void {
+        fun appendNumber(&$arr: array, $num: int): void {
             $arr[] = $num;
         }
 
@@ -83,7 +83,7 @@ fn test_pass_by_reference_array_mutation() {
 fn test_pass_by_reference_class_method() {
     let source = r#"
         class Modifier {
-            public function increment(&$target: int, $step: int = 1): void {
+            public fun increment(&$target: int, $step: int = 1): void {
                 $target = $target + $step;
             }
         }
@@ -101,7 +101,7 @@ fn test_pass_by_reference_class_method() {
 fn test_pass_by_reference_static_method() {
     let source = r#"
         class MathHelper {
-            public static function triple(&$num: int): void {
+            public static fun triple(&$num: int): void {
                 $num = $num * 3;
             }
         }
@@ -117,7 +117,7 @@ fn test_pass_by_reference_static_method() {
 #[test]
 fn test_pass_by_reference_named_arguments() {
     let source = r#"
-        function applyBonus($bonus: int, &$score: int): void {
+        fun applyBonus($bonus: int, &$score: int): void {
             $score = $score + $bonus;
         }
 
@@ -132,7 +132,7 @@ fn test_pass_by_reference_named_arguments() {
 #[test]
 fn test_pass_by_reference_rejection_missing_ampersand_at_call_site() {
     let source = r#"
-        function modify(&$num: int): void {
+        fun modify(&$num: int): void {
             $num = $num + 1;
         }
 
@@ -162,7 +162,7 @@ fn test_pass_by_reference_rejection_missing_ampersand_at_call_site() {
 #[test]
 fn test_pass_by_reference_rejection_unexpected_ampersand_at_call_site() {
     let source = r#"
-        function display($num: int): void {}
+        fun display($num: int): void {}
 
         $x = 10;
         display(&$x);
@@ -189,7 +189,7 @@ fn test_pass_by_reference_rejection_unexpected_ampersand_at_call_site() {
 #[test]
 fn test_pass_by_reference_rejection_literal_argument() {
     let source = r#"
-        function update(&$num: int): void {
+        fun update(&$num: int): void {
             $num = $num + 1;
         }
 

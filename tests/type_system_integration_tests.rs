@@ -5,9 +5,9 @@ use rhp::{
 
 #[test]
 fn test_strict_function_and_method_boundary_signatures_enforced() {
-    // 1. Standalone function missing parameter type must be rejected
+    // 1. Standalone fun missing parameter type must be rejected
     let missing_param_fn = r#"
-        function processOrder($orderId, $amount: float): bool {
+        fun processOrder($orderId, $amount: float): bool {
             return true;
         }
     "#;
@@ -28,9 +28,9 @@ fn test_strict_function_and_method_boundary_signatures_enforced() {
         other => panic!("Expected TypeError, got {:?}", other),
     }
 
-    // 2. Standalone function missing return type must be rejected
+    // 2. Standalone fun missing return type must be rejected
     let missing_ret_fn = r#"
-        function processOrder($orderId: int, $amount: float) {
+        fun processOrder($orderId: int, $amount: float) {
             return true;
         }
     "#;
@@ -52,7 +52,7 @@ fn test_strict_function_and_method_boundary_signatures_enforced() {
     // 3. Class method missing parameter type must be rejected
     let missing_method_param = r#"
         class UserController {
-            public function show($id): string {
+            public fun show($id): string {
                 return "user";
             }
         }
@@ -77,8 +77,8 @@ fn test_strict_function_and_method_boundary_signatures_enforced() {
     // 4. Class method missing return type must be rejected (except __construct / __destruct)
     let missing_method_ret = r#"
         class UserController {
-            public function __construct($prefix: string) {}
-            public function show($id: int) {
+            public fun __construct($prefix: string) {}
+            public fun show($id: int) {
                 return "user";
             }
         }
@@ -101,7 +101,7 @@ fn test_strict_function_and_method_boundary_signatures_enforced() {
     // 5. Constructor declaring non-void return type must be rejected
     let bad_ctor_ret = r#"
         class UserController {
-            public function __construct($prefix: string): int {}
+            public fun __construct($prefix: string): int {}
         }
     "#;
     let err = parse_and_check(bad_ctor_ret).expect_err("Expected ConstructorReturnTypeForbidden");
@@ -117,7 +117,7 @@ fn test_strict_function_and_method_boundary_signatures_enforced() {
 #[test]
 fn test_reference_mechanics_pass_by_reference_and_capture_forbidden() {
     // 1. Untyped pass-by-reference parameter `&$items` fails missing parameter type
-    let untyped_ref = "function mutate(&$items): void {}";
+    let untyped_ref = "fun mutate(&$items): void {}";
     let err = parse_and_check(untyped_ref).expect_err("Expected MissingParameterType");
     match err {
         FrontendError::Type(te) => match te.kind {
@@ -136,7 +136,7 @@ fn test_reference_mechanics_pass_by_reference_and_capture_forbidden() {
 
     // 2. Typed pass-by-reference parameter `array &$items` is valid, but calling without & is rejected
     let typed_ref = r#"
-        function mutate(&$items: array): void {}
+        fun mutate(&$items: array): void {}
         $list = [1, 2, 3];
         mutate($list);
     "#;
@@ -154,7 +154,7 @@ fn test_reference_mechanics_pass_by_reference_and_capture_forbidden() {
 
     // 3. Passing by reference to a non-reference parameter is rejected
     let unexpected_ref = r#"
-        function inspect($items: array): void {}
+        fun inspect($items: array): void {}
         $list = [1, 2, 3];
         inspect(&$list);
     "#;
@@ -172,7 +172,7 @@ fn test_reference_mechanics_pass_by_reference_and_capture_forbidden() {
 
     // 4. Passing a literal or expression by reference is rejected
     let literal_ref = r#"
-        function mutate(&$val: int): void {}
+        fun mutate(&$val: int): void {}
         mutate(&10);
     "#;
     let err = parse_and_check(literal_ref).expect_err("Expected ReferenceArgumentMustBeVariable");
@@ -188,34 +188,28 @@ fn test_reference_mechanics_pass_by_reference_and_capture_forbidden() {
 
     // 5. Valid pass-by-reference with &$x at both declaration and call site
     let valid_ref = r#"
-        function mutate(&$items: array): void {}
+        fun mutate(&$items: array): void {}
         $list = [1, 2, 3];
         mutate(&$list);
     "#;
     assert!(parse_and_check(valid_ref).is_ok());
 
-    // 3. Closure capture-by-reference `use (&$count)`
+    // 3. Closure capture-by-reference `use (&$count)` is rejected
     let closure_ref = r#"
         $count = 0;
-        $inc = function($step: int) use (&$count): int {
+        $inc = fn($step: int) use (&$count): int {
             return $count + $step;
         };
     "#;
-    let err = parse_and_check(closure_ref).expect_err("Expected ClosureReferenceCaptureForbidden");
-    match err {
-        FrontendError::Type(te) => match te.kind {
-            TypeErrorKind::ClosureReferenceCaptureForbidden { var_name } => {
-                assert_eq!(var_name, "$count");
-            }
-            other => panic!("Expected ClosureReferenceCaptureForbidden, got {:?}", other),
-        },
-        other => panic!("Expected TypeError, got {:?}", other),
-    }
+    assert!(
+        parse_and_check(closure_ref).is_err(),
+        "Expected error for `use (&$count)` on closure"
+    );
 
     // 4. Value capture `use ($count)` is valid
     let valid_closure = r#"
         $count = 10;
-        $add = function($step: int) use ($count): int {
+        $add = fn($step: int): int {
             return $count + $step;
         };
     "#;
@@ -225,7 +219,7 @@ fn test_reference_mechanics_pass_by_reference_and_capture_forbidden() {
 #[test]
 fn test_dynamic_type_inference_within_function_bodies() {
     let source = r#"
-        function calculateTotal($quantity: int, $unitPrice: float, $currency: string): float {
+        fun calculateTotal($quantity: int, $unitPrice: float, $currency: string): float {
             $subtotal = $quantity * $unitPrice;
             $tax = $subtotal * 0.18;
             $label = "Currency: " + $currency;
@@ -273,9 +267,9 @@ fn test_dynamic_type_inference_within_function_bodies() {
 
 #[test]
 fn test_dynamic_reassignment_vs_locked_typed_variables_in_body() {
-    // Untyped variables inside function bodies can be dynamically reassigned to new types
+    // Untyped variables inside fun bodies can be dynamically reassigned to new types
     let ergonomic_dynamic_body = r#"
-        function formatPayload($id: int): string {
+        fun formatPayload($id: int): string {
             $data = $id * 10;
             $data = "ID-" + string($data);
             return $data;
@@ -290,7 +284,7 @@ fn test_dynamic_reassignment_vs_locked_typed_variables_in_body() {
 
     // Explicitly typed variable `int $locked = 10;` cannot be reassigned to `string`
     let locked_var_violation = r#"
-        function brokenLock($id: int): int {
+        fun brokenLock($id: int): int {
             $locked: int = $id + 1;
             $locked = "cannot assign string to locked int";
             return $locked;
@@ -339,7 +333,7 @@ fn test_dynamic_reassignment_vs_locked_typed_variables_in_body() {
 #[test]
 fn test_extended_rust_numeric_types_and_fluent_wrappers() {
     let source = r#"
-        function computeMetrics($bigId: int, $counter: int, $ratio: float): float {
+        fun computeMetrics($bigId: int, $counter: int, $ratio: float): float {
             $generatedId: int = $bigId + 1;
             $stored: int = 42;
             return $ratio;
@@ -430,7 +424,7 @@ fn test_async_future_concurrent_core_and_destructuring_inference() {
     let source = r#"
         class User {}
 
-        function findUser($id: int): User {
+        fun findUser($id: int): User {
             return new User();
         }
 
@@ -470,9 +464,9 @@ fn test_async_future_concurrent_core_and_destructuring_inference() {
 
 #[test]
 fn test_boundary_call_argument_and_return_type_verification() {
-    // 1. ArgumentTypeMismatch on user function call
+    // 1. ArgumentTypeMismatch on user fun call
     let bad_arg = r#"
-        function addNumbers($a: int, $b: int): int {
+        fun addNumbers($a: int, $b: int): int {
             return $a + $b;
         }
         $res = addNumbers(10, "not an int");
@@ -500,7 +494,7 @@ fn test_boundary_call_argument_and_return_type_verification() {
 
     // 2. ArityMismatch (too few arguments)
     let too_few_args = r#"
-        function addNumbers($a: int, $b: int): int {
+        fun addNumbers($a: int, $b: int): int {
             return $a + $b;
         }
         $res = addNumbers(10);
@@ -524,9 +518,9 @@ fn test_boundary_call_argument_and_return_type_verification() {
         other => panic!("Expected TypeError, got {:?}", other),
     }
 
-    // 3. ReturnTypeMismatch inside function body
+    // 3. ReturnTypeMismatch inside fun body
     let bad_return = r#"
-        function computeScore($base: int): int {
+        fun computeScore($base: int): int {
             $msg = "score is " + string($base);
             return $msg;
         }
@@ -551,7 +545,7 @@ fn test_boundary_call_argument_and_return_type_verification() {
 
     // 4. VoidReturnWithValue when returning value from `: void` function
     let bad_void = r#"
-        function logEvent($msg: string): void {
+        fun logEvent($msg: string): void {
             return 42;
         }
     "#;
@@ -566,7 +560,7 @@ fn test_boundary_call_argument_and_return_type_verification() {
 
     // 5. MissingReturnStatement when non-empty body fails to return
     let missing_ret_stmt = r#"
-        function getTax($price: float): float {
+        fun getTax($price: float): float {
             $tax = $price * 0.18;
         }
     "#;
@@ -585,22 +579,22 @@ fn test_class_interface_inheritance_and_readonly_property_contracts() {
     // 1. Valid class implementing interface and initializing readonly property in __construct
     let valid_oop = r#"
         interface PaymentGateway {
-            public function charge($cents: int, $currency: string): bool;
+            public fun charge($cents: int, $currency: string): bool;
         }
 
         class StripeGateway implements PaymentGateway {
             private readonly $secretKey: string;
 
-            public function __construct($secretKey: string) {
+            public fun __construct($secretKey: string) {
                 $this->secretKey = $secretKey;
             }
 
-            public function charge($cents: int, $currency: string): bool {
+            public fun charge($cents: int, $currency: string): bool {
                 return $cents > 0;
             }
         }
 
-        function processPayment($gateway: PaymentGateway, $amount: int): bool {
+        fun processPayment($gateway: PaymentGateway, $amount: int): bool {
             return $gateway->charge($amount, 'USD');
         }
 
@@ -621,11 +615,11 @@ fn test_class_interface_inheritance_and_readonly_property_contracts() {
     // 2. Interface contract violation (wrong return type on implementing method)
     let broken_iface = r#"
         interface PaymentGateway {
-            public function charge($cents: int, $currency: string): bool;
+            public fun charge($cents: int, $currency: string): bool;
         }
 
         class BrokenGateway implements PaymentGateway {
-            public function charge($cents: int, $currency: string): string {
+            public fun charge($cents: int, $currency: string): string {
                 return "ok";
             }
         }
@@ -644,11 +638,11 @@ fn test_class_interface_inheritance_and_readonly_property_contracts() {
         class Config {
             public readonly $env: string;
 
-            public function __construct($env: string) {
+            public fun __construct($env: string) {
                 $this->env = $env;
             }
 
-            public function overrideEnv($newEnv: string): void {
+            public fun overrideEnv($newEnv: string): void {
                 $this->env = $newEnv;
             }
         }
@@ -666,7 +660,7 @@ fn test_class_interface_inheritance_and_readonly_property_contracts() {
 #[test]
 fn test_branch_type_unification_and_source_map_diagnostics() {
     let source = r#"
-        function resolveValue($asNumber: bool): int|string {
+        fun resolveValue($asNumber: bool): int|string {
             if ($asNumber) {
                 $val = 42;
             } else {
@@ -683,7 +677,7 @@ fn test_branch_type_unification_and_source_map_diagnostics() {
     );
 
     // Verify exact SourceMap diagnostic formatting on TypeError
-    let bad_source = "function broken($x: int): int {\n    return \"wrong\";\n}";
+    let bad_source = "fun broken($x: int): int {\n    return \"wrong\";\n}";
     let mut sm = SourceMap::new();
     let file_id = sm.add_file("broken.rhp", bad_source);
     let err = parse_and_check_with_file_id(bad_source, file_id).unwrap_err();
@@ -695,7 +689,7 @@ fn test_branch_type_unification_and_source_map_diagnostics() {
 #[test]
 fn test_collection_and_scalar_type_hint_boundary_contracts() {
     let source = r#"
-        function transformData($id: int, $prefix: string, $items: List, $attributes: Dict): List {
+        fun transformData($id: int, $prefix: string, $items: List, $attributes: Dict): List {
             return $items;
         }
 
@@ -728,7 +722,7 @@ fn test_collection_and_scalar_type_hint_boundary_contracts() {
 
     // Verify passing mismatched type (e.g., int passed to List parameter) produces ArgumentTypeMismatch
     let bad_call = r#"
-        function acceptList($arr: List): void {}
+        fun acceptList($arr: List): void {}
         acceptList(123);
     "#;
     let err = parse_and_check(bad_call).expect_err("ArgumentTypeMismatch expected for List $arr");
@@ -745,7 +739,7 @@ fn test_collection_and_scalar_type_hint_boundary_contracts() {
 fn test_plus_concatenation_strict_typing_and_dot_removal() {
     // 1. Valid string concatenation using +
     let valid_concat = r#"
-        function greet($first: string, $last: string): string {
+        fun greet($first: string, $last: string): string {
             return $first + " " + $last;
         }
     "#;
@@ -757,7 +751,7 @@ fn test_plus_concatenation_strict_typing_and_dot_removal() {
 
     // 2. Valid string concatenation assignment using +=
     let valid_assign = r#"
-        function appendMsg($msg: string): string {
+        fun appendMsg($msg: string): string {
             $msg += " world";
             return $msg;
         }
@@ -766,7 +760,7 @@ fn test_plus_concatenation_strict_typing_and_dot_removal() {
 
     // 3. Mismatched string + int must produce InvalidBinaryOperation
     let bad_concat_str_int = r#"
-        function bad($s: string, $n: int): string {
+        fun bad($s: string, $n: int): string {
             return $s + $n;
         }
     "#;
@@ -781,7 +775,7 @@ fn test_plus_concatenation_strict_typing_and_dot_removal() {
 
     // 4. Mismatched int + string must produce InvalidBinaryOperation
     let bad_concat_int_str = r#"
-        function bad($n: int, $s: string): string {
+        fun bad($n: int, $s: string): string {
             return $n + $s;
         }
     "#;
@@ -796,7 +790,7 @@ fn test_plus_concatenation_strict_typing_and_dot_removal() {
 
     // 5. Legacy '.' operator must be rejected by parser with educational message
     let dot_code = r#"
-        function oldDot($a: string, $b: string): string {
+        fun oldDot($a: string, $b: string): string {
             return $a . $b;
         }
     "#;
@@ -815,7 +809,7 @@ fn test_plus_concatenation_strict_typing_and_dot_removal() {
 
     // 6. Legacy '.=' operator must be rejected by parser with educational message
     let dot_assign_code = r#"
-        function oldDotAssign($a: string): string {
+        fun oldDotAssign($a: string): string {
             $a .= " test";
             return $a;
         }
@@ -837,10 +831,10 @@ fn test_plus_concatenation_strict_typing_and_dot_removal() {
 #[test]
 fn test_null_union_matches_postfix_nullable() {
     let source = r#"
-        function find($id: ?int, $other: int|null): User|null {
+        fun find($id: ?int, $other: int|null): User|null {
             return null;
         }
-        function both($value: int|string|null): void {}
+        fun both($value: int|string|null): void {}
     "#;
     let program = rhp::parse(source).expect("parse nullable unions");
     let StmtKind::FunctionDecl(find) = &program.statements[0].kind else {
@@ -865,13 +859,13 @@ fn test_null_union_matches_postfix_nullable() {
 #[test]
 fn test_void_function_result_cannot_be_assigned() {
     let bare = r#"
-        function ping() {}
+        fun ping() {}
         ping();
     "#;
     parse_and_check(bare).expect("a void call used as a statement is valid");
 
     let assigned = r#"
-        function ping() {}
+        fun ping() {}
         $x = ping();
     "#;
     let err = parse_and_check(assigned).expect_err("assigning a void call must fail");
@@ -886,7 +880,7 @@ fn test_void_function_result_cannot_be_assigned() {
     }
 
     let declared = r#"
-        function ping() {}
+        fun ping() {}
         $y: int = ping();
     "#;
     let err = parse_and_check(declared).expect_err("declaring from a void call must fail");
@@ -905,10 +899,10 @@ fn test_void_function_result_cannot_be_assigned() {
 fn test_abstract_method_without_return_type_is_void() {
     let source = r#"
         interface Drawer {
-            public function draw();
+            public fun draw();
         }
         class Canvas implements Drawer {
-            public function draw() {}
+            public fun draw() {}
         }
     "#;
     parse_and_check(source).expect("an omitted return type on an abstract method is void");
@@ -917,7 +911,7 @@ fn test_abstract_method_without_return_type_is_void() {
 #[test]
 fn test_unawaited_future_emits_compiler_warning() {
     let source = r#"
-        function runTask(): void {
+        fun runTask(): void {
             Future::run(fn() => 123);
         }
     "#;

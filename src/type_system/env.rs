@@ -27,6 +27,10 @@ impl VariableBinding {
 #[derive(Debug, Clone, Default)]
 pub struct TypeEnvironment {
     vars: HashMap<String, VariableBinding>,
+    /// Stack of lexical block scopes for `#let` and `#const` bindings.
+    block_scopes: Vec<HashMap<String, VariableBinding>>,
+    /// Block-scoped `#let`/`#const` bindings that have gone out of scope (used to reject out-of-block reads).
+    out_of_scope_block_vars: HashMap<String, (bool, Span)>,
     string_specs: HashMap<String, StringContractSpec>,
     readonly_prop_overrides: HashMap<String, RhpType>,
 }
@@ -35,9 +39,55 @@ impl TypeEnvironment {
     pub fn new() -> Self {
         Self {
             vars: HashMap::default(),
+            block_scopes: Vec::new(),
+            out_of_scope_block_vars: HashMap::default(),
             string_specs: HashMap::default(),
             readonly_prop_overrides: HashMap::default(),
         }
+    }
+
+    /// Push a new lexical block scope for `#let` and `#const` bindings.
+    pub fn enter_block(&mut self) {
+        self.block_scopes.push(HashMap::default());
+    }
+
+    /// Pop the innermost lexical block scope, dropping its `#let` and `#const` bindings.
+    pub fn exit_block(&mut self) {
+        if let Some(popped) = self.block_scopes.pop() {
+            for (name, binding) in popped {
+                if self.lookup_binding(&name).is_none() {
+                    self.out_of_scope_block_vars
+                        .insert(name, (binding.is_const, binding.span));
+                }
+            }
+        }
+    }
+
+    /// Check if `name` was declared as `#let`/`#const` in an exited inner block and is not in scope here.
+    pub fn get_out_of_scope_block_var(&self, name: &str) -> Option<(bool, Span)> {
+        let key = normalize_var_name(name.to_string());
+        if self.lookup_binding(&key).is_some() {
+            return None;
+        }
+        self.out_of_scope_block_vars.get(&key).copied()
+    }
+
+    fn lookup_binding(&self, key: &str) -> Option<&VariableBinding> {
+        for scope in self.block_scopes.iter().rev() {
+            if let Some(b) = scope.get(key) {
+                return Some(b);
+            }
+        }
+        self.vars.get(key)
+    }
+
+    fn lookup_binding_mut(&mut self, key: &str) -> Option<&mut VariableBinding> {
+        for scope in self.block_scopes.iter_mut().rev() {
+            if let Some(b) = scope.get_mut(key) {
+                return Some(b);
+            }
+        }
+        self.vars.get_mut(key)
     }
 
     /// Declare a variable with an explicit locked type annotation (`int $x = 10;` or parameter `int $x`).
@@ -49,10 +99,22 @@ impl TypeEnvironment {
         span: Span,
         hierarchy: Option<&TypeHierarchy>,
     ) -> Result<(), TypeError> {
-        self.declare_typed_inner(name, declared_type, init_type, false, span, hierarchy)
+        self.declare_typed_inner(name, declared_type, init_type, false, false, span, hierarchy)
     }
 
-    /// Declare a `#const` variable with an explicit locked type annotation.
+    /// Declare a `#let` variable with an explicit locked type annotation in the current block scope.
+    pub fn declare_let(
+        &mut self,
+        name: impl Into<String>,
+        declared_type: RhpType,
+        init_type: Option<&RhpType>,
+        span: Span,
+        hierarchy: Option<&TypeHierarchy>,
+    ) -> Result<(), TypeError> {
+        self.declare_typed_inner(name, declared_type, init_type, false, true, span, hierarchy)
+    }
+
+    /// Declare a `#const` variable with an explicit locked type annotation in the current block scope.
     pub fn declare_const(
         &mut self,
         name: impl Into<String>,
@@ -61,7 +123,7 @@ impl TypeEnvironment {
         span: Span,
         hierarchy: Option<&TypeHierarchy>,
     ) -> Result<(), TypeError> {
-        self.declare_typed_inner(name, declared_type, init_type, true, span, hierarchy)
+        self.declare_typed_inner(name, declared_type, init_type, true, true, span, hierarchy)
     }
 
     fn declare_typed_inner(
@@ -70,12 +132,19 @@ impl TypeEnvironment {
         declared_type: RhpType,
         init_type: Option<&RhpType>,
         is_const: bool,
+        block_scoped: bool,
         span: Span,
         hierarchy: Option<&TypeHierarchy>,
     ) -> Result<(), TypeError> {
         let var_name = normalize_var_name(name.into());
 
-        if let Some(existing) = self.vars.get(&var_name) {
+        let target_map = if block_scoped && !self.block_scopes.is_empty() {
+            self.block_scopes.last().unwrap()
+        } else {
+            &self.vars
+        };
+
+        if let Some(existing) = target_map.get(&var_name) {
             if existing.is_const {
                 return Err(TypeError::new(
                     TypeErrorKind::ContractViolation {
@@ -105,16 +174,20 @@ impl TypeEnvironment {
         }
 
         let inferred = declared_type.clone();
-        self.vars.insert(
-            var_name.clone(),
-            VariableBinding {
-                name: var_name,
-                inferred_type: inferred,
-                locked_type: Some(declared_type),
-                is_const,
-                span,
-            },
-        );
+        let binding = VariableBinding {
+            name: var_name.clone(),
+            inferred_type: inferred,
+            locked_type: Some(declared_type),
+            is_const,
+            span,
+        };
+        if block_scoped {
+            if let Some(scope) = self.block_scopes.last_mut() {
+                scope.insert(var_name, binding);
+                return Ok(());
+            }
+        }
+        self.vars.insert(var_name, binding);
         Ok(())
     }
 
@@ -133,7 +206,7 @@ impl TypeEnvironment {
     ) -> Result<RhpType, TypeError> {
         let var_name = normalize_var_name(name.into());
 
-        if let Some(existing) = self.vars.get_mut(&var_name) {
+        if let Some(existing) = self.lookup_binding_mut(&var_name) {
             if existing.is_const {
                 return Err(TypeError::new(
                     TypeErrorKind::ContractViolation {
@@ -183,13 +256,13 @@ impl TypeEnvironment {
     /// Returns `true` if `name` is declared as `#const` in this scope.
     pub fn is_const(&self, name: &str) -> bool {
         let key = normalize_var_name(name.to_string());
-        self.vars.get(&key).map_or(false, |b| b.is_const)
+        self.lookup_binding(&key).map_or(false, |b| b.is_const)
     }
 
     /// Look up the current type of a variable in the scope.
     pub fn get_type(&self, name: &str) -> Option<RhpType> {
         let key = normalize_var_name(name.to_string());
-        self.vars.get(&key).map(|b| {
+        self.lookup_binding(&key).map(|b| {
             // Return the most specific known type (inferred_type if more specific than locked_type, or locked_type)
             if let Some(ref locked) = b.locked_type {
                 if matches!(b.inferred_type, RhpType::Dynamic | RhpType::Mixed) {
@@ -206,21 +279,33 @@ impl TypeEnvironment {
     /// Look up the full `VariableBinding` entry.
     pub fn get_binding(&self, name: &str) -> Option<&VariableBinding> {
         let key = normalize_var_name(name.to_string());
-        self.vars.get(&key)
+        self.lookup_binding(&key)
     }
 
     /// Remove a variable binding from the scope (`unset($var)`).
     pub fn unset(&mut self, name: &str) -> Option<VariableBinding> {
         let key = normalize_var_name(name.to_string());
+        for scope in self.block_scopes.iter_mut().rev() {
+            if let Some(removed) = scope.remove(&key) {
+                return Some(removed);
+            }
+        }
         self.vars.remove(&key)
     }
 
     /// Export all variable bindings as a map of `variable_name -> RhpType`.
     pub fn snapshot_types(&self) -> HashMap<String, RhpType> {
-        self.vars
+        let mut out: HashMap<String, RhpType> = self
+            .vars
             .iter()
             .map(|(k, v)| (k.clone(), v.inferred_type.clone()))
-            .collect()
+            .collect();
+        for scope in &self.block_scopes {
+            for (k, v) in scope {
+                out.insert(k.clone(), v.inferred_type.clone());
+            }
+        }
+        out
     }
 
     pub fn set_string_spec(&mut self, name: impl Into<String>, spec: StringContractSpec) {
@@ -249,7 +334,7 @@ impl TypeEnvironment {
     /// Narrow a local variable's current inferred type without altering its `locked_type`.
     pub fn narrow_var(&mut self, name: &str, narrowed_type: RhpType) {
         let key = normalize_var_name(name.to_string());
-        if let Some(binding) = self.vars.get_mut(&key) {
+        if let Some(binding) = self.lookup_binding_mut(&key) {
             binding.inferred_type = narrowed_type;
         }
     }
@@ -272,6 +357,13 @@ impl TypeEnvironment {
                     RhpType::unify(&existing.inferred_type, &other_binding.inferred_type);
             } else {
                 self.vars.insert(name.clone(), other_binding.clone());
+            }
+        }
+        for (name, info) in &other.out_of_scope_block_vars {
+            if self.lookup_binding(name).is_none() {
+                self.out_of_scope_block_vars
+                    .entry(name.clone())
+                    .or_insert(*info);
             }
         }
         let prop_keys: Vec<String> = self.readonly_prop_overrides.keys().cloned().collect();

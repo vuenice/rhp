@@ -71,8 +71,8 @@ impl<'s> CombinatorStream<'s> {
 
         // 3a. Contract directives preceding functions or local variable declarations
         if let Some(contract) = self.parse_optional_contract()? {
-            if let Some((_, _, is_const, _)) = contract.local_var_directive() {
-                // Local `#var` / `#const` contract must be immediately followed by `$var: type [= expr];`
+            if let Some((_, _, kind, _)) = contract.local_var_directive() {
+                // Local `#var` / `#let` / `#const` contract must be immediately followed by `$var: type [= expr];`
                 if let Some(tok) = self.peek() {
                     if matches!(tok.token, Token::Variable(_))
                         && self.peek_nth(1).map(|t| &t.token) == Some(&Token::Colon)
@@ -101,7 +101,7 @@ impl<'s> CombinatorStream<'s> {
                         ));
                     }
                 }
-                let directive = if is_const { "#const" } else { "#var" };
+                let directive = kind.directive_name();
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
                         message: format!(
@@ -645,8 +645,17 @@ impl<'s> CombinatorStream<'s> {
                 }
             }
 
-            // Optional `function` or `const` prefix right after `use`:
-            let _ = self.matches(&Token::Function) || self.matches(&Token::Const);
+            // Optional `fun` or `const` prefix right after `use`:
+            if self.check(&Token::Function) {
+                let err_span = self.advance().unwrap().span;
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "PHP 'function' keyword is not supported in RHP. Use 'use fun ...' instead.".to_string(),
+                    },
+                    err_span,
+                ));
+            }
+            let _ = self.matches(&Token::Fun) || self.matches(&Token::Const);
 
             let mut imports = Vec::new();
 
@@ -757,8 +766,17 @@ impl<'s> CombinatorStream<'s> {
                             ));
                         }
 
-                        // Optional `function` or `const` prefix inside group
-                        let _ = self.matches(&Token::Function) || self.matches(&Token::Const);
+                        // Optional `fun` or `const` prefix inside group
+                        if self.check(&Token::Function) {
+                            let err_sp = self.advance().unwrap().span;
+                            return Err(ParseError::new(
+                                ParseErrorKind::Custom {
+                                    message: "PHP 'function' keyword is not supported in RHP. Use 'fun' instead.".to_string(),
+                                },
+                                err_sp,
+                            ));
+                        }
+                        let _ = self.matches(&Token::Fun) || self.matches(&Token::Const);
 
                         // Check for `self` or `Self`
                         let is_self = matches!(self.peek().map(|t| &t.token), Some(Token::Ident(s)) if s.eq_ignore_ascii_case("self"));
@@ -1008,8 +1026,8 @@ impl<'s> CombinatorStream<'s> {
     fn check_declaration_start(&self) -> bool {
         match self.peek().map(|t| &t.token) {
             Some(
-                Token::Function
-                | Token::Fn
+                Token::Fun
+                | Token::Function
                 | Token::Async
                 | Token::Class
                 | Token::Abstract
@@ -1024,7 +1042,7 @@ impl<'s> CombinatorStream<'s> {
             Some(Token::Static) => {
                 matches!(
                     self.peek_nth(1).map(|t| &t.token),
-                    Some(Token::Class | Token::Function | Token::Fn)
+                    Some(Token::Class | Token::Fun | Token::Function)
                 )
             }
             _ => false,
@@ -1039,8 +1057,8 @@ impl<'s> CombinatorStream<'s> {
     ) -> Result<Stmt<'s>, ParseError> {
         let contract = self.parse_optional_contract()?;
         if let Some(ref c) = contract {
-            if let Some((_, _, is_const, _)) = c.local_var_directive() {
-                let directive = if is_const { "#const" } else { "#var" };
+            if let Some((_, _, kind, _)) = c.local_var_directive() {
+                let directive = kind.directive_name();
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
                         message: format!(
@@ -1064,8 +1082,18 @@ impl<'s> CombinatorStream<'s> {
     ) -> Result<Stmt<'s>, ParseError> {
         let is_async = self.matches(&Token::Async);
 
+        if self.check(&Token::Function) {
+            let err_span = self.advance().unwrap().span;
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: "PHP 'function' keyword is not supported in RHP. Use 'fun' for function declarations or 'fn' for closures.".to_string(),
+                },
+                err_span,
+            ));
+        }
+
         // Standalone Function
-        if self.matches(&Token::Function) || self.matches(&Token::Fn) {
+        if self.matches(&Token::Fun) {
             let name = self.expect_ident()?;
             self.register_user_function(name.name);
             let (params, return_type, body) = self.with_function_scope(name.name, |stream| {
@@ -1392,7 +1420,8 @@ impl<'s> CombinatorStream<'s> {
                 if matches!(
                     self.peek().map(|t| &t.token),
                     Some(
-                        Token::Function
+                        Token::Fun
+                            | Token::Function
                             | Token::Fn
                             | Token::Public
                             | Token::Protected
@@ -1474,8 +1503,8 @@ impl<'s> CombinatorStream<'s> {
         let attributes = self.parse_attributes()?;
         let contract = self.parse_optional_contract()?;
         if let Some(ref c) = contract {
-            if let Some((_, _, is_const, _)) = c.local_var_directive() {
-                let directive = if is_const { "#const" } else { "#var" };
+            if let Some((_, _, kind, _)) = c.local_var_directive() {
+                let directive = kind.directive_name();
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
                         message: format!(
@@ -1649,9 +1678,18 @@ impl<'s> CombinatorStream<'s> {
             });
         }
 
-        // Method member `function name(params): return_type { ... }`
+        // Method member `fun name(params): return_type { ... }`
         let is_async = self.matches(&Token::Async);
-        if self.matches(&Token::Function) {
+        if self.check(&Token::Function) {
+            let err_span = self.advance().unwrap().span;
+            return Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: "PHP 'function' keyword is not supported in RHP. Use 'fun' for method declarations.".to_string(),
+                },
+                err_span,
+            ));
+        }
+        if self.matches(&Token::Fun) {
             let name = self.expect_ident()?;
             let (params, return_type, body) = self.with_function_scope(name.name, |stream| {
                 let params = stream.parse_formal_parameters()?;

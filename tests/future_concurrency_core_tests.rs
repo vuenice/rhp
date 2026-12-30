@@ -418,7 +418,7 @@ fn test_future_delay_yields_timer() {
 fn test_future_defer_runs_on_wait_and_once_at_shutdown() {
     let waited = r#"
         $n = 2;
-        $f = defer(function() { print("once"); });
+        $f = defer(fn() { print("once"); });
         $f->wait();
         return $n;
     "#;
@@ -427,7 +427,7 @@ fn test_future_defer_runs_on_wait_and_once_at_shutdown() {
     assert_eq!(vm.output(), "once");
 
     let later = r#"
-        Future::defer(function() { print("later"); });
+        Future::defer(fn() { print("later"); });
         return 1;
     "#;
     let (vm, val) = run_source_with_vm(later).expect("unawaited defer should survive until shutdown");
@@ -529,7 +529,7 @@ fn test_future_join_and_global_join() {
 fn test_future_select_and_global_select() {
     let src = r#"
         $winner = Future::select([
-            function() {
+            fn() {
                 Future::sleep(50)->wait();
                 return "slow";
             },
@@ -538,7 +538,7 @@ fn test_future_select_and_global_select() {
 
         $g_winner = select([
             fn() => "immediate",
-            function() {
+            fn() {
                 Future::sleep(50)->wait();
                 return "delayed";
             },
@@ -570,13 +570,13 @@ fn test_future_sleep_timer() {
 #[test]
 fn test_future_timeout_facade_and_instance() {
     let src = r#"
-        $slow = Future::run(function() {
+        $slow = Future::run(fn() {
             Future::sleep(100)->wait();
             return "done";
         });
         $fallback = Future::timeout($slow, 10, "timed_out")->wait();
 
-        $slow2 = Future::run(function() {
+        $slow2 = Future::run(fn() {
             Future::sleep(100)->wait();
             return "done2";
         });
@@ -724,7 +724,7 @@ fn test_future_select_with_futures_and_closures() {
         $ready = Future::run(fn() => "instant");
         $winner = Future::select([
             $ready,
-            function() {
+            fn() {
                 Future::sleep(50)->wait();
                 return "delayed";
             },

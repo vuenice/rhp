@@ -240,6 +240,22 @@ pub const ALL_RULES: &[RuleMeta] = &[
         good_example: "Json::encode($data);",
         bad_example: "json_encode($data);",
     },
+    RuleMeta {
+        name: "Block Scope Leak",
+        code: "block-scope-leak",
+        category: RuleCategory::Clarity,
+        description: "Warns when a plain variable is first assigned inside a block (`if`/`for`/`foreach`/`{ ... }`) and read outside it. Hoist the declaration or use `#var` for intentional function-wide mutable state.",
+        good_example: "$x = null;\nif ($cond) { $x = 1; } else { $x = 2; }\necho $x;",
+        bad_example: "if ($cond) { $x = 1; } else { $x = 2; }\necho $x;",
+    },
+    RuleMeta {
+        name: "Conditional Uninitialized Leak",
+        code: "conditional-uninitialized-leak",
+        category: RuleCategory::Correctness,
+        description: "Warns when a plain variable is assigned in only some conditional branches (e.g., `if` without `else`) and read after the block, risking an uninitialized read at runtime.",
+        good_example: "$x = null;\nif ($cond) { $x = 10; }\necho $x;",
+        bad_example: "if ($cond) { $x = 10; }\necho $x;",
+    },
 ];
 
 /// Look up rule metadata by rule code.
@@ -261,6 +277,21 @@ pub fn check_lint_rules(source: &str, file_name: &str) -> Vec<Issue> {
         };
         visitor.visit_program(&program);
         issues.extend(visitor.issues);
+        collect_block_scope_leaks(&program, file_name, &mut issues);
+    }
+
+    let (_, arrow_spans) = crate::lint::formatter::normalize_arrow_fn_parens(source);
+    for span in arrow_spans {
+        issues.push(Issue::new(
+            IssueLevel::Warning,
+            "arrow-fn-parens",
+            "Wrap arrow closure parameter in parentheses (`fn($x) => ...`).",
+            file_name,
+            span.line,
+            span.col,
+            span.start,
+            span.end,
+        ));
     }
 
     issues
@@ -1456,6 +1487,362 @@ impl<'a, 's> AstVisitor<'s> for RuleFixVisitor<'a> {
     }
 }
 
+#[derive(Debug, Clone)]
+struct LeakVarInfo {
+    depth: usize,
+    is_explicit: bool,
+    maybe_uninit: bool,
+    warned: bool,
+}
+
+struct BlockLeakChecker<'a> {
+    file_name: &'a str,
+    vars: std::collections::HashMap<String, LeakVarInfo>,
+    issues: &'a mut Vec<Issue>,
+}
+
+impl<'a> BlockLeakChecker<'a> {
+    fn new(file_name: &'a str, issues: &'a mut Vec<Issue>) -> Self {
+        Self {
+            file_name,
+            vars: std::collections::HashMap::new(),
+            issues,
+        }
+    }
+
+    fn normalize(name: &str) -> String {
+        if name.starts_with('$') {
+            name.to_string()
+        } else {
+            format!("${}", name)
+        }
+    }
+
+    fn record_assign(&mut self, raw_name: &str, depth: usize, is_explicit: bool, maybe_uninit: bool) {
+        let key = Self::normalize(raw_name);
+        if key == "$this" {
+            return;
+        }
+        self.vars.entry(key).or_insert(LeakVarInfo {
+            depth,
+            is_explicit,
+            maybe_uninit,
+            warned: false,
+        });
+    }
+
+    fn check_read(&mut self, raw_name: &str, depth: usize, span: crate::lexer::span::Span) {
+        let key = Self::normalize(raw_name);
+        if key == "$this" {
+            return;
+        }
+        if let Some(info) = self.vars.get_mut(&key) {
+            if info.depth > depth && !info.is_explicit && !info.warned {
+                info.warned = true;
+                let (code, msg) = if info.maybe_uninit {
+                    (
+                        "conditional-uninitialized-leak",
+                        format!(
+                            "Variable `{}` was conditionally assigned inside a block and may be uninitialized when read here. Initialize `{}` before the block or use `#var`.",
+                            key, key
+                        ),
+                    )
+                } else {
+                    (
+                        "block-scope-leak",
+                        format!(
+                            "Variable `{}` was first assigned inside a block and is read outside it. Hoist `{}` before the block or declare it with `#var`.",
+                            key, key
+                        ),
+                    )
+                };
+                self.issues.push(Issue::new(
+                    IssueLevel::Warning,
+                    code,
+                    msg,
+                    self.file_name,
+                    span.line,
+                    span.col,
+                    span.start,
+                    span.end,
+                ));
+            }
+        }
+    }
+
+    fn check_expr(&mut self, expr: &Expr<'_>, depth: usize) {
+        struct ExprReadVisitor<'a, 'b> {
+            checker: &'a mut BlockLeakChecker<'b>,
+            depth: usize,
+        }
+        impl<'s, 'a, 'b> AstVisitor<'s> for ExprReadVisitor<'a, 'b> {
+            fn visit_expr(&mut self, expr: &Expr<'s>) {
+                match &expr.kind {
+                    ExprKind::Variable(v) => {
+                        self.checker.check_read(v.name, self.depth, expr.span);
+                    }
+                    ExprKind::Assign { target, op, value } => {
+                        self.visit_expr(value);
+                        if *op == AssignOp::Assign {
+                            if let ExprKind::Variable(v) = &target.kind {
+                                self.checker.record_assign(v.name, self.depth, false, false);
+                            } else {
+                                self.visit_expr(target);
+                            }
+                        } else {
+                            self.visit_expr(target);
+                        }
+                    }
+                    ExprKind::Closure { .. }
+                    | ExprKind::ArrowFunction { .. }
+                    | ExprKind::AnonymousClass { .. } => {}
+                    _ => walk_expr(self, expr),
+                }
+            }
+        }
+        let mut v = ExprReadVisitor {
+            checker: self,
+            depth,
+        };
+        v.visit_expr(expr);
+    }
+
+    fn check_stmts(&mut self, stmts: &[Stmt<'_>], depth: usize) {
+        for s in stmts {
+            self.check_stmt(s, depth);
+        }
+    }
+
+    fn check_stmt(&mut self, stmt: &Stmt<'_>, depth: usize) {
+        match &stmt.kind {
+            StmtKind::Expr(e) => self.check_expr(e, depth),
+            StmtKind::Return(Some(e)) | StmtKind::Throw(e) => self.check_expr(e, depth),
+            StmtKind::Echo(exprs) => {
+                for e in exprs {
+                    self.check_expr(e, depth);
+                }
+            }
+            StmtKind::Global(vars) => {
+                for v in vars {
+                    self.record_assign(v.name, depth, true, false);
+                }
+            }
+            StmtKind::VarDecl {
+                var,
+                init,
+                contract,
+                ..
+            } => {
+                if let Some(init_e) = init {
+                    self.check_expr(init_e, depth);
+                }
+                let kind = contract.as_ref().and_then(|c| c.local_var_directive()).map(|(_, _, k, _)| k);
+                match kind {
+                    Some(crate::ast::contract::LocalVarKind::Let)
+                    | Some(crate::ast::contract::LocalVarKind::Const) => {
+                        // Block-scoped; enforced by TypeChecker.
+                    }
+                    Some(crate::ast::contract::LocalVarKind::Var) => {
+                        self.record_assign(var.name, depth, true, false);
+                    }
+                    None => {
+                        if init.is_some() {
+                            self.record_assign(var.name, depth, false, false);
+                        }
+                    }
+                }
+            }
+            StmtKind::Block(stmts) => self.check_stmts(stmts, depth + 1),
+            StmtKind::If {
+                condition,
+                then_branch,
+                elseif_branches,
+                else_branch,
+            } => {
+                self.check_expr(condition, depth);
+                let before_keys: std::collections::HashSet<String> = self.vars.keys().cloned().collect();
+
+                let mut branch_new_sets: Vec<std::collections::HashSet<String>> = Vec::new();
+
+                // Then branch
+                let mut then_checker = BlockLeakChecker {
+                    file_name: self.file_name,
+                    vars: self.vars.clone(),
+                    issues: self.issues,
+                };
+                then_checker.check_stmt(then_branch, depth + 1);
+                let then_new: std::collections::HashSet<String> = then_checker
+                    .vars
+                    .keys()
+                    .filter(|k| !before_keys.contains(*k))
+                    .cloned()
+                    .collect();
+                branch_new_sets.push(then_new);
+
+                // Elseif branches
+                let mut all_new: std::collections::HashMap<String, LeakVarInfo> = then_checker.vars;
+                for elif in elseif_branches {
+                    self.check_expr(&elif.condition, depth);
+                    let mut elif_checker = BlockLeakChecker {
+                        file_name: self.file_name,
+                        vars: self.vars.clone(),
+                        issues: self.issues,
+                    };
+                    elif_checker.check_stmt(&elif.body, depth + 1);
+                    let elif_new: std::collections::HashSet<String> = elif_checker
+                        .vars
+                        .keys()
+                        .filter(|k| !before_keys.contains(*k))
+                        .cloned()
+                        .collect();
+                    branch_new_sets.push(elif_new);
+                    for (k, v) in elif_checker.vars {
+                        all_new.entry(k).or_insert(v);
+                    }
+                }
+
+                // Else branch
+                if let Some(else_stmt) = else_branch {
+                    let mut else_checker = BlockLeakChecker {
+                        file_name: self.file_name,
+                        vars: self.vars.clone(),
+                        issues: self.issues,
+                    };
+                    else_checker.check_stmt(else_stmt, depth + 1);
+                    let else_new: std::collections::HashSet<String> = else_checker
+                        .vars
+                        .keys()
+                        .filter(|k| !before_keys.contains(*k))
+                        .cloned()
+                        .collect();
+                    branch_new_sets.push(else_new);
+                    for (k, v) in else_checker.vars {
+                        all_new.entry(k).or_insert(v);
+                    }
+                }
+
+                let has_else = else_branch.is_some();
+                for (k, mut info) in all_new {
+                    if !before_keys.contains(&k) {
+                        let in_all_branches = has_else && branch_new_sets.iter().all(|s| s.contains(&k));
+                        info.maybe_uninit = !in_all_branches;
+                        self.vars.insert(k, info);
+                    }
+                }
+            }
+            StmtKind::While { condition, body } | StmtKind::DoWhile { condition, body } => {
+                self.check_expr(condition, depth);
+                let before_keys: std::collections::HashSet<String> = self.vars.keys().cloned().collect();
+                self.check_stmt(body, depth + 1);
+                for (k, info) in self.vars.iter_mut() {
+                    if !before_keys.contains(k) {
+                        info.maybe_uninit = true;
+                    }
+                }
+            }
+            StmtKind::For {
+                init,
+                condition,
+                update,
+                body,
+            } => {
+                for e in init {
+                    self.check_expr(e, depth + 1);
+                }
+                for e in condition {
+                    self.check_expr(e, depth + 1);
+                }
+                let before_keys: std::collections::HashSet<String> = self.vars.keys().cloned().collect();
+                self.check_stmt(body, depth + 1);
+                for e in update {
+                    self.check_expr(e, depth + 1);
+                }
+                for (k, info) in self.vars.iter_mut() {
+                    if !before_keys.contains(k) {
+                        info.maybe_uninit = true;
+                    }
+                }
+            }
+            StmtKind::Foreach {
+                expr,
+                key_var,
+                value_var,
+                body,
+            }
+            | StmtKind::ForIn {
+                expr,
+                key_var,
+                value_var,
+                body,
+            } => {
+                self.check_expr(expr, depth);
+                let before_keys: std::collections::HashSet<String> = self.vars.keys().cloned().collect();
+                if let Some(k) = key_var {
+                    self.record_assign(k.name, depth + 1, false, true);
+                }
+                if let ExprKind::Variable(v) = &value_var.kind {
+                    self.record_assign(v.name, depth + 1, false, true);
+                }
+                self.check_stmt(body, depth + 1);
+                for (k, info) in self.vars.iter_mut() {
+                    if !before_keys.contains(k) {
+                        info.maybe_uninit = true;
+                    }
+                }
+            }
+            StmtKind::TryCatch {
+                try_block,
+                catches,
+                finally_block,
+            } => {
+                self.check_stmts(try_block, depth + 1);
+                for c in catches {
+                    self.record_assign(c.var.name, depth + 1, false, true);
+                    self.check_stmts(&c.body, depth + 1);
+                }
+                if let Some(fin) = finally_block {
+                    self.check_stmts(fin, depth + 1);
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
+fn collect_block_scope_leaks(program: &crate::ast::Program<'_>, file_name: &str, issues: &mut Vec<Issue>) {
+    // Top-level statements
+    let mut top = BlockLeakChecker::new(file_name, issues);
+    top.check_stmts(&program.statements, 0);
+
+    for stmt in &program.statements {
+        match &stmt.kind {
+            StmtKind::FunctionDecl(f) => {
+                if let Some(body) = &f.body {
+                    let mut checker = BlockLeakChecker::new(file_name, issues);
+                    for p in &f.params {
+                        checker.record_assign(p.name.name, 0, true, false);
+                    }
+                    checker.check_stmts(body, 0);
+                }
+            }
+            StmtKind::ClassDecl(c) => {
+                for m in &c.members {
+                    if let ClassMemberKind::Method(meth) = &m.kind {
+                        if let Some(body) = &meth.function.body {
+                            let mut checker = BlockLeakChecker::new(file_name, issues);
+                            for p in &meth.function.params {
+                                checker.record_assign(p.name.name, 0, true, false);
+                            }
+                            checker.check_stmts(body, 0);
+                        }
+                    }
+                }
+            }
+            _ => {}
+        }
+    }
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -1473,7 +1860,7 @@ while ($x > 0) {}
 try {
     doWork();
 } catch (Exception $e) {}
-function check($flag) {
+fun check($flag) {
     if ($flag) {
         return 1;
     } else {
@@ -1482,7 +1869,7 @@ function check($flag) {
 }
 $t = $a ? ($b ? 1 : 2) : 3;
 dd($t);
-function many($a, $b, $c, $d, $e, $f) {}
+fun many($a, $b, $c, $d, $e, $f) {}
 "#;
         let issues = check_lint_rules(code, "test.rhp");
         let codes: Vec<&str> = issues.iter().map(|i| i.code.as_str()).collect();
@@ -1519,7 +1906,7 @@ while ($x > 0) {}
 try {
     doWork();
 } catch (Exception $e) {}
-function check($flag) {
+fun check($flag) {
     if ($flag) {
         return 1;
     } else {
@@ -1663,6 +2050,74 @@ function check($flag) {
                 .iter()
                 .all(|i| i.code != "single-quote-interpolation"),
             "Raw backticks should not warn"
+        );
+    }
+
+    #[test]
+    fn test_block_scope_leak_and_conditional_uninitialized_warnings() {
+        let opts = LintOptions {
+            fix: false,
+            case_change: false,
+            stream: false,
+        };
+
+        // 1. Assigned in only one branch -> conditional-uninitialized-leak
+        let src_uninit = r#"
+            fun demo($cond: bool): int {
+                if ($cond) {
+                    $x = 10;
+                }
+                return $x;
+            }
+        "#;
+        let rep_uninit = lint_source_with_options(src_uninit, "test.rhp", opts.clone());
+        assert!(
+            rep_uninit
+                .issues
+                .iter()
+                .any(|i| i.code == "conditional-uninitialized-leak"),
+            "Expected conditional-uninitialized-leak, got: {:?}",
+            rep_uninit.issues
+        );
+
+        // 2. Assigned in all branches -> block-scope-leak
+        let src_all = r#"
+            fun demo($cond: bool): int {
+                if ($cond) {
+                    $x = 1;
+                } else {
+                    $x = 2;
+                }
+                return $x;
+            }
+        "#;
+        let rep_all = lint_source_with_options(src_all, "test.rhp", opts.clone());
+        assert!(
+            rep_all.issues.iter().any(|i| i.code == "block-scope-leak"),
+            "Expected block-scope-leak, got: {:?}",
+            rep_all.issues
+        );
+
+        // 3. Hoisted declaration before if -> no leak warning
+        let src_hoisted = r#"
+            fun demo($cond: bool): int {
+                $x = 0;
+                if ($cond) {
+                    $x = 1;
+                } else {
+                    $x = 2;
+                }
+                return $x;
+            }
+        "#;
+        let rep_hoisted = lint_source_with_options(src_hoisted, "test.rhp", opts);
+        assert!(
+            rep_hoisted
+                .issues
+                .iter()
+                .all(|i| i.code != "block-scope-leak" && i.code != "conditional-uninitialized-leak"),
+            "Hoisted variable should not warn, got: {:?}",
+            rep_hoisted.issues
         );
     }
 }

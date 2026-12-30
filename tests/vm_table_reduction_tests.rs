@@ -4,14 +4,14 @@ use rhp::{compile_source, run_source_with_vm, PhpValue};
 fn test_attribute_override_standard_syntax() {
     let source = r#"
         class Animal {
-            public function speak(): string {
+            public fun speak(): string {
                 return "sound";
             }
         }
 
         class Dog extends Animal {
             #[Override]
-            public function speak(): string {
+            public fun speak(): string {
                 return "woof";
             }
         }
@@ -28,14 +28,14 @@ fn test_attribute_override_standard_syntax() {
 fn test_attribute_root_override_with_leading_backslash() {
     let source = r#"
         class Vehicle {
-            public function drive(): string {
+            public fun drive(): string {
                 return "vroom";
             }
         }
 
         class Car extends Vehicle {
             #[\Override]
-            public function drive(): string {
+            public fun drive(): string {
                 return "zoom";
             }
         }
@@ -52,14 +52,14 @@ fn test_attribute_root_override_with_leading_backslash() {
 fn test_invalid_override_without_parent_method_rejected() {
     let source = r#"
         class BaseService {
-            public function execute(): int {
+            public fun execute(): int {
                 return 10;
             }
         }
 
         class MyService extends BaseService {
             #[Override]
-            public function nonExistent(): int {
+            public fun nonExistent(): int {
                 return 20;
             }
         }
@@ -77,7 +77,7 @@ fn test_root_class_invalid_override_rejected() {
     let source = r#"
         class StandaloneService {
             #[Override]
-            public function orphanedMethod(): int {
+            public fun orphanedMethod(): int {
                 return 42;
             }
         }
@@ -94,13 +94,13 @@ fn test_root_class_invalid_override_rejected() {
 fn test_final_class_extension_forbidden() {
     let source = r#"
         final class ClosedClass {
-            public function secret(): int {
+            public fun secret(): int {
                 return 42;
             }
         }
 
         class SubClass extends ClosedClass {
-            public function secret(): int {
+            public fun secret(): int {
                 return 99;
             }
         }
@@ -117,13 +117,13 @@ fn test_final_class_extension_forbidden() {
 fn test_trait_method_collision_detected_and_enforced() {
     let source = r#"
         trait TraitA {
-            public function sharedMethod(): string {
+            public fun sharedMethod(): string {
                 return "A";
             }
         }
 
         trait TraitB {
-            public function sharedMethod(): string {
+            public fun sharedMethod(): string {
                 return "B";
             }
         }
@@ -144,13 +144,13 @@ fn test_trait_method_collision_detected_and_enforced() {
 fn test_trait_method_collision_resolved_by_insteadof() {
     let source = r#"
         trait TraitA {
-            public function sharedMethod(): string {
+            public fun sharedMethod(): string {
                 return "A";
             }
         }
 
         trait TraitB {
-            public function sharedMethod(): string {
+            public fun sharedMethod(): string {
                 return "B";
             }
         }
@@ -173,13 +173,13 @@ fn test_trait_method_collision_resolved_by_insteadof() {
 fn test_trait_method_collision_resolved_by_class_override() {
     let source = r#"
         trait TraitA {
-            public function sharedMethod(): string {
+            public fun sharedMethod(): string {
                 return "A";
             }
         }
 
         trait TraitB {
-            public function sharedMethod(): string {
+            public fun sharedMethod(): string {
                 return "B";
             }
         }
@@ -187,7 +187,7 @@ fn test_trait_method_collision_resolved_by_class_override() {
         class ResolvedClass {
             use TraitA, TraitB;
 
-            public function sharedMethod(): string {
+            public fun sharedMethod(): string {
                 return "Resolved";
             }
         }
@@ -204,26 +204,26 @@ fn test_trait_method_collision_resolved_by_class_override() {
 fn test_final_class_and_cha_devirtualization_guarantee() {
     let source = r#"
         final class GuaranteedFinalModel {
-            public function compute(): int {
+            public fun compute(): int {
                 return 100;
             }
         }
 
         class OpenModelWithoutOverrides {
-            public function calculate(): int {
+            public fun calculate(): int {
                 return 200;
             }
         }
 
         class BaseWithOverride {
-            public function run(): int {
+            public fun run(): int {
                 return 1;
             }
         }
 
         class ChildOverride extends BaseWithOverride {
             #[Override]
-            public function run(): int {
+            public fun run(): int {
                 return 2;
             }
         }
@@ -247,15 +247,15 @@ fn test_non_reserved_identifiers_open_sealed_override() {
     // Proves 100% PHP compatibility: open, sealed, and override are NOT reserved keywords
     let source = r#"
         class ResourceHandler {
-            public function open(): string {
+            public fun open(): string {
                 return "opened";
             }
 
-            public function sealed(): string {
+            public fun sealed(): string {
                 return "sealed_box";
             }
 
-            public function override(): string {
+            public fun override(): string {
                 return "override_flag";
             }
         }

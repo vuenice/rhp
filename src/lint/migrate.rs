@@ -77,6 +77,7 @@ pub struct MigrateFileResult {
     pub echo_response_count: usize,
     pub rade_directive_count: usize,
     pub pdo_migrated_count: usize,
+    pub function_keyword_count: usize,
     pub warnings: Vec<String>,
     #[serde(skip)]
     pub original_content: String,
@@ -116,7 +117,8 @@ impl MigrateFileResult {
             + self.ob_rewritten_count
             + self.echo_response_count
             + self.rade_directive_count
-            + self.pdo_migrated_count;
+            + self.pdo_migrated_count
+            + self.function_keyword_count;
         if self.modified && count == 0 {
             1
         } else {
@@ -231,6 +233,9 @@ impl MigrateReport {
                     if res.pdo_migrated_count > 0 {
                         out.push_str(&format!("      ~ {} PDO query sequence(s) migrated to DB::select()\n", res.pdo_migrated_count));
                     }
+                    if res.function_keyword_count > 0 {
+                        out.push_str(&format!("      ~ {} `function` keyword(s) migrated to `fun` / `fn`\n", res.function_keyword_count));
+                    }
                     for w in &res.warnings {
                         out.push_str(&format!("      ⚠ {}\n", w));
                     }
@@ -337,6 +342,7 @@ pub fn migrate_source_with_options_and_context(
     let mut echo_response_count = 0;
     let mut rade_directive_count = 0;
     let mut pdo_migrated_count = 0;
+    let mut function_keyword_count = 0;
     let mut warnings = Vec::new();
 
     // Step -0.1: Transpile PHP template tags (<?=, <?php if (...): ?>, <?php foreach (...): ?>) to Rade directives
@@ -502,6 +508,12 @@ pub fn migrate_source_with_options_and_context(
     param_type_count += p_type_count;
     current = after_params;
 
+    // Step 4.6: Replace `function` keyword with `fun` (declarations/methods/imports) and `fn` (closures, stripping `use (...)`)
+    let (after_fun_kw, fk_count, fk_warnings) = migrate_function_keyword(&current);
+    function_keyword_count += fk_count;
+    warnings.extend(fk_warnings);
+    current = after_fun_kw;
+
     // Step 5: Detect non-UTF-8 strings and update function parameters receiving them to 'byte'
     let (after_bytes, byte_param_count) = upgrade_binary_string_arguments(&current);
     current = after_bytes;
@@ -584,6 +596,7 @@ pub fn migrate_source_with_options_and_context(
         echo_response_count,
         rade_directive_count,
         pdo_migrated_count,
+        function_keyword_count,
         warnings,
         original_content: source.to_string(),
         migrated_content: current.clone(),
@@ -688,6 +701,7 @@ pub struct ProjectItem {
     pub echo_response_count: usize,
     pub rade_directive_count: usize,
     pub pdo_migrated_count: usize,
+    pub function_keyword_count: usize,
     pub warnings: Vec<String>,
     pub target_path: Option<PathBuf>,
 }
@@ -722,7 +736,8 @@ impl ProjectItem {
             + self.ob_rewritten_count
             + self.echo_response_count
             + self.rade_directive_count
-            + self.pdo_migrated_count;
+            + self.pdo_migrated_count
+            + self.function_keyword_count;
         if self.current_content != self.original_content && count == 0 {
             1
         } else {
@@ -1251,6 +1266,7 @@ pub fn migrate_project_in_stages(
                     echo_response_count: 0,
                     rade_directive_count: 0,
                     pdo_migrated_count: 0,
+                    function_keyword_count: 0,
                     warnings: Vec::new(),
                     target_path,
                 });
@@ -1280,6 +1296,12 @@ pub fn migrate_project_in_stages(
         let (after_params, p_type_count) = migrate_php_parameter_and_property_types(&item.current_content);
         item.param_type_count += p_type_count;
         item.current_content = after_params;
+
+        // Replace `function` keyword with `fun` / `fn` (stripping `use (...)`)
+        let (after_fun_kw, fk_count, fk_warnings) = migrate_function_keyword(&item.current_content);
+        item.function_keyword_count += fk_count;
+        item.warnings.extend(fk_warnings);
+        item.current_content = after_fun_kw;
 
         // NOTE: Return type `:` -> `->` migration belongs right here (after parameter & nullable
         // rewrites, and before AST-based `fix_parameter_order_detailed` and
@@ -1564,6 +1586,7 @@ pub fn migrate_project_in_stages(
             echo_response_count: item.echo_response_count,
             rade_directive_count: item.rade_directive_count,
             pdo_migrated_count: item.pdo_migrated_count,
+            function_keyword_count: item.function_keyword_count,
             warnings: item.warnings.clone(),
             original_content: item.original_content.clone(),
             migrated_content: item.current_content.clone(),
@@ -7362,6 +7385,119 @@ fn is_comment_token(tok: &Token<'_>) -> bool {
 
 /// Migrates PHP parameter types (`Type $param`) and class property types (`public Type $prop;`)
 /// to RHP colon syntax (`$param: Type`, `public $prop: Type;`).
+/// Replace PHP's `function` keyword with `fun` (for named functions, methods, and `use fun` imports)
+/// or `fn` (for anonymous closures, stripping `use ($var, ...)` clauses since RHP closures auto-capture).
+pub fn migrate_function_keyword(source: &str) -> (String, usize, Vec<String>) {
+    let tokens = match Lexer::tokenize(source) {
+        Ok(t) => t,
+        Err(_) => return (source.to_string(), 0, Vec::new()),
+    };
+    if tokens.is_empty() {
+        return (source.to_string(), 0, Vec::new());
+    }
+
+    let n = tokens.len();
+    let mut edits: Vec<(usize, usize, String)> = Vec::new();
+    let mut warnings: Vec<String> = Vec::new();
+    let mut count = 0usize;
+
+    let mut i = 0;
+    while i < n {
+        if tokens[i].token == Token::Function {
+            let fn_span = tokens[i].span;
+            let mut j = i + 1;
+            while j < n && is_comment_token(&tokens[j].token) {
+                j += 1;
+            }
+
+            if j < n && tokens[j].token == Token::OpenParen {
+                // Anonymous closure: `[static] function (...) [use (...)] [: Ret] { ... }`
+                edits.push((fn_span.start, fn_span.end, "fn".to_string()));
+                count += 1;
+
+                // Find matching CloseParen for parameter list
+                let mut depth = 1usize;
+                let mut p = j + 1;
+                while p < n && depth > 0 {
+                    match tokens[p].token {
+                        Token::OpenParen => depth += 1,
+                        Token::CloseParen => depth -= 1,
+                        _ => {}
+                    }
+                    if depth > 0 {
+                        p += 1;
+                    }
+                }
+
+                if p < n && tokens[p].token == Token::CloseParen {
+                    let close_paren_end = tokens[p].span.end;
+                    let mut k = p + 1;
+                    while k < n && is_comment_token(&tokens[k].token) {
+                        k += 1;
+                    }
+
+                    // Check for `use (...)` clause
+                    if k < n && tokens[k].token == Token::Use {
+                        let mut u_open = k + 1;
+                        while u_open < n && is_comment_token(&tokens[u_open].token) {
+                            u_open += 1;
+                        }
+                        if u_open < n && tokens[u_open].token == Token::OpenParen {
+                            let mut u_depth = 1usize;
+                            let mut u_close = u_open + 1;
+                            let mut has_by_ref = false;
+                            while u_close < n && u_depth > 0 {
+                                match tokens[u_close].token {
+                                    Token::OpenParen => u_depth += 1,
+                                    Token::CloseParen => u_depth -= 1,
+                                    Token::Ampersand => has_by_ref = true,
+                                    _ => {}
+                                }
+                                if u_depth > 0 {
+                                    u_close += 1;
+                                }
+                            }
+                            if u_close < n && tokens[u_close].token == Token::CloseParen {
+                                if has_by_ref {
+                                    warnings.push(format!(
+                                        "Line {}: Closure `use (&$...)` by-reference capture is not supported in RHP; `use (...)` was stripped (closures auto-capture by value).",
+                                        tokens[k].span.line
+                                    ));
+                                }
+                                edits.push((close_paren_end, tokens[u_close].span.end, String::new()));
+                                i = u_close + 1;
+                                continue;
+                            }
+                        }
+                    }
+                }
+            } else {
+                // Named function declaration, class/interface/trait/enum method, or `use function ...`
+                edits.push((fn_span.start, fn_span.end, "fun".to_string()));
+                count += 1;
+            }
+        }
+        i += 1;
+    }
+
+    if edits.is_empty() {
+        return (source.to_string(), 0, warnings);
+    }
+
+    edits.sort_by_key(|e| e.0);
+    let mut out = String::with_capacity(source.len());
+    let mut cursor = 0usize;
+    for (start, end, rep) in edits {
+        if start >= cursor && end <= source.len() {
+            out.push_str(&source[cursor..start]);
+            out.push_str(&rep);
+            cursor = end;
+        }
+    }
+    out.push_str(&source[cursor..]);
+    (out, count, warnings)
+}
+
 /// Preserves prefix nullable `?Type` as `$param: ?Type` and `$prop: ?Type`.
 pub fn migrate_php_parameter_and_property_types(source: &str) -> (String, usize) {
     let tokens = match Lexer::tokenize(source) {
@@ -7399,7 +7535,7 @@ pub fn migrate_php_parameter_and_property_types(source: &str) -> (String, usize)
                 }
                 brace_depth = brace_depth.saturating_sub(1);
             }
-            Token::Function | Token::Fn => {
+            Token::Function | Token::Fun | Token::Fn => {
                 let mut j = i + 1;
                 while j < n && is_comment_token(&tokens[j].token) {
                     j += 1;
@@ -7444,7 +7580,7 @@ pub fn migrate_php_parameter_and_property_types(source: &str) -> (String, usize)
                 {
                     m_end += 1;
                 }
-                if m_end < n && !matches!(tokens[m_end].token, Token::Function | Token::Const | Token::Use) {
+                if m_end < n && !matches!(tokens[m_end].token, Token::Function | Token::Fun | Token::Const | Token::Use) {
                     let mut stmt_end = m_end;
                     let mut p_depth = 0;
                     let mut b_depth = 0;
@@ -8078,13 +8214,23 @@ pub fn extract_function_signatures(source: &str) -> HashMap<String, Vec<String>>
             continue;
         }
 
-        // Check for function declaration
-        let is_func_kw = (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_')
+        // Check for function declaration (`fun` or `function`)
+        let kw_len = if (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_')
             && bytes[i..].starts_with(b"function")
-            && (i + 8 == n || !bytes[i + 8].is_ascii_alphanumeric() && bytes[i + 8] != b'_');
+            && (i + 8 == n || !bytes[i + 8].is_ascii_alphanumeric() && bytes[i + 8] != b'_')
+        {
+            Some(8)
+        } else if (i == 0 || !bytes[i - 1].is_ascii_alphanumeric() && bytes[i - 1] != b'_')
+            && bytes[i..].starts_with(b"fun")
+            && (i + 3 == n || !bytes[i + 3].is_ascii_alphanumeric() && bytes[i + 3] != b'_')
+        {
+            Some(3)
+        } else {
+            None
+        };
 
-        if is_func_kw {
-            let mut p = i + 8;
+        if let Some(len) = kw_len {
+            let mut p = i + len;
             while p < n && (bytes[p] == b' ' || bytes[p] == b'\t' || bytes[p] == b'\r' || bytes[p] == b'\n') {
                 p += 1;
             }
@@ -8335,7 +8481,7 @@ fn extract_callee_preceding_paren(source: &str, _mask: &[bool], open_paren: usiz
     // Check if simple_name is a non-call keyword
     let non_call_keywords = [
         "if", "elseif", "while", "for", "foreach", "switch", "match", "catch",
-        "declare", "function", "fn", "return", "echo", "print", "list", "array",
+        "declare", "fun", "function", "fn", "return", "echo", "print", "list", "array",
         "isset", "empty", "unset", "eval", "include", "include_once", "require", "require_once",
     ];
     if non_call_keywords.contains(&simple_name.as_str()) {
@@ -8348,8 +8494,10 @@ fn extract_callee_preceding_paren(source: &str, _mask: &[bool], open_paren: usiz
         q -= 1;
     }
 
-    // If preceded by 'function', this is a declaration, not a call
-    if q >= 8 && &bytes[q - 8..q] == b"function" && (q == 8 || !bytes[q - 9].is_ascii_alphanumeric() && bytes[q - 9] != b'_') {
+    // If preceded by 'fun' or 'function', this is a declaration, not a call
+    if (q >= 8 && &bytes[q - 8..q] == b"function" && (q == 8 || !bytes[q - 9].is_ascii_alphanumeric() && bytes[q - 9] != b'_'))
+        || (q >= 3 && &bytes[q - 3..q] == b"fun" && (q == 3 || !bytes[q - 4].is_ascii_alphanumeric() && bytes[q - 4] != b'_'))
+    {
         return None;
     }
 

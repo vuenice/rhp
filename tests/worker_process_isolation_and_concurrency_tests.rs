@@ -8,7 +8,7 @@
 //! - Fault isolation & panic boundaries: exceptions, runtime errors, or panics in user requests are caught
 //!   cleanly and do not kill the worker pool or crash the parent server.
 //! - Superglobals injection: `$_GET`, `$_POST`, `$_SERVER`, `$_COOKIE` are accessible inside request VMs.
-//! - Direct pre-compiled function calls (`WorkerPayload::Call`) with zero parsing overhead.
+//! - Direct pre-compiled fun calls (`WorkerPayload::Call`) with zero parsing overhead.
 //! - Worker pool metrics tracking and graceful shutdown.
 
 use std::time::Duration;
@@ -25,7 +25,7 @@ fn test_multi_threaded_worker_pool_concurrency() {
         class OrderCalculator {
             public static $taxRate: int = 15;
 
-            public static function computeTotal($subtotal: int, $shipping: int): int {
+            public static fun computeTotal($subtotal: int, $shipping: int): int {
                 $tax = ($subtotal * self::$taxRate) / 100;
                 return $subtotal + $shipping + $tax;
             }
@@ -86,17 +86,17 @@ fn test_copy_on_write_state_isolation_static_properties() {
             public static $counter: int = 100;
             public static $activeZone: string = "us-east-1";
 
-            public static function mutate($delta: int, $zone: string): int {
+            public static fun mutate($delta: int, $zone: string): int {
                 self::$counter = self::$counter + $delta;
                 self::$activeZone = $zone;
                 return self::$counter;
             }
 
-            public static function get(): int {
+            public static fun get(): int {
                 return self::$counter;
             }
 
-            public static function getZone(): string {
+            public static fun getZone(): string {
                 return self::$activeZone;
             }
         }
@@ -157,7 +157,7 @@ fn test_copy_on_write_state_isolation_static_properties() {
 fn test_request_facade_injection_and_isolation() {
     let parent_code = r#"
         class RequestInspector {
-            public static function handle(): string {
+            public static fun handle(): string {
                 $user = Request::get("user");
                 $action = Request::get("action");
                 $method = Request::server("REQUEST_METHOD");
@@ -196,7 +196,7 @@ fn test_request_facade_injection_and_isolation() {
 fn test_fault_isolation_and_panic_boundary() {
     let parent_code = r#"
         class SafeService {
-            public static function ping(): string {
+            public static fun ping(): string {
                 return "pong";
             }
         }
@@ -243,7 +243,7 @@ fn test_fault_isolation_and_panic_boundary() {
 #[test]
 fn test_direct_precompiled_function_call_concurrency() {
     let parent_code = r#"
-        function calculateHash($id: int, $salt: string): string {
+        fun calculateHash($id: int, $salt: string): string {
             return "hash:{$id}-{$salt}";
         }
     "#;
@@ -251,7 +251,7 @@ fn test_direct_precompiled_function_call_concurrency() {
     let state = ParentProcess::boot(parent_code).expect("Parent boot");
     let pool = state.spawn_worker_threads(4).expect("Spawn pool");
 
-    // Dispatch direct function calls with ZERO parsing overhead
+    // Dispatch direct fun calls with ZERO parsing overhead
     let mut requests = Vec::new();
     for i in 0..8 {
         requests.push(
@@ -278,7 +278,7 @@ fn test_process_cow_worker_model() {
         class HeavyFramework {
             public static $stateVersion: int = 42;
 
-            public static function executeJob($id: int): string {
+            public static fun executeJob($id: int): string {
                 self::$stateVersion = self::$stateVersion + $id;
                 print("job_executed;");
                 return "res_" + string(self::$stateVersion);
@@ -372,7 +372,7 @@ fn test_ipc_binary_serialization_round_trip() {
 fn test_worker_pool_builder_and_timeout() {
     let parent_code = r#"
         class QuickService {
-            public static function quickWork(): string {
+            public static fun quickWork(): string {
                 return "done";
             }
         }
@@ -397,7 +397,7 @@ fn test_worker_pool_builder_and_timeout() {
 fn test_worker_pool_graceful_shutdown() {
     let parent_code = r#"
         class WorkerService {
-            public static function work(): int {
+            public static fun work(): int {
                 return 42;
             }
         }

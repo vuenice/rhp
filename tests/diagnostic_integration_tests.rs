@@ -8,7 +8,7 @@ use rhp::type_system::checker::C_STYLE_FOR_DEPRECATION;
 
 #[test]
 fn test_diagnostic_source_of_truth_ndjson_and_schema() {
-    let bad_code = r#"fn total($a, $b) {
+    let bad_code = r#"fun total($a, $b) {
     return add($a, );
 }
 "#;
@@ -71,7 +71,7 @@ fn test_diagnostic_source_of_truth_ndjson_and_schema() {
 
 #[test]
 fn test_diagnostic_json_short_format_drops_rendered_and_labels() {
-    let bad_code = r#"fn total($a, $b) {
+    let bad_code = r#"fun total($a, $b) {
     return add($a, );
 }
 "#;
@@ -92,7 +92,7 @@ fn test_diagnostic_json_short_format_drops_rendered_and_labels() {
 
 #[test]
 fn test_diagnostic_human_format_rust_elm_style() {
-    let bad_code = r#"fn total($a, $b) {
+    let bad_code = r#"fun total($a, $b) {
     return add($a, );
 }
 "#;
@@ -114,7 +114,7 @@ fn test_cli_rhp_check_ndjson_stream_with_summary() {
     let _ = fs::create_dir_all(&temp_dir);
     let temp_file = temp_dir.join("calc.rhp");
 
-    let bad_code = "fn total($a, $b) {\n    return add($a, );\n}\n";
+    let bad_code = "fun total($a, $b) {\n    return add($a, );\n}\n";
     fs::write(&temp_file, bad_code).expect("write temp file");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -152,7 +152,7 @@ fn test_cli_rhp_check_json_short_format() {
     let _ = fs::create_dir_all(&temp_dir);
     let temp_file = temp_dir.join("calc.rhp");
 
-    let bad_code = "fn total($a, $b) {\n    return add($a, );\n}\n";
+    let bad_code = "fun total($a, $b) {\n    return add($a, );\n}\n";
     fs::write(&temp_file, bad_code).expect("write temp file");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -183,7 +183,7 @@ fn test_cli_rhp_check_clean_file_exits_zero() {
     let _ = fs::create_dir_all(&temp_dir);
     let temp_file = temp_dir.join("clean.rhp");
 
-    let valid_code = "function add($a: int, $b: int): int {\n    return $a + $b;\n}\n";
+    let valid_code = "fun add($a: int, $b: int): int {\n    return $a + $b;\n}\n";
     fs::write(&temp_file, valid_code).expect("write temp file");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -258,15 +258,15 @@ fn test_cascading_error_suppression_and_cap() {
     // A missing closing brace causing multiple downstream syntax anomalies
     let cascading_code = r#"
 class Broken {
-    public function foo() {
+    public fun foo() {
         $x = 10;
         // missing closing brace
 
-    public function bar() {
+    public fun bar() {
         return 20;
     }
 
-    public function baz() {
+    public fun baz() {
         return 30;
     }
 }
@@ -280,7 +280,7 @@ class Broken {
 #[test]
 fn test_utf16_column_units_and_byte_offsets() {
     // UTF-8 multi-byte characters (emoji 😀 is 4 UTF-8 bytes, 2 UTF-16 code units)
-    let source = "/* 😀 */ fn total($a, ) {}";
+    let source = "/* 😀 */ fun total($a, ) {}";
     let file = rhp::lexer::SourceFile::new(0, "test.rhp", source);
 
     let (line, col_char) = file.line_col(9);

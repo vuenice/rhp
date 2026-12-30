@@ -23,11 +23,11 @@ fn run_php_err(source: &str, file_path: Option<&str>) -> Result<PhpValue, rhp::v
 #[test]
 fn test_exception_instantiation_site_captured_not_thrown() {
     let code = r#"
-        function createException() {
+        fun createException() {
             return new Exception("captured at instantiation");
         }
 
-        function throwLater($e) {
+        fun throwLater($e) {
             throw $e;
         }
 
@@ -106,16 +106,16 @@ fn test_exception_previous_chaining() {
 fn test_lazy_get_trace_caller_frames() {
     let code = r#"
         class OrderService {
-            public static function process() {
+            public static fun process() {
                 return self::validate();
             }
 
-            public static function validate() {
+            public static fun validate() {
                 return new Exception("invalid order");
             }
         }
 
-        function trigger() {
+        fun trigger() {
             return OrderService::process();
         }
 
@@ -151,7 +151,7 @@ fn test_lazy_get_trace_caller_frames() {
 #[test]
 fn test_zend_exception_ignore_args_behavior() {
     let code = r#"
-        function helperWithSecrets($user, $apiKey) {
+        fun helperWithSecrets($user, $apiKey) {
             return new Exception("secret failure");
         }
 
@@ -339,7 +339,7 @@ fn test_custom_user_exception_class_hierarchy_and_constructor() {
         class CustomAppException extends RuntimeException {
             public $customMeta;
 
-            public function __construct($message, $code = 0, $meta = "default") {
+            public fun __construct($message, $code = 0, $meta = "default") {
                 parent::__construct($message, $code);
                 $this->customMeta = $meta;
             }

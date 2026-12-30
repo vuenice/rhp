@@ -20,14 +20,14 @@ fn pure_function_allows_pure_calls_and_rejects_io() {
 #pure
 #param $x: int
 #returns int
-function addOne($x: int): int {
+fun addOne($x: int): int {
     return $x + 1;
 }
 
 #pure
 #param $x: int
 #returns int
-function addTwo($x: int): int {
+fun addTwo($x: int): int {
     return addOne($x) + 1;
 }
 "#;
@@ -37,7 +37,7 @@ function addTwo($x: int): int {
 #pure
 #param $s: string
 #returns void
-function badPrint($s: string) {
+fun badPrint($s: string) {
     println($s);
 }
 "#;
@@ -55,7 +55,7 @@ fn effects_contract_allows_declared_effects_and_rejects_others() {
 #effects(io, db)
 #param $msg: string
 #returns void
-function logAndQuery($msg: string) {
+fun logAndQuery($msg: string) {
     println($msg);
     Log::info($msg);
 }
@@ -65,7 +65,7 @@ function logAndQuery($msg: string) {
     let bad_src = r#"<?php
 #effects(io)
 #returns string
-function fetchSomething(): string {
+fun fetchSomething(): string {
     $res = HTTP::get("https://example.com");
     return $res->body();
 }
@@ -83,7 +83,7 @@ fn compiler_distinguishes_pure_vs_impure_closures() {
     let src = r#"<?php
 #pure
 #returns int
-function runPure(): int {
+fun runPure(): int {
     $pureFn = fn($x: int): int => $x * 2;
     return $pureFn(21);
 }
@@ -94,8 +94,8 @@ function runPure(): int {
     let impure_in_pure = r#"<?php
 #pure
 #returns void
-function runImpure() {
-    $impureFn = function($x: int): int {
+fun runImpure() {
+    $impureFn = fn($x: int): int {
         println($x);
         return $x;
     };
@@ -117,7 +117,7 @@ function runImpure() {
 fn pure_vs_impure_closure_type_is_recorded() {
     let src = r#"<?php
 $pure = fn($x: int): int => $x + 1;
-$impure = function($x: int): int {
+$impure = fn($x: int): int {
     println($x);
     return $x;
 };
@@ -149,7 +149,7 @@ fn colocated_test_blocks_are_skipped_at_runtime_and_run_by_test_runner() {
 #pure
 #param $n: int
 #returns int
-function double($n: int): int {
+fun double($n: int): int {
     return $n * 2;
 }
 

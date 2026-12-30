@@ -6,11 +6,11 @@ fn test_foreach_custom_iterator_aggregate() {
         class TeamList implements IteratorAggregate {
             private $members: array;
 
-            public function __construct($members: array) {
+            public fun __construct($members: array) {
                 $this->members = $members;
             }
 
-            public function getIterator(): Traversable {
+            public fun getIterator(): Traversable {
                 return new ArrayIterator($this->members);
             }
         }
@@ -42,29 +42,29 @@ fn test_foreach_custom_iterator_step_by_step() {
             private $end: int;
             private $curr: int;
 
-            public function __construct($start: int, $end: int) {
+            public fun __construct($start: int, $end: int) {
                 $this->start = $start;
                 $this->end = $end;
                 $this->curr = $start;
             }
 
-            public function rewind(): void {
+            public fun rewind(): void {
                 $this->curr = $this->start;
             }
 
-            public function valid(): bool {
+            public fun valid(): bool {
                 return $this->curr <= $this->end;
             }
 
-            public function current(): mixed {
+            public fun current(): mixed {
                 return $this->curr * 10;
             }
 
-            public function key(): mixed {
+            public fun key(): mixed {
                 return $this->curr - $this->start;
             }
 
-            public function next(): void {
+            public fun next(): void {
                 $this->curr += 1;
             }
         }
@@ -138,20 +138,20 @@ fn test_foreach_nested_loops_and_matrices() {
     let source = r#"
         class MatrixRow implements IteratorAggregate {
             private $cells: array;
-            public function __construct($cells: array) {
+            public fun __construct($cells: array) {
                 $this->cells = $cells;
             }
-            public function getIterator(): Traversable {
+            public fun getIterator(): Traversable {
                 return new ArrayIterator($this->cells);
             }
         }
 
         class MatrixGrid implements IteratorAggregate {
             private $rows: array;
-            public function __construct($rows: array) {
+            public fun __construct($rows: array) {
                 $this->rows = $rows;
             }
-            public function getIterator(): Traversable {
+            public fun getIterator(): Traversable {
                 return new ArrayIterator($this->rows);
             }
         }
@@ -180,10 +180,10 @@ fn test_foreach_break_and_continue_on_object() {
     let source = r#"
         class NumberBox implements IteratorAggregate {
             private $numbers: array;
-            public function __construct($nums: array) {
+            public fun __construct($nums: array) {
                 $this->numbers = $nums;
             }
-            public function getIterator(): Traversable {
+            public fun getIterator(): Traversable {
                 return new ArrayIterator($this->numbers);
             }
         }
@@ -360,7 +360,7 @@ fn test_instanceof_and_type_contracts() {
 #[test]
 fn test_iterable_parameter_type_hint_contract() {
     let source = r#"
-        function sumIterable($items: iterable): int {
+        fun sumIterable($items: iterable): int {
             $total = 0;
             foreach ($items as $val) {
                 $total += $val;

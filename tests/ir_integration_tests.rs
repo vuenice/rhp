@@ -52,7 +52,7 @@ fn test_flat_copy_opcode_and_standalone_expr_compilation() {
 #[test]
 fn test_function_boundary_contracts_and_dynamic_body_register_allocation() {
     let source = r#"
-        function calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05): float {
+        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05): float {
             $subtotal = $quantity * $price;
             $tax = $subtotal * $taxRate;
             $total: float = $subtotal + $tax;
@@ -441,18 +441,18 @@ fn test_classes_constructor_promotion_enums_and_try_catch_exception_table() {
         }
 
         interface Payable {
-            public function total(): float;
+            public fun total(): float;
         }
 
         class Order implements Payable {
             public const CURRENCY = 'USD';
 
-            public function __construct(
+            public fun __construct(
                 public readonly $id: int,
                 private $amount: float
             ) {}
 
-            public function total(): float {
+            public fun total(): float {
                 return $this->amount;
             }
         }
@@ -514,7 +514,7 @@ fn test_classes_constructor_promotion_enums_and_try_catch_exception_table() {
 
 #[test]
 fn test_source_span_mapping_and_disassembler() {
-    let source = r#"function add($a: int, $b: int): int {
+    let source = r#"fun add($a: int, $b: int): int {
     return $a + $b;
 }
 $res = add(10, 20);

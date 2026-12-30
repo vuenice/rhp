@@ -156,7 +156,7 @@ fn test_in_process_native_function_blocking_dispatch() {
     clear_rust_modules();
     clear_tier2_plugins();
 
-    // Register an in-process native extension function marked as blocking
+    // Register an in-process native extension fun marked as blocking
     register_in_process_native_function(
         "Argon2Native",
         "hash",

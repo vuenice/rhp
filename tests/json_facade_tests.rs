@@ -52,12 +52,12 @@ fn parse_returns_dict_and_rejects_a_json_array() {
 fn serialize_and_deserialize_roundtrip_a_class() {
     let source = r#"
         class Order {
-            public function __construct(
+            public fun __construct(
                 public readonly $id: int,
                 private $amount: float
             ) {}
 
-            public function total(): float {
+            public fun total(): float {
                 return $this->amount;
             }
         }

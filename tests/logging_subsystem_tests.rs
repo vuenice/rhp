@@ -234,7 +234,7 @@ fn test_userland_custom_handler_class() {
     let code = r#"
         class MemoryLogger {
             public $captured: list = [];
-            public function handle($record: dict): void {
+            public fun handle($record: dict): void {
                 $this->captured = Arr::list([...$this->captured, $record["message"]]);
             }
         }

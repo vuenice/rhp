@@ -3145,7 +3145,12 @@ impl TypeChecker {
                 Ok(false)
             }
 
-            StmtKind::Block(stmts) => self.check_statements(stmts, env, ctx),
+            StmtKind::Block(stmts) => {
+                env.enter_block();
+                let res = self.check_statements(stmts, env, ctx);
+                env.exit_block();
+                res
+            }
 
             StmtKind::Expr(expr) => {
                 let ty = self.infer_expr(expr, env, ctx, None)?;
@@ -3194,19 +3199,20 @@ impl TypeChecker {
                     None
                 };
 
-                let mut is_const_decl = false;
+                let mut var_kind: Option<crate::ast::contract::LocalVarKind> = None;
                 if let Some(c) = contract {
+                    use crate::ast::contract::LocalVarKind;
                     use crate::type_system::contracts::{
                         is_contract_type_refinement, sized_int_bounds, ContractAtomInfo,
                         ContractTypeInfo,
                     };
-                    if let Some((c_var, c_ty, is_const, dir_span)) = c.local_var_directive() {
-                        is_const_decl = is_const;
-                        let directive_name = if is_const { "#const" } else { "#var" };
-                        let rule_name = if is_const {
-                            "Rule 6: Local #const"
-                        } else {
-                            "Rule 5: Local #var"
+                    if let Some((c_var, c_ty, kind, dir_span)) = c.local_var_directive() {
+                        var_kind = Some(kind);
+                        let directive_name = kind.directive_name();
+                        let rule_name = match kind {
+                            LocalVarKind::Const => "Rule 6: Local #const",
+                            LocalVarKind::Let => "Rule 7: Local #let",
+                            LocalVarKind::Var => "Rule 5: Local #var",
                         };
                         let c_bare = c_var.bare_name();
                         let v_bare = var.bare_name();
@@ -3223,7 +3229,7 @@ impl TypeChecker {
                             )
                             .with_secondary_label(var.span, "Target variable declared here"));
                         }
-                        if is_const && init.is_none() {
+                        if kind.is_const() && init.is_none() {
                             return Err(TypeError::new(
                                 TypeErrorKind::ContractViolation {
                                     rule: rule_name.to_string(),
@@ -3302,22 +3308,34 @@ impl TypeChecker {
                 }
 
                 if let Some(declared_ty) = declared_ty {
-                    if is_const_decl {
-                        env.declare_const(
-                            var.name,
-                            declared_ty,
-                            init_ty.as_ref(),
-                            stmt.span,
-                            Some(&self.result.hierarchy),
-                        )?;
-                    } else {
-                        env.declare_typed(
-                            var.name,
-                            declared_ty,
-                            init_ty.as_ref(),
-                            stmt.span,
-                            Some(&self.result.hierarchy),
-                        )?;
+                    match var_kind {
+                        Some(crate::ast::contract::LocalVarKind::Const) => {
+                            env.declare_const(
+                                var.name,
+                                declared_ty,
+                                init_ty.as_ref(),
+                                stmt.span,
+                                Some(&self.result.hierarchy),
+                            )?;
+                        }
+                        Some(crate::ast::contract::LocalVarKind::Let) => {
+                            env.declare_let(
+                                var.name,
+                                declared_ty,
+                                init_ty.as_ref(),
+                                stmt.span,
+                                Some(&self.result.hierarchy),
+                            )?;
+                        }
+                        _ => {
+                            env.declare_typed(
+                                var.name,
+                                declared_ty,
+                                init_ty.as_ref(),
+                                stmt.span,
+                                Some(&self.result.hierarchy),
+                            )?;
+                        }
                     }
                 } else if let Some(inferred) = init_ty {
                     env.assign_inferred(
@@ -4399,7 +4417,39 @@ impl TypeChecker {
                 Literal::Null => RhpType::Null,
             },
 
-            ExprKind::Variable(var) => env.get_type(var.name).unwrap_or(RhpType::Dynamic),
+            ExprKind::Variable(var) => {
+                if let Some(ty) = env.get_type(var.name) {
+                    ty
+                } else if let Some((is_const, decl_span)) = env.get_out_of_scope_block_var(var.name) {
+                    let directive = if is_const { "#const" } else { "#let" };
+                    let rule = if is_const {
+                        "Rule 6: Local #const"
+                    } else {
+                        "Rule 7: Local #let"
+                    };
+                    let var_name = if var.name.starts_with('$') {
+                        var.name.to_string()
+                    } else {
+                        format!("${}", var.name)
+                    };
+                    return Err(TypeError::new(
+                        TypeErrorKind::ContractViolation {
+                            rule: rule.to_string(),
+                            message: format!(
+                                "`{}` variable '{}' cannot be accessed outside its declaring block",
+                                directive, var_name
+                            ),
+                        },
+                        expr.span,
+                    )
+                    .with_secondary_label(
+                        decl_span,
+                        format!("`{}` variable declared here", directive),
+                    ));
+                } else {
+                    RhpType::Dynamic
+                }
+            }
 
             ExprKind::Ident(ident) => match ident.name {
                 "self" | "static" => ctx
@@ -4799,8 +4849,16 @@ impl TypeChecker {
                 ..
             } => {
                 let current_class = ctx.and_then(|c| c.enclosing_class.as_deref());
-                let mut closure_env = TypeEnvironment::new();
-                if !*is_static {
+                let mut closure_env = if uses.is_empty() {
+                    let mut cloned = env.clone();
+                    if *is_static {
+                        cloned.unset("$this");
+                    }
+                    cloned
+                } else {
+                    TypeEnvironment::new()
+                };
+                if !*is_static && !uses.is_empty() {
                     let this_ty = if let Some(t) = env.get_type("$this") {
                         Some(t)
                     } else if current_class.is_none() {
@@ -7867,7 +7925,7 @@ mod struct_tests {
 
         #param $rows: list<UserRow>
         #returns int
-        function countRows($rows: list): int {
+        fun countRows($rows: list): int {
             return count($rows);
         }
 
@@ -7938,7 +7996,7 @@ mod struct_tests {
         assert!(err_method.to_string().contains("struct 'User' cannot have behavior, use class"));
 
         let err_dict = check_src(&format!(
-            "{base}function takeDict($d: dict): void {{}}\ntakeDict($u);"
+            "{base}fun takeDict($d: dict): void {{}}\ntakeDict($u);"
         ))
         .expect_err("should reject passing struct where dict expected");
         assert!(err_dict.to_string().contains("User"));
@@ -7971,17 +8029,17 @@ mod nested_decl_tests {
         let src = r#"
         if (true) {
             trait GreetTrait {
-                public function greet($name: string): string {
+                public fun greet($name: string): string {
                     return "hi " + $name;
                 }
             }
             interface GreeterInterface {
-                public function greet($name: string): string;
+                public fun greet($name: string): string;
             }
             class Greeter implements GreeterInterface {
                 use GreetTrait;
             }
-            function makeGreeter(): Greeter {
+            fun makeGreeter(): Greeter {
                 return new Greeter();
             }
         }
@@ -7996,13 +8054,13 @@ mod nested_decl_tests {
         let src = r#"
         if (true) {
             trait CondTrait {
-                public function firstMethod(): string {
+                public fun firstMethod(): string {
                     return "first";
                 }
             }
         } else {
             trait CondTrait {
-                public function secondMethod(): int {
+                public fun secondMethod(): int {
                     return 42;
                 }
             }
@@ -8016,14 +8074,14 @@ mod nested_decl_tests {
         let src = r#"
         namespace Alpha {
             trait SharedTrait {
-                public function alphaOnly(): string {
+                public fun alphaOnly(): string {
                     return "a";
                 }
             }
         }
         namespace Beta {
             trait SharedTrait {
-                public function betaOnly(): int {
+                public fun betaOnly(): int {
                     return 1;
                 }
             }
@@ -8037,25 +8095,25 @@ mod nested_decl_tests {
         let src = r#"
         if (true) {
             class CondClass {
-                public function one(): int { return 1; }
+                public fun one(): int { return 1; }
             }
             enum CondEnum: string {
                 case A = "a";
-                public function labelA(): string { return "A"; }
+                public fun labelA(): string { return "A"; }
             }
-            function condFn(): int { return 1; }
+            fun condFn(): int { return 1; }
         } else {
             class CondClass {
-                public function two(): string { return "two"; }
+                public fun two(): string { return "two"; }
             }
             enum CondEnum: string {
                 case B = "b";
-                public function labelB(): string { return "B"; }
+                public fun labelB(): string { return "B"; }
             }
-            function condFn(): int { return 2; }
+            fun condFn(): int { return 2; }
         }
         "#;
-        check_src(src).expect("conditional class/enum/function declarations should not panic");
+        check_src(src).expect("conditional class/enum/fun declarations should not panic");
     }
 }
 

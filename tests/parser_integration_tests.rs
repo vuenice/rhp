@@ -352,7 +352,7 @@ fn test_spec_async_concurrent_core_and_destructuring() {
 #[test]
 fn test_spec_surface_level_gradual_typing_and_function_signatures() {
     let source = r#"
-        function calculateTotal($quantity: int, $unitPrice: float, $currency: string): float {
+        fun calculateTotal($quantity: int, $unitPrice: float, $currency: string): float {
             $subtotal = $quantity * $unitPrice;
             $tax = $subtotal * 0.18;
             return $subtotal + $tax;
@@ -430,7 +430,7 @@ fn test_rejection_of_prefix_typed_declarations() {
     let err_prop = parse(bad_prop).expect_err("Prefix type property must be rejected");
     assert!(err_prop.to_string().contains("Prefix type syntax 'int $x' is not supported"));
 
-    let bad_param = "function bar(int $x) {}";
+    let bad_param = "fun bar(int $x) {}";
     let err_param = parse(bad_param).expect_err("Prefix type parameter must be rejected");
     assert!(err_param.to_string().contains("Prefix type syntax 'int $x' is not supported"));
 }
@@ -438,10 +438,10 @@ fn test_rejection_of_prefix_typed_declarations() {
 #[test]
 fn test_advanced_type_hints_nullable_union_intersection() {
     let source = r#"
-        function find($id: ?int): ?User {}
-        function process($val: int|float): string|bool {}
-        function handle($items: Countable&ArrayAccess): void {}
-        function refParam(&$id: ?int): void {}
+        fun find($id: ?int): ?User {}
+        fun process($val: int|float): string|bool {}
+        fun handle($items: Countable&ArrayAccess): void {}
+        fun refParam(&$id: ?int): void {}
         $local: ?int = null;
     "#;
     let program = parse(source).expect("Failed to parse advanced type hints");
@@ -496,19 +496,19 @@ fn test_advanced_type_hints_nullable_union_intersection() {
 
 #[test]
 fn test_postfix_nullable_and_nullable_union_are_rejected() {
-    let prefix = parse("function find(?int $id): void {}").expect_err("prefix ?int $id");
+    let prefix = parse("fun find(?int $id): void {}").expect_err("prefix ?int $id");
     assert!(prefix.to_string().contains("Prefix type syntax '?int $id' is not supported"));
 
-    let postfix_colon = parse("function find($id: int?): void {}").expect_err("postfix int?");
+    let postfix_colon = parse("fun find($id: int?): void {}").expect_err("postfix int?");
     assert!(postfix_colon.to_string().contains("Postfix nullable syntax 'int?' is not supported"));
 
-    let union_prefix = parse("function find($id: ?int|string): void {}").expect_err("?int|string");
+    let union_prefix = parse("fun find($id: ?int|string): void {}").expect_err("?int|string");
     assert!(union_prefix.to_string().contains("cannot be combined with '|'"));
 
-    let union_member = parse("function find($id: string|?int): void {}").expect_err("string|?int");
+    let union_member = parse("fun find($id: string|?int): void {}").expect_err("string|?int");
     assert!(union_member.to_string().contains("cannot be combined with '|'"));
 
-    let intersection = parse("function find($id: ?Countable&Iterator): void {}").expect_err("?Countable&Iterator");
+    let intersection = parse("fun find($id: ?Countable&Iterator): void {}").expect_err("?Countable&Iterator");
     assert!(intersection.to_string().contains("cannot be combined with '&'"));
 }
 
@@ -642,13 +642,13 @@ fn test_object_oriented_classes_attributes_and_interfaces() {
             private readonly $apiKey: string;
             public static $instances: int = 0;
 
-            public function __construct($apiKey: string) {
+            public fun __construct($apiKey: string) {
                 $this->apiKey = $apiKey;
                 self::$instances++;
             }
 
             #[Authorize('admin')]
-            public function process($orderId: int): bool {
+            public fun process($orderId: int): bool {
                 return true;
             }
         }
@@ -746,7 +746,7 @@ fn test_match_expression() {
 
 #[test]
 fn test_exact_source_span_tracking_and_diagnostics() {
-    let source = "function test(): void {\n    $invalidVar = 42;\n}";
+    let source = "fun test(): void {\n    $invalidVar = 42;\n}";
     let mut sm = SourceMap::new();
     let file_id = sm.add_file("test.rhp", source);
 
@@ -775,7 +775,7 @@ fn test_exact_source_span_tracking_and_diagnostics() {
 #[test]
 fn test_ast_visitor_traversal() {
     let source = r#"
-        function calculate($x: int, $y: int): int {
+        fun calculate($x: int, $y: int): int {
             return $x + $y;
         }
         $total = calculate($a, $b) + 10;
@@ -845,7 +845,7 @@ fn test_keyword_as_method_and_property_name_resolution() {
 #[test]
 fn test_invalid_capitalized_and_legacy_type_aliases_rejected() {
     for invalid_type in ["String", "Boolean", "Integer", "boolean", "integer"] {
-        let code = format!("function test({} $x): void {{}}", invalid_type);
+        let code = format!("fun test({} $x): void {{}}", invalid_type);
         let err = parse(&code).expect_err(&format!("Expected type error for {}", invalid_type));
         assert!(
             err.to_string().contains("primitive types must be strictly lowercase"),
@@ -913,7 +913,7 @@ fn test_spec_runtime_macro_registration_and_fluent_usage() {
 
     let source = r#"
         // Define a custom macro on the Arr facade
-        Arr::macro('toCsv', function ($delimiter = ',') {
+        Arr::macro('toCsv', fn($delimiter = ',') {
             // Custom logic accessing the underlying collection
             return implode($delimiter, $this->all());
         });
@@ -925,7 +925,7 @@ fn test_spec_runtime_macro_registration_and_fluent_usage() {
     let program = parse(source).expect("Failed to parse Arr::macro registration and fluent usage");
     assert_eq!(program.statements.len(), 2);
 
-    // Verify statement 1: Arr::macro('toCsv', function ($delimiter = ',') { ... })
+    // Verify statement 1: Arr::macro('toCsv', fn($delimiter = ',') { ... })
     match &program.statements[0].kind {
         StmtKind::Expr(expr) => match &expr.kind {
             ExprKind::StaticCall {
@@ -1021,7 +1021,7 @@ fn test_spec_global_helpers_reserved_intrinsics_and_custom_helper_lowering() {
     assert!(!is_reserved_intrinsic("my_custom_function"));
 
     let source = r#"
-        function calculateTax($amount: float): float {
+        fun calculateTax($amount: float): float {
             return $amount * 0.18;
         }
 
@@ -1089,7 +1089,7 @@ fn test_spec_global_helpers_reserved_intrinsics_and_custom_helper_lowering() {
         other => panic!("Expected Expr statement, got {:?}", other),
     }
 
-    // Statement 4: calculateTax(100.0) -> standard user function call ExprKind::Call
+    // Statement 4: calculateTax(100.0) -> standard user fun call ExprKind::Call
     match &program.statements[4].kind {
         StmtKind::Expr(expr) => match &expr.kind {
             ExprKind::Assign { value, .. } => match &value.kind {
@@ -1299,11 +1299,11 @@ fn test_functional_type_casting_syntax_and_rejection_of_c_style_casts() {
 
 #[test]
 fn test_scalar_and_collection_type_hint_casing_rules() {
-    // 1. Valid function boundary signatures:
+    // 1. Valid fun boundary signatures:
     // Strictly lowercase primitives: int, string, float, bool
     // Collections: list, dict, set, hashmap (both lowercase native and capitalized supported)
     let valid_source = r#"
-        function processItems($id: int, $name: string, $items: list, $meta: dict): list {
+        fun processItems($id: int, $name: string, $items: list, $meta: dict): list {
             $scoped_list: list = [];
             $scoped_dict: dict = [];
             return $items;
@@ -1322,14 +1322,14 @@ fn test_scalar_and_collection_type_hint_casing_rules() {
 
     // 2. Reject capitalized primitives
     for invalid_prim in ["String", "Integer", "Boolean", "Float"] {
-        let code = format!("function bad($x: {}): void {{}}", invalid_prim);
+        let code = format!("fun bad($x: {}): void {{}}", invalid_prim);
         let err = parse(&code).expect_err(&format!("Expected rejection for {}", invalid_prim));
         assert!(err.to_string().contains("primitive types must be strictly lowercase"));
     }
 
     // 3. Accept lowercase collections (list, dict, set, hashmap)
     for col in ["list", "dict", "set", "hashmap"] {
-        let code = format!("function process($arr: {}): void {{ $local: {} = []; }}", col, col);
+        let code = format!("fun process($arr: {}): void {{ $local: {} = []; }}", col, col);
         let program = parse(&code).expect(&format!("Lowercase collection {} must parse", col));
         if let StmtKind::FunctionDecl(ref f) = program.statements[0].kind {
             assert_eq!(f.params[0].type_hint.as_ref().unwrap().simple_name(), Some(col));
@@ -1454,7 +1454,7 @@ fn test_typed_constructors_chain_and_literals_do_not() {
     }
 
     let user = parse(
-        "function list($x) { return $x; }\n$y = list([1]);",
+        "fun list($x) { return $x; }\n$y = list([1]);",
     )
     .expect("user function named list");
     match &user.statements[1].kind {
@@ -1462,7 +1462,7 @@ fn test_typed_constructors_chain_and_literals_do_not() {
             ExprKind::Assign { value, .. } => {
                 assert!(
                     matches!(value.kind, ExprKind::Call { .. }),
-                    "a user function named list() must not become Arr::list"
+                    "a user fun named list() must not become Arr::list"
                 );
             }
             _ => panic!("expected assignment"),

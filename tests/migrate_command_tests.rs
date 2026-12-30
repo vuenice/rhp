@@ -472,7 +472,7 @@ fn test_migrate_preserves_ellipsis_and_range() {
     let res = migrate_source(input, "test.php");
     assert!(res.modified);
     assert_eq!(res.dot_concat_count, 1);
-    assert!(res.migrated_content.contains("function variadic(...$args)"));
+    assert!(res.migrated_content.contains("fun variadic(...$args)"));
     assert!(res.migrated_content.contains("return [...$args];"));
     assert!(res.migrated_content.contains("$range = 1..10;"));
     assert!(res.migrated_content.contains("$str = 'arg: ' + $args[0];"));
@@ -883,7 +883,7 @@ fn test_migrate_heredoc_indented_php73() {
     assert!(res.modified);
     assert_eq!(res.heredoc_count, 1);
     let expected = concat!(
-        "function getQuery() {\n",
+        "fun getQuery() {\n",
         "    return \"\"\"\n",
         "        SELECT id, title\n",
         "        FROM posts\n",
@@ -1010,7 +1010,7 @@ fn test_migrate_multiple_declares_removal() {
     assert_eq!(res.declare_count, 3);
     let expected = concat!(
         "\n",
-        "function add($a: int, $b: int): int {\n",
+        "fun add($a: int, $b: int): int {\n",
         "    return $a + $b;\n",
         "}\n"
     );
@@ -1483,9 +1483,8 @@ fn test_migrate_list_preserves_methods_and_static_calls() {
         "}\n"
     );
     let res = upgrade_php_source(input, "test.php");
-    assert!(!res.modified);
     assert_eq!(res.list_destructure_count, 0);
-    assert_eq!(res.upgraded_content, input);
+    assert_eq!(res.upgraded_content, input.replace("public function", "public fun"));
 }
 
 #[test]
@@ -1802,9 +1801,8 @@ fn test_migrate_var_dump_preserves_methods_and_custom_names() {
         "var_dump_all($g);\n"
     );
     let res = upgrade_php_source(input, "test.php");
-    assert!(!res.modified);
     assert_eq!(res.var_dump_count, 0);
-    assert_eq!(res.upgraded_content, input);
+    assert_eq!(res.upgraded_content, input.replace("public function", "public fun"));
 }
 
 #[test]
@@ -1816,9 +1814,8 @@ fn test_migrate_var_dump_preserves_strings_and_comments() {
         "$sql = 'SELECT var_export FROM logs';\n"
     );
     let res = upgrade_php_source(input, "test.php");
-    assert!(!res.modified);
     assert_eq!(res.var_dump_count, 0);
-    assert_eq!(res.upgraded_content, input);
+    assert_eq!(res.upgraded_content, input.replace("public function", "public fun"));
 }
 
 #[test]
@@ -2266,12 +2263,12 @@ fn test_migrate_binary_strings_updates_function_arguments() {
     assert!(res.modified);
     assert!(res.byte_param_count >= 2, "Expected at least 2 byte params updated, got: {}", res.byte_param_count);
     assert!(
-        res.migrated_content.contains("function handleRawPayload($payload: byte, $name: string)"),
+        res.migrated_content.contains("fun handleRawPayload($payload: byte, $name: string)"),
         "Expected byte $payload in handleRawPayload, got:\n{}",
         res.migrated_content
     );
     assert!(
-        res.migrated_content.contains("public function process($header: byte, $tag)"),
+        res.migrated_content.contains("public fun process($header: byte, $tag)"),
         "Expected byte $header in process, got:\n{}",
         res.migrated_content
     );
@@ -2543,7 +2540,7 @@ fn test_migrate_fixes_function_parameter_order_and_named_arguments() {
     assert!(res.named_arg_count >= 1);
     assert!(res.param_order_count >= 1);
     assert!(
-        res.migrated_content.contains("function badSignature($req: int, $opt: int = 10): int"),
+        res.migrated_content.contains("fun badSignature($req: int, $opt: int = 10): int"),
         "Function definition parameters must have required before optional: got:\n{}",
         res.migrated_content
     );
@@ -2572,12 +2569,12 @@ fn test_migrate_byte_parameters_automatically_added() {
     assert!(res.modified);
     assert!(res.byte_param_count >= 3, "Expected at least 3 byte parameters updated, got: {}", res.byte_param_count);
     assert!(
-        res.migrated_content.contains("function parsePacket($header: byte, $payload: byte = byte(\"\\x00\\x01\\x02\"))"),
+        res.migrated_content.contains("fun parsePacket($header: byte, $payload: byte = byte(\"\\x00\\x01\\x02\"))"),
         "Expected byte $header and byte $payload in parsePacket, got:\n{}",
         res.migrated_content
     );
     assert!(
-        res.migrated_content.contains("function($raw: byte = \"\\xFF\\xFE\")"),
+        res.migrated_content.contains("fn($raw: byte = \"\\xFF\\xFE\")"),
         "Expected byte $raw in closure, got:\n{}",
         res.migrated_content
     );
@@ -2603,7 +2600,7 @@ fn test_migrate_php8_mode_only_swaps_named_arguments_and_preserves_declarations(
     assert!(res.modified);
     // In PHP 8 mode: definition is untouched, no //before: comment added
     assert!(
-        res.migrated_content.contains("function myfun($x: mixed, $y = '', $z)"),
+        res.migrated_content.contains("fun myfun($x: mixed, $y = '', $z)"),
         "Function definition must be preserved in PHP 8 mode: got:\n{}",
         res.migrated_content
     );
@@ -2641,11 +2638,11 @@ fn test_migrate_preserves_prefix_nullable_everywhere_except_ternary_and_strings(
     );
     let res = migrate_source(input, "nullable.php");
     let migrated = &res.migrated_content;
-    assert!(migrated.contains("function find($id: ?int, &$score: ?int, $user: ?\\App\\User): ?User"));
+    assert!(migrated.contains("fun find($id: ?int, &$score: ?int, $user: ?\\App\\User): ?User"));
     assert!(migrated.contains("$flag ? int($id) : 0;"));
     assert!(migrated.contains("posts?user=1"));
     assert!(migrated.contains("public $name: ?string = null;"));
-    assert!(migrated.contains("function bare($x: mixed)"));
+    assert!(migrated.contains("fun bare($x: mixed)"));
 }
 
 #[test]
@@ -2668,7 +2665,7 @@ fn test_migrate_php7_mode_reorders_definitions_adds_before_comment_and_swaps_pos
     assert!(res.modified);
     // Definition must be reordered with required parameters ($z) first
     assert!(
-        res.migrated_content.contains("//before: function myfun($x: mixed, $y = '', $z)\nfunction myfun($z, $x: mixed, $y = '')"),
+        res.migrated_content.contains("//before: fun myfun($x: mixed, $y = '', $z)\nfun myfun($z, $x: mixed, $y = '')"),
         "Old signature comment and reordered definition must be present: got:\n{}",
         res.migrated_content
     );
@@ -2719,7 +2716,7 @@ fn test_migrate_php7_mode_warns_on_tricky_call_sites() {
         warnings_str
     );
     assert!(
-        warnings_str.contains("Parameter order changed for 'function myfun($x: mixed, $y = '', $z)'"),
+        warnings_str.contains("Parameter order changed for 'fun myfun($x: mixed, $y = '', $z)'"),
         "Expected general notice for myfun, got:\n{}",
         warnings_str
     );
@@ -2742,11 +2739,11 @@ fn test_migrate_removes_explicit_void_return_types() {
     );
     let res = migrate_source(input, "void.rhp");
     assert_eq!(res.void_return_count, 5, "content:\n{}", res.migrated_content);
-    assert!(res.migrated_content.contains("function ping() {"), "{}", res.migrated_content);
-    assert!(res.migrated_content.contains("function titled() {"), "{}", res.migrated_content);
-    assert!(res.migrated_content.contains("function packed() {"), "{}", res.migrated_content);
-    assert!(res.migrated_content.contains("function keep(): int"), "{}", res.migrated_content);
-    assert!(res.migrated_content.contains("function() {}"), "{}", res.migrated_content);
+    assert!(res.migrated_content.contains("fun ping() {"), "{}", res.migrated_content);
+    assert!(res.migrated_content.contains("fun titled() {"), "{}", res.migrated_content);
+    assert!(res.migrated_content.contains("fun packed() {"), "{}", res.migrated_content);
+    assert!(res.migrated_content.contains("fun keep(): int"), "{}", res.migrated_content);
+    assert!(res.migrated_content.contains("fn() {}"), "{}", res.migrated_content);
     assert!(res.migrated_content.contains("fn() => 1"), "{}", res.migrated_content);
     assert!(!res.migrated_content.to_ascii_lowercase().contains(": void"), "{}", res.migrated_content);
 }
@@ -3228,7 +3225,7 @@ fn test_project_wide_cross_file_signature_and_call_migration() {
     let content_a = fs::read_to_string(temp_dir.join("calc.rhp")).unwrap();
     assert!(!file_a.exists(), "Old calc.php should have been removed");
     // In Stage 1: signature parameter types transformed and order normalized ($price before $discount)
-    assert!(content_a.contains("function computeTotal($price: int, $discount: int = 0): int"));
+    assert!(content_a.contains("fun computeTotal($price: int, $discount: int = 0): int"));
 
     let content_b = fs::read_to_string(temp_dir.join("main.rhp")).unwrap();
     assert!(!file_b.exists(), "Old main.php should have been removed");
@@ -3710,7 +3707,7 @@ fn test_migrate_view_includes_top_level_and_inside_function() {
         "View::render('./views/footer');\n",
         "View::render('./views/footer');\n",
         "\n",
-        "function renderOrderPage() {\n",
+        "fun renderOrderPage() {\n",
         "    View::render('./views/header');\n",
         "    View::render('./views/orders-list');\n",
         "    View::render('./views/footer');\n",
@@ -4274,7 +4271,7 @@ fn test_migrate_directory_removes_void_after_phase4_syntax_fixes() {
 
     assert!(report.files_modified > 0);
     assert!(
-        migrated.contains("public function run($items: array) {"),
+        migrated.contains("public fun run($items: array) {"),
         "Expected ': void' to be removed, got:\n{}",
         migrated
     );

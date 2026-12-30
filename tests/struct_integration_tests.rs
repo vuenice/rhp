@@ -18,7 +18,7 @@ fn integration_struct_end_to_end_pipeline() {
 
     #param $users: list<UserRow>
     #returns int
-    function totalAge($users: list): int {
+    fun totalAge($users: list): int {
         $sum = 0;
         foreach ($users as $u) {
             $sum += $u->age;
@@ -70,7 +70,7 @@ fn integration_struct_end_to_end_pipeline() {
 
 #[test]
 fn integration_struct_compile_time_rejections() {
-    let bad_behavior = parse("struct Bad { public function x(): void {} }")
+    let bad_behavior = parse("struct Bad { public fun x(): void {} }")
         .expect_err("should reject methods on struct");
     assert!(bad_behavior
         .to_string()

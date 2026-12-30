@@ -17,8 +17,8 @@ $serverAuth = Request::server('HTTP_AUTHORIZATION');
 $serverInertia = Request::server('HTTP_X_INERTIA');
 $serverCookie = Request::server('HTTP_COOKIE');
 
-// Access inside function using static facades (no global keywords required)
-function checkInsideFunction(): array {
+// Access inside fun using static facades (no global keywords required)
+fun checkInsideFunction(): array {
     return [
         'func_cookie' => Cookie::get('foo'),
         'func_auth' => Request::server('HTTP_AUTHORIZATION'),
@@ -176,7 +176,7 @@ print(json_encode([
 
     let handle = thread::spawn(move || {
         if let Ok((mut stream, _)) = listener.accept() {
-            // Call the same function run by rhp start / rhp serve
+            // Call the same fun run by rhp start / rhp serve
             // Note: `rhp start` forks `rhp serve`, both executing `serve_http_connection`.
             // We simulate the exact HTTP connection handler logic here.
             use std::io::{BufRead, BufReader};

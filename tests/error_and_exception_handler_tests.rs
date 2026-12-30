@@ -21,7 +21,7 @@ fn test_set_error_handler_basic_capture() {
             public static $captured: string = "";
         }
 
-        set_error_handler(function($errno, $errstr, $errfile, $errline) {
+        set_error_handler(fn($errno, $errstr, $errfile, $errline) {
             ErrorRecorder::$captured = ErrorRecorder::$captured + "[{$errno}:{$errstr}]";
             return true;
         });
@@ -48,7 +48,7 @@ fn test_set_error_handler_level_bitmask_filtering() {
         }
 
         // Only listen for E_USER_WARNING (512)
-        set_error_handler(function($errno, $errstr) {
+        set_error_handler(fn($errno, $errstr) {
             FilterRecorder::$captured = FilterRecorder::$captured + "[{$errstr}]";
             return true;
         }, E_USER_WARNING);
@@ -67,7 +67,7 @@ fn test_set_error_handler_level_bitmask_filtering() {
 #[test]
 fn test_set_error_handler_convert_to_error_exception() {
     let code = r#"
-        set_error_handler(function($errno, $errstr, $errfile, $errline) {
+        set_error_handler(fn($errno, $errstr, $errfile, $errline) {
             throw new ErrorException($errstr, 0, $errno, $errfile, $errline);
         });
 
@@ -104,12 +104,12 @@ fn test_restore_error_handler_stack() {
             public static $log: string = "";
         }
 
-        $h1 = function($errno, $errstr) {
+        $h1 = fn($errno, $errstr) {
             StackRecorder::$log = StackRecorder::$log + "[h1:{$errstr}]";
             return true;
         };
 
-        $h2 = function($errno, $errstr) {
+        $h2 = fn($errno, $errstr) {
             StackRecorder::$log = StackRecorder::$log + "[h2:{$errstr}]";
             return true;
         };
@@ -148,7 +148,7 @@ fn test_restore_error_handler_stack() {
 #[test]
 fn test_set_exception_handler_uncaught_capture() {
     let code = r#"
-        set_exception_handler(function($e) {
+        set_exception_handler(fn($e) {
             print("TopLevelCaught: " + $e->getMessage());
         });
 
@@ -168,11 +168,11 @@ fn test_set_exception_handler_uncaught_capture() {
 #[test]
 fn test_restore_exception_handler() {
     let code = r#"
-        $handler1 = function($e) {
+        $handler1 = fn($e) {
             print("Handler1: " + $e->getMessage());
         };
 
-        $handler2 = function($e) {
+        $handler2 = fn($e) {
             print("Handler2: " + $e->getMessage());
         };
 

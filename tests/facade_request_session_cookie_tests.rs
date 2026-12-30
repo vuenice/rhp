@@ -192,8 +192,8 @@ fn test_no_parser_confusion_between_type_declarations_and_bare_type_keywords() {
         // 2. Another prefix typed variable declaration
         $colonTyped: bool = true;
 
-        // 3. Typed function signature
-        function compute($multiplier: int): int {
+        // 3. Typed fun signature
+        fun compute($multiplier: int): int {
             return $multiplier * 2;
         }
 
@@ -296,7 +296,7 @@ fn test_request_only_filter() {
 fn test_worker_request_facades_integration() {
     let parent_code = r#"
         class ApiController {
-            public static function handle(): dict {
+            public static fun handle(): dict {
                 // Formatting request inputs
                 Request::format([
                     'page' => 'int',
@@ -351,7 +351,7 @@ fn test_worker_request_facades_integration() {
 #[test]
 fn test_linter_warns_on_deprecated_superglobals() {
     let code = r#"
-function handle_request(): void {
+fun handle_request(): void {
     global $_GET, $_POST;
     $id = $_GET['id'];
     $name = $_POST['name'];

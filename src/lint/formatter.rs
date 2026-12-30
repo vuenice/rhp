@@ -9,7 +9,8 @@
 /// - Preserves string literals and comment contents intact
 /// - Trims trailing whitespace and collapses redundant blank lines
 pub fn format_source(source: &str) -> String {
-    let with_split_stmts = split_statements_on_semicolons(source);
+    let (with_arrow_parens, _) = normalize_arrow_fn_parens(source);
+    let with_split_stmts = split_statements_on_semicolons(&with_arrow_parens);
     let with_conditions = wrap_control_conditions(&with_split_stmts);
     let with_ops_moved = move_trailing_operators(&with_conditions);
     let with_semicolons = insert_missing_semicolons(&with_ops_moved);
@@ -488,10 +489,17 @@ fn is_function_declaration_start(line: &str) -> bool {
             break;
         }
 
-        // Check for whole keyword "function"
-        if chars[i..].starts_with(&['f', 'u', 'n', 'c', 't', 'i', 'o', 'n']) {
+        // Check for whole keyword "fun" (3 chars) or legacy "function" (8 chars)
+        let kw_len = if chars[i..].starts_with(&['f', 'u', 'n', 'c', 't', 'i', 'o', 'n']) {
+            Some(8)
+        } else if chars[i..].starts_with(&['f', 'u', 'n']) {
+            Some(3)
+        } else {
+            None
+        };
+        if let Some(len) = kw_len {
             let before_ok = i == 0 || (!chars[i - 1].is_alphanumeric() && chars[i - 1] != '_' && chars[i - 1] != '$');
-            let after_idx = i + 8;
+            let after_idx = i + len;
             let after_ok = after_idx < n && (chars[after_idx].is_whitespace() || chars[after_idx] == '&');
 
             if before_ok && after_ok {
@@ -634,6 +642,7 @@ fn is_contract_directive_line(trimmed: &str) -> bool {
         || trimmed.starts_with("#returns")
         || trimmed.starts_with("#throws")
         || trimmed.starts_with("#var")
+        || trimmed.starts_with("#let")
         || trimmed.starts_with("#const")
 }
 
@@ -641,7 +650,7 @@ fn format_contract_directive_line(line: &str) -> String {
     let trimmed = line.trim();
     // Try parsing as a single contract directive via the lexer/parser for exact canonical output.
     // Append a synthetic dummy target on the next line so parse_optional_contract's adjacency check succeeds.
-    let synthetic = format!("{}\nfunction __fmt_dummy__() {{}}", trimmed);
+    let synthetic = format!("{}\nfun __fmt_dummy__() {{}}", trimmed);
     if let Ok(mut parser) = crate::parser::Parser::from_source(&synthetic) {
         if let Ok(prog) = parser.parse_program() {
             if let Some(stmt) = prog.statements.first() {
@@ -1005,7 +1014,7 @@ fn format_line_spacing(line: &str) -> String {
                 if !output.ends_with(' ') {
                     output.push(' ');
                 }
-            } else if !last_word.is_empty() && last_word != "function" {
+            } else if !last_word.is_empty() && last_word != "fun" && last_word != "function" {
                 while output.ends_with(' ') {
                     output.pop();
                 }
@@ -2181,6 +2190,52 @@ fn should_add_semicolon(
     true
 }
 
+/// Normalize unparenthesized single-parameter arrow closures (`fn $x => ...`)
+/// to canonical parenthesized form (`fn($x) => ...`).
+/// Returns the rewritten source and the spans of each `fn $x` occurrence found.
+pub fn normalize_arrow_fn_parens(source: &str) -> (String, Vec<crate::lexer::span::Span>) {
+    let tokens = match crate::lexer::Lexer::tokenize(source) {
+        Ok(t) => t,
+        Err(_) => return (source.to_string(), Vec::new()),
+    };
+
+    let mut spans = Vec::new();
+    let mut replacements: Vec<(usize, usize, String)> = Vec::new();
+    let n = tokens.len();
+    let mut i = 0;
+    while i + 2 < n {
+        if matches!(tokens[i].token, crate::lexer::Token::Fn)
+            && matches!(tokens[i + 1].token, crate::lexer::Token::Variable(_))
+            && matches!(tokens[i + 2].token, crate::lexer::Token::DoubleArrow)
+        {
+            let fn_span = tokens[i].span;
+            let var_span = tokens[i + 1].span;
+            let var_src = &source[var_span.start..var_span.end];
+            spans.push(fn_span.merge(var_span));
+            replacements.push((fn_span.start, var_span.end, format!("fn({})", var_src)));
+            i += 3;
+            continue;
+        }
+        i += 1;
+    }
+
+    if replacements.is_empty() {
+        return (source.to_string(), spans);
+    }
+
+    let mut out = String::with_capacity(source.len() + replacements.len() * 2);
+    let mut cursor = 0;
+    for (start, end, rep) in replacements {
+        if start >= cursor && end <= source.len() {
+            out.push_str(&source[cursor..start]);
+            out.push_str(&rep);
+            cursor = end;
+        }
+    }
+    out.push_str(&source[cursor..]);
+    (out, spans)
+}
+
 #[cfg(test)]
 mod tests {
     use super::*;
@@ -2190,6 +2245,7 @@ mod tests {
         // Reproduces panic when multi-byte UTF-8 (e.g. U+FE0F) precedes non-ASCII text or keywords
         assert!(!is_function_declaration_start("$label = \"☀️\"; $x = \"️\";"));
         assert!(is_function_declaration_start("$x = \"☀️\"; function foo()"));
+        assert!(is_function_declaration_start("$x = \"☀️\"; fun foo()"));
         assert!(!is_function_declaration_start("$a = \"☀️\"; $b = 1;"));
     }
 
@@ -2198,5 +2254,13 @@ mod tests {
         let line = "$x = \"☀️\"; // comment";
         let formatted = format_line_spacing(line);
         assert_eq!(formatted, "$x = \"☀️\"; // comment");
+    }
+
+    #[test]
+    fn test_normalize_arrow_fn_parens() {
+        let src = "$double = fn $x => $x * 2;\n$msg = \"fn $x => keep\";\n";
+        let (out, spans) = normalize_arrow_fn_parens(src);
+        assert_eq!(spans.len(), 1);
+        assert_eq!(out, "$double = fn($x) => $x * 2;\n$msg = \"fn $x => keep\";\n");
     }
 }

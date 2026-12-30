@@ -58,19 +58,19 @@ fn test_function_which_returns_array_type_hint() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        function myfuncWhichreturnsArray(): array {
+        fun myfuncWhichreturnsArray(): array {
             return [1, 2, 3];
         }
 
-        function myfuncWhichreturnsArrayDict(): array {
+        fun myfuncWhichreturnsArrayDict(): array {
             return ['name' => 'yogesh'];
         }
 
-        function myfuncWhichreturnsArrayList(): array {
+        fun myfuncWhichreturnsArrayList(): array {
             return Arr::list([4, 5, 6]);
         }
 
-        function myfuncWhichreturnsArrayCustomDict(): array {
+        fun myfuncWhichreturnsArrayCustomDict(): array {
             return Arr::dict(['role' => 'admin']);
         }
 
@@ -99,7 +99,7 @@ fn test_permissive_array_parameter_accepts_all_collection_variants() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        function getCount($items: array): int {
+        fun getCount($items: array): int {
             return $items->count();
         }
 
@@ -159,9 +159,9 @@ fn test_strict_type_bounds_vs_dynamic_variables() {
         other => panic!("expected dict, got {other:?}"),
     }
 
-    // 3. Passing Dict to function requiring strict List fails
+    // 3. Passing Dict to fun requiring strict List fails
     let source_strict_list_param = r#"
-        function requireStrictList($items: list): int {
+        fun requireStrictList($items: list): int {
             return $items->count();
         }
 

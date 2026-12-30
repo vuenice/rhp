@@ -59,7 +59,7 @@ fn test_uniqid_default_and_entropy_modes() {
         $alias_id = Uniq::id();
         $alias_len = strlen($alias_id);
 
-        // Legacy procedural PHP function call: uniqid()
+        // Legacy procedural PHP fun call: uniqid()
         $legacy1 = uniqid();
         $legacy1_len = strlen($legacy1);
         $legacy2 = uniqid("usr_", true);

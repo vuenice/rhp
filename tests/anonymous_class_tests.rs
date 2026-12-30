@@ -4,7 +4,7 @@ use rhp::{run_source, PhpValue};
 fn test_basic_anonymous_class() {
     let source = r#"
         $anon = new class {
-            public function greeting(): string {
+            public fun greeting(): string {
                 return "hello from anon class";
             }
         };
@@ -22,12 +22,12 @@ fn test_anonymous_class_with_constructor_and_properties() {
             public $name: string;
             public $age: int;
 
-            public function __construct($name: string, $age: int) {
+            public fun __construct($name: string, $age: int) {
                 $this->name = $name;
                 $this->age = $age;
             }
 
-            public function describe(): string {
+            public fun describe(): string {
                 return $this->name + " is " + string($this->age);
             }
         };
@@ -42,13 +42,13 @@ fn test_anonymous_class_with_constructor_and_properties() {
 fn test_anonymous_class_inheritance_and_instanceof() {
     let source = r#"
         class BaseService {
-            public function baseName(): string {
+            public fun baseName(): string {
                 return "base_service";
             }
         }
 
         $service = new class extends BaseService {
-            public function customName(): string {
+            public fun customName(): string {
                 return $this->baseName() + "_extended";
             }
         };
@@ -76,11 +76,11 @@ fn test_anonymous_class_inheritance_and_instanceof() {
 fn test_anonymous_class_implements_interface() {
     let source = r#"
         interface GreeterInterface {
-            public function greet($name: string): string;
+            public fun greet($name: string): string;
         }
 
         $greeter = new class implements GreeterInterface {
-            public function greet($name: string): string {
+            public fun greet($name: string): string {
                 return "Welcome, " + $name + "!";
             }
         };
@@ -109,13 +109,13 @@ fn test_anonymous_class_parent_constructor_forwarding() {
     let source = r#"
         class Vehicle {
             public $type: string;
-            public function __construct($type: string) {
+            public fun __construct($type: string) {
                 $this->type = $type;
             }
         }
 
         $car = new class("Sedan") extends Vehicle {
-            public function getType(): string {
+            public fun getType(): string {
                 return "Vehicle type: " + $this->type;
             }
         };
@@ -131,7 +131,7 @@ fn test_anonymous_class_parent_constructor_forwarding() {
 fn test_chained_anonymous_class_instantiation() {
     let source = r#"
         $val = (new class {
-            public function compute(): int {
+            public fun compute(): int {
                 return 21 * 2;
             }
         })->compute();
@@ -146,15 +146,15 @@ fn test_chained_anonymous_class_instantiation() {
 #[test]
 fn test_anonymous_class_in_function_factory() {
     let source = r#"
-        function createCounter($start: int): object {
+        fun createCounter($start: int): object {
             return new class($start) {
                 public $count: int;
 
-                public function __construct($start: int) {
+                public fun __construct($start: int) {
                     $this->count = $start;
                 }
 
-                public function increment(): int {
+                public fun increment(): int {
                     $this->count = $this->count + 1;
                     return $this->count;
                 }
@@ -194,7 +194,7 @@ fn test_anonymous_class_name_prefix() {
 fn test_anonymous_class_with_trait() {
     let source = r#"
         trait LogHelper {
-            public function formatLog($msg: string): string {
+            public fun formatLog($msg: string): string {
                 return "[LOG]: " + $msg;
             }
         }
@@ -202,7 +202,7 @@ fn test_anonymous_class_with_trait() {
         $logger = new class {
             use LogHelper;
 
-            public function log($msg: string): string {
+            public fun log($msg: string): string {
                 return $this->formatLog($msg);
             }
         };
@@ -218,9 +218,9 @@ fn test_anonymous_class_with_trait() {
 fn test_nested_anonymous_classes() {
     let source = r#"
         $outer = new class {
-            public function makeInner(): object {
+            public fun makeInner(): object {
                 return new class {
-                    public function innerVal(): int {
+                    public fun innerVal(): int {
                         return 100;
                     }
                 };
@@ -240,10 +240,10 @@ fn test_readonly_anonymous_class() {
     let source = r#"
         $ro = new readonly class("immutable") {
             public $val: string;
-            public function __construct($val: string) {
+            public fun __construct($val: string) {
                 $this->val = $val;
             }
-            public function getVal(): string {
+            public fun getVal(): string {
                 return $this->val;
             }
         };

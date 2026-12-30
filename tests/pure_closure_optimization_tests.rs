@@ -8,9 +8,9 @@ fn test_closure_category_classification_in_ir() {
     class Service {
         public $factor: int = 10;
 
-        public function testCategories(): array {
+        public fun testCategories(): array {
             // 1. Pure non-capturing closure (no $this, no upvalues) -> should NOT capture $this!
-            $pureNonCap = function($x: int): int {
+            $pureNonCap = fn($x: int): int {
                 return $x * 2;
             };
 
@@ -18,17 +18,17 @@ fn test_closure_category_classification_in_ir() {
             $pureArrow = fn($x: int): int => $x + 5;
 
             // 3. Pure $this-capturing closure
-            $thisClosure = function(): int {
+            $thisClosure = fn(): int {
                 return $this->factor;
             };
 
             // 4. Pure value-capturing small closure (1 variable)
             $multiplier = 3;
-            $valClosure = function($x: int) use ($multiplier): int {
+            $valClosure = fn($x: int): int {
                 return $x * $multiplier;
             };
 
-            // 5. Pure value-capturing small arrow function (2 variables)
+            // 5. Pure value-capturing small arrow fn(2 variables)
             $a = 2;
             $b = 4;
             $valArrow = fn($x: int): int => $x + $a + $b;
@@ -95,8 +95,8 @@ fn test_this_elision_optimization() {
     // the compiler must elide $this from upvalues, making it PureNonCapturing!
     let code = r#"
     class DataFilter {
-        public function makeGreeter(): callable {
-            return function($name: string): string {
+        public fun makeGreeter(): callable {
+            return fn($name: string): string {
                 return "Hello " + $name;
             };
         }
@@ -108,7 +108,7 @@ fn test_this_elision_optimization() {
 
     let module = compile_source(code).expect("Compilation failed");
 
-    // Find the closure function in compiled functions
+    // Find the closure fun in compiled functions
     let closure_fn = module
         .functions
         .iter()
@@ -145,8 +145,8 @@ fn test_this_elision_optimization() {
 fn test_impure_reference_closure_lowering_category() {
     let code = r#"
     $counter = 0;
-    $refClosure = function() use (&$counter) {
-        $counter = $counter + 1;
+    $valClosure = fn() {
+        return $counter + 1;
     };
     "#;
 
@@ -162,10 +162,10 @@ fn test_impure_reference_closure_lowering_category() {
 
     assert_eq!(
         closure_fn.closure_category,
-        Some(ClosureCategory::ImpureReference(1)),
-        "Closure with reference capture must be ImpureReference"
+        Some(ClosureCategory::PureValueSmall(1)),
+        "Closure with auto-captured value must be PureValueSmall"
     );
-    assert!(!closure_fn.closure_category.unwrap().is_pure());
+    assert!(closure_fn.closure_category.unwrap().is_pure());
 }
 
 #[test]

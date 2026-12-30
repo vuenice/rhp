@@ -5,7 +5,7 @@ class Todo {
     public $category: string;
     public $createdAt: string;
 
-    public function __construct($id: int, $title: string, $category: string = "General", $createdAt: string = "Today") {
+    public fun __construct($id: int, $title: string, $category: string = "General", $createdAt: string = "Today") {
         $this->id = $id;
         $this->title = $title;
         $this->completed = false;
@@ -13,7 +13,7 @@ class Todo {
         $this->createdAt = $createdAt;
     }
 
-    public function toggle(): bool {
+    public fun toggle(): bool {
         $this->completed = !$this->completed;
         return $this->completed;
     }
@@ -24,7 +24,7 @@ class TodoStore {
     public $nextId: int;
     public $filePath: string;
 
-    public function __construct($filePath: string = "") {
+    public fun __construct($filePath: string = "") {
         $this->todos = [];
         $this->nextId = 1;
         if ($filePath == "") {
@@ -38,7 +38,7 @@ class TodoStore {
         $this->load();
     }
 
-    public function load() {
+    public fun load() {
         if (File::exists($this->filePath)) {
             $content = File::read($this->filePath);
             $data = json_decode($content);
@@ -69,7 +69,7 @@ class TodoStore {
         $this->save();
     }
 
-    public function save(): bool {
+    public fun save(): bool {
         $serializedList = [];
         foreach ($this->todos as $t) {
             $d = Arr::dict([
@@ -88,7 +88,7 @@ class TodoStore {
         return File::write($this->filePath, $payload->toJson()) > 0;
     }
 
-    public function seedDefaults() {
+    public fun seedDefaults() {
         $this->addInternal("Learn RHP Language & Architecture", "Core", "Done");
         $this->addInternal("Build HTMX + Alpine.js Reactive UI", "Frontend", "Done");
         $this->addInternal("Implement Fast Register Bytecode VM", "Engine", "In Progress");
@@ -99,7 +99,7 @@ class TodoStore {
         $this->toggle(2);
     }
 
-    public function addInternal($title: string, $category: string = "General", $createdAt: string = "Today"): Todo {
+    public fun addInternal($title: string, $category: string = "General", $createdAt: string = "Today"): Todo {
         $todo = new Todo($this->nextId, $title, $category, $createdAt);
         $this->nextId = $this->nextId + 1;
         $items = $this->todos;
@@ -108,13 +108,13 @@ class TodoStore {
         return $todo;
     }
 
-    public function add($title: string, $category: string = "General", $createdAt: string = "Today"): Todo {
+    public fun add($title: string, $category: string = "General", $createdAt: string = "Today"): Todo {
         $todo = $this->addInternal($title, $category, $createdAt);
         $this->save();
         return $todo;
     }
 
-    public function toggle($id: int): bool {
+    public fun toggle($id: int): bool {
         $found = false;
         foreach ($this->todos as $todo) {
             if ($todo->id == $id) {
@@ -128,7 +128,7 @@ class TodoStore {
         return $found;
     }
 
-    public function delete($id: int): bool {
+    public fun delete($id: int): bool {
         $newTodos = [];
         $found = false;
         foreach ($this->todos as $todo) {
@@ -145,7 +145,7 @@ class TodoStore {
         return $found;
     }
 
-    public function clearCompleted(): int {
+    public fun clearCompleted(): int {
         $activeOnly = [];
         $cleared = 0;
         foreach ($this->todos as $todo) {
@@ -162,7 +162,7 @@ class TodoStore {
         return $cleared;
     }
 
-    public function getStats(): array {
+    public fun getStats(): array {
         $total = 0;
         $active = 0;
         $completed = 0;
@@ -181,7 +181,7 @@ class TodoStore {
         ]);
     }
 
-    public function getFiltered($status: string): array {
+    public fun getFiltered($status: string): array {
         if ($status == "active") {
             $filtered = [];
             foreach ($this->todos as $todo) {
@@ -207,7 +207,7 @@ class TodoStore {
 }
 
 class TodoRenderer {
-    public static function renderItem($todo: Todo): string {
+    public static fun renderItem($todo: Todo): string {
         $idStr = string($todo->id);
         $checkedAttr = $todo->completed ? "checked" : "";
         $itemClass = $todo->completed
@@ -254,7 +254,7 @@ class TodoRenderer {
         return $html;
     }
 
-    public static function renderList($todos: array, $filter: string, $stats: array): string {
+    public static fun renderList($todos: array, $filter: string, $stats: array): string {
         $html = "<div id=\"todo-list-container\" class=\"space-y-4\">\n";
         
         // Counter and stats bar
@@ -323,7 +323,7 @@ class TodoRenderer {
         return $html;
     }
 
-    public static function renderFullPage($todos: array, $filter: string, $stats: array): string {
+    public static fun renderFullPage($todos: array, $filter: string, $stats: array): string {
         $listHtml = self::renderList($todos, $filter, $stats);
 
         $html = "<!DOCTYPE html>\n";

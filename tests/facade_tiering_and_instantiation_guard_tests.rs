@@ -202,21 +202,21 @@ fn test_tier3_script_land_static_facades() {
     // 1. Userland static class declared with `static class MathUtil`
     let script = r#"
         static class MathUtil {
-            public static function square($x: int): int {
+            public static fun square($x: int): int {
                 return $x * $x;
             }
         }
 
         #[StaticOnly]
         class AppConfig {
-            public static function getEnv(): string {
+            public static fun getEnv(): string {
                 return "production";
             }
         }
 
         #[Facade]
         class TextHelper {
-            public static function shout($s: string): string {
+            public static fun shout($s: string): string {
                 return Str::upper($s) + "!!!";
             }
         }
@@ -250,7 +250,7 @@ fn test_instantiation_guard_static_compile_time() {
     register_tier2_plugin(CustomCryptoPlugin);
 
     // Register script static class
-    let def_script = "static class MathUtil { public static function id(): int { return 1; } }";
+    let def_script = "static class MathUtil { public static fun id(): int { return 1; } }";
     let _ = parse(def_script).expect("Static class should parse");
 
     // All static facades across Tier 1, Tier 2, and Tier 3 must halt instantiation attempts
@@ -293,7 +293,7 @@ fn test_instantiation_guard_static_compile_time() {
 fn test_instantiation_guard_dynamic_runtime() {
     register_tier2_plugin(CustomCryptoPlugin);
 
-    let setup_script = "static class MathUtil { public static function foo(): int { return 1; } }";
+    let setup_script = "static class MathUtil { public static fun foo(): int { return 1; } }";
     let _ = run_source(setup_script).expect("Static class setup should pass");
 
     let dynamic_cases = ["Int", "Arr", "Str", "DB", "Log", "Future", "Memory", "CustomCrypto", "MathUtil"];
@@ -332,7 +332,7 @@ fn test_instantiation_guard_dynamic_runtime() {
 fn test_inheritance_guard_across_all_tiers() {
     register_tier2_plugin(CustomCryptoPlugin);
 
-    let def_script = "static class MathUtil { public static function square($x: int): int { return $x * $x; } }";
+    let def_script = "static class MathUtil { public static fun square($x: int): int { return $x * $x; } }";
     let _ = parse(def_script).expect("Static class setup should pass");
 
     let static_classes = ["Int", "Str", "Arr", "DB", "Log", "Memory", "CustomCrypto", "MathUtil"];
@@ -374,7 +374,7 @@ fn test_facade_macro_registration_and_execution_across_tiers() {
 
     let script = r#"
         static class MathUtil {
-            public static function square($x: int): int {
+            public static fun square($x: int): int {
                 return $x * $x;
             }
         }

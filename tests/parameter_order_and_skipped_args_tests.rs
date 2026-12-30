@@ -6,14 +6,14 @@ use rhp::{run_source_with_vm, PhpValue};
 #[test]
 fn test_linter_fixes_function_parameter_order_required_before_optional() {
     let code = r#"
-function calculatePrice($taxRate: float = 0.05, $basePrice: float, $discount: float = 0.0, $currency: string): float {
+fun calculatePrice($taxRate: float = 0.05, $basePrice: float, $discount: float = 0.0, $currency: string): float {
     return ($basePrice + ($basePrice * $taxRate)) - $discount;
 }
 "#;
 
     let fixed = fix_parameter_order(code);
     assert!(
-        fixed.contains("function calculatePrice($basePrice: float, $currency: string, $taxRate: float = 0.05, $discount: float = 0.0): float"),
+        fixed.contains("fun calculatePrice($basePrice: float, $currency: string, $taxRate: float = 0.05, $discount: float = 0.0): float"),
         "Parameters should be reordered so required come before optional: {}",
         fixed
     );
@@ -23,7 +23,7 @@ function calculatePrice($taxRate: float = 0.05, $basePrice: float, $discount: fl
 fn test_linter_fixes_class_method_parameter_order() {
     let code = r#"
 class PaymentGateway {
-    public function charge($provider: string = 'stripe', $amount: int, $capture: bool = true, $customerId: string): bool {
+    public fun charge($provider: string = 'stripe', $amount: int, $capture: bool = true, $customerId: string): bool {
         return true;
     }
 }
@@ -31,7 +31,7 @@ class PaymentGateway {
 
     let fixed = fix_parameter_order(code);
     assert!(
-        fixed.contains("public function charge($amount: int, $customerId: string, $provider: string = 'stripe', $capture: bool = true): bool"),
+        fixed.contains("public fun charge($amount: int, $customerId: string, $provider: string = 'stripe', $capture: bool = true): bool"),
         "Method parameters must have required before optional: {}",
         fixed
     );
@@ -40,7 +40,7 @@ class PaymentGateway {
 #[test]
 fn test_linter_fixes_closures_and_arrow_functions() {
     let code = r#"
-$calc = function($factor: int = 2, $value: int): int {
+$calc = fn($factor: int = 2, $value: int): int {
     return $value * $factor;
 };
 
@@ -49,13 +49,13 @@ $arrow = fn($step: int = 1, $x: int) => $x + $step;
 
     let fixed = fix_parameter_order(code);
     assert!(
-        fixed.contains("function($value: int, $factor: int = 2): int"),
+        fixed.contains("fn($value: int, $factor: int = 2): int"),
         "Closure parameters reordered: {}",
         fixed
     );
     assert!(
         fixed.contains("fn($x: int, $step: int = 1) => $x + $step"),
-        "Arrow function parameters reordered: {}",
+        "Arrow fun parameters reordered: {}",
         fixed
     );
 }
@@ -63,14 +63,14 @@ $arrow = fn($step: int = 1, $x: int) => $x + $step;
 #[test]
 fn test_linter_pipeline_end_to_end_fixes_parameter_order() {
     let code = r#"
-function greet($greeting: string = 'Hello', $name: string): string {
+fun greet($greeting: string = 'Hello', $name: string): string {
     return $greeting + ' ' + $name;
 }
 "#;
 
     let result = lint_source(code, "test.rhp");
     assert!(
-        result.formatted_content.contains("function greet($name: string, $greeting: string = 'Hello')"),
+        result.formatted_content.contains("fun greet($name: string, $greeting: string = 'Hello')"),
         "Linter pipeline auto-fixed parameter order: {}",
         result.formatted_content
     );
@@ -79,7 +79,7 @@ function greet($greeting: string = 'Hello', $name: string): string {
 #[test]
 fn test_linter_check_mode_reports_issue_for_bad_parameter_order() {
     let code = r#"
-function badOrder($opt: int = 10, $req: int): int {
+fun badOrder($opt: int = 10, $req: int): int {
     return $opt + $req;
 }
 "#;
@@ -108,7 +108,7 @@ function badOrder($opt: int = 10, $req: int): int {
 #[test]
 fn test_type_checker_rejects_required_param_after_optional() {
     let code = r#"
-function invalidSignature($a: int = 1, $b: int): int {
+fun invalidSignature($a: int = 1, $b: int): int {
     return $a + $b;
 }
 "#;
@@ -125,7 +125,7 @@ function invalidSignature($a: int = 1, $b: int): int {
 #[test]
 fn test_named_arguments_bind_in_any_order() {
     let code = r#"
-function add($a: int, $b: int = 10): int {
+fun add($a: int, $b: int = 10): int {
     return $a + $b;
 }
 $val = add('b' => 20, 'a' => 5);
@@ -138,7 +138,7 @@ $val = add('b' => 20, 'a' => 5);
 #[test]
 fn test_colon_named_arguments_are_rejected() {
     let code = r#"
-function add($a: int, $b: int = 10): int {
+fun add($a: int, $b: int = 10): int {
     return $a + $b;
 }
 $val = add(b: 20, a: 5);
@@ -157,7 +157,7 @@ $val = add(b: 20, a: 5);
 #[test]
 fn test_mixed_and_non_literal_named_arguments_are_rejected() {
     let mixed = r#"
-function add($a: int, $b: int = 10): int {
+fun add($a: int, $b: int = 10): int {
     return $a + $b;
 }
 $val = add(5, 'b' => 20);
@@ -166,7 +166,7 @@ $val = add(5, 'b' => 20);
     assert!(mixed_err.contains("entirely positional or entirely named"), "{}", mixed_err);
 
     let variable_label = r#"
-function add($a: int, $b: int = 10): int {
+fun add($a: int, $b: int = 10): int {
     return $a + $b;
 }
 $key = 'a';
@@ -176,7 +176,7 @@ $val = add($key => 5);
     assert!(label_err.contains("string literals"), "{}", label_err);
 
     let empty = r#"
-function add($a: int, $b: int = 10): int {
+fun add($a: int, $b: int = 10): int {
     return $a + $b;
 }
 $val = add(5, ,);
@@ -188,7 +188,7 @@ $val = add(5, ,);
 #[test]
 fn test_call_with_skipped_optional_arguments_using_extra_comma() {
     let code = r#"
-function configureApp(
+fun configureApp(
     $name: string,
     $env: string = 'production',
     $port: int = 8080,
@@ -223,14 +223,14 @@ $cfg3 = configureApp('name' => 'webServer', 'port' => 9000);
 fn test_call_method_and_constructor_with_skipped_optional_parameters() {
     let code = r#"
 class Service {
-    public function __construct(
+    public fun __construct(
         public $host: string,
         public $port: int = 3306,
         public $user: string = 'root',
         public $database: string = 'main'
     ) {}
 
-    public function query($sql: string, $timeout: int = 30, $fetchAssoc: bool = true): string {
+    public fun query($sql: string, $timeout: int = 30, $fetchAssoc: bool = true): string {
         $mode = $fetchAssoc ? 'assoc' : 'list';
         return "{$this->host}:{$this->port}:{$this->user}:{$this->database}|{$sql}|{$timeout}|{$mode}";
     }
@@ -250,7 +250,7 @@ $res = $svc->query('sql' => 'SELECT 1', 'fetchAssoc' => false);
 #[test]
 fn test_call_closure_with_skipped_optional_parameter() {
     let code = r#"
-$calc = function($base: int, $multiplier: int = 2, $offset: int = 5): int {
+$calc = fn($base: int, $multiplier: int = 2, $offset: int = 5): int {
     return ($base * $multiplier) + $offset;
 };
 
@@ -264,7 +264,7 @@ $val = $calc('base' => 10, 'offset' => 100);
 #[test]
 fn test_call_all_optional_parameters_with_leading_skipped_comma() {
     let code = r#"
-function coords($x: int = 0, $y: int = 0, $z: int = 0): string {
+fun coords($x: int = 0, $y: int = 0, $z: int = 0): string {
     return "{$x},{$y},{$z}";
 }
 
@@ -280,7 +280,7 @@ $c2 = coords('z' => 100);
 #[test]
 fn test_skipping_required_parameter_is_rejected() {
     let code = r#"
-function requireFirst($required: int, $optional: int = 42): int {
+fun requireFirst($required: int, $optional: int = 42): int {
     return $required + $optional;
 }
 $val = requireFirst('optional' => 100);

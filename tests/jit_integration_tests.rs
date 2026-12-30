@@ -41,7 +41,7 @@ fn test_hot_loop_jit_compilation_and_execution() {
 #[test]
 fn test_hot_function_invocation_compilation() {
     let source = r#"
-        function computeSquare($n: int): int {
+        fun computeSquare($n: int): int {
             return $n * $n;
         }
 
@@ -69,7 +69,7 @@ fn test_hot_function_invocation_compilation() {
     let jit = vm.jit_engine().expect("JIT engine should be active");
     assert!(
         jit.compiled_functions_count() > 0,
-        "Hot function computeSquare should have been compiled by Cranelift"
+        "Hot fun computeSquare should have been compiled by Cranelift"
     );
 }
 

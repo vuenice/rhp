@@ -305,7 +305,7 @@ fn test_trace_facade_closure_span_helper() {
     clear_completed_spans();
 
     let source = r#"
-        $result = Trace::span('calculate_tax', function() {
+        $result = Trace::span('calculate_tax', fn() {
             $sub = 100;
             $tax = 15;
             Trace::setAttribute('tax.rate', '15%');
