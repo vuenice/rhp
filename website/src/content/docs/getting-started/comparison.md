@@ -1,11 +1,81 @@
 ---
 title: "Comparison"
-description: "How RHP compares to Rust, JavaScript, Python, Go, PHP, Dart, and TypeScript."
+description: "How RHP compares to PHP, Rust, JavaScript, Python, Go, Dart, TypeScript, and Zero."
 section: "Getting Started"
 order: 2
 ---
 
 > **Note:** If you want to see benchmark comparisons, please check out [RHP Benchmarks](https://github.com/vuenice/rhp-examples/blob/main/benchmarks/README.md).
+
+---
+
+## RHP vs PHP
+
+### Does RHP support PHP-like Object-Oriented Programming (OOP)?
+
+Yes. RHP supports full object-oriented programming just like PHP—including classes, traits, inheritance, `interface`, `abstract`, `final`, and `readonly`—while adding `enum`, `struct`, and `shared class` for safely sharing boot-time state across workers.
+
+```rhp
+interface CacheStore {
+    public function get(string $key): ?string;
+}
+
+readonly class AppConfig {
+    public function __construct(public string $env) {}
+}
+```
+
+### Does RHP come with a multi-core, multi-process, and multi-thread runtime like Swoole?
+
+Yes. RHP ships a multi-core, multi-process, and multi-thread runtime right inside the same binary—just like Swoole, without needing external PHP extensions or a separate web server. It uses a master supervisor, pre-forked workers, and a multi-threaded Tokio async runtime to utilize all available CPU cores.
+
+On top of that, RHP is memory-safe by design with `shared class`: long-lived resources like database connection pools or read-only caches are created once at boot and safely shared across all worker threads, while regular request variables remain strictly isolated per request and are cleaned up automatically so one request can never leak state into another.
+
+```rhp
+shared class DatabasePool {
+    public readonly string $dsn;
+
+    public function __construct(string $dsn) {
+        $this->dsn = $dsn;
+    }
+
+    public function queryUser(int $id): array {
+        return DB::table('users')->where('id', $id)->first();
+    }
+}
+```
+
+### Does RHP support `echo` and `ob_*` methods for templating like PHP?
+
+No. RHP includes **Rade**, a dedicated, high-performance templating engine built directly into the same binary (inspired by Laravel Blade). Instead of mixing `echo` and output buffering (`ob_start` / `ob_get_clean`) with HTML, templates live in `.rade.rhp` (or `.rade`) files and compile to optimized RHP code with automatic escaping and caching.
+
+```html
+<!-- resources/views/welcome.rade.rhp -->
+<div class="user-card">
+    <h1>Welcome, {{ $user['name'] }}!</h1>
+
+    @if ($user['is_admin'])
+        <span class="badge">Administrator</span>
+    @else
+        <span>Member</span>
+    @endif
+</div>
+```
+
+```rhp
+return View::render('welcome', ['user' => $user]);
+```
+
+### Does RHP back-support legacy PHP functions and function naming style?
+
+Yes, RHP supports legacy PHP functions for backward compatibility via `phpFun::`, but developers and AI agents are strongly discouraged from using them in new code.
+
+For new code, RHP enforces clean naming conventions (`camelCase` for functions and methods, `snake_case` for variables, `PascalCase` for classes) and lets you call most native operations directly as member methods on values:
+
+```rhp
+$name: string = "  Hello RHP  ";
+$clean: string = $name->trim()->lowerCase();
+```
 
 ---
 
@@ -16,19 +86,43 @@ order: 2
 **No — normal `.rhp` apps do not have this problem.**
 
 * **No `cargo` / `rustc` in the `.rhp` pipeline:** `rhp` never transpiles `.rhp` to Rust and never invokes `cargo` or `rustc` at runtime or build time.
-* **In-memory compilation & execution:** Both `rhp run dev` (`RunMode::Dev`) and `rhp run build` (`RunMode::Build`) compile `.rhp` source in memory and execute it on `VM`:
-  * `RunMode::Dev` disables JIT and reloads `ServerStateProvider::Dev` in memory when file `mtime` changes—no binary is written to disk.
-  * `RunMode::Build` enables the in-memory Cranelift JIT with `opt_level: 2`—still no output binary or `target/` directory.
+* **In-memory compilation & execution:** Both `rhp run dev` and `rhp run build` compile `.rhp` source in memory and execute it on RHP's VM:
+  * `rhp run dev` disables JIT and reloads changed files in memory when `mtime` updates—no binary is written to disk.
+  * `rhp run build` enables the in-memory Cranelift JIT (`opt_level: 2`)—still without writing an output binary or `target/` directory.
 * **Precompiled runtime:** The Tokio/HTTP runtime and built-in facades are already compiled into the `rhp` binary.
 * **Minimal disk writes:** The only compilation-related disk writes for normal `.rhp` apps are small compiled `.rhp` view files in the Rade view cache.
 
 **Where it *does* still apply:**
 1. **Building `rhp` itself** from source (`cargo build` / `target/`).
-2. **Building Tier 2 native Rust plugins** (`cdylib` crates scaffolded with a `Cargo.toml`)—that only affects plugin authors compiling Rust crates with `cargo`, not `.rhp` app users (and direct `.rs` imports are disallowed).
+2. **Building Tier 2 native Rust plugins** (`cdylib` crates scaffolded with a `Cargo.toml`)—which only affects plugin authors compiling Rust crates, not `.rhp` app users (direct `.rs` imports are disallowed).
 
 ### Does RHP support Rust-like scalar data types?
 
-Yes, but you or an agent don't have to write them in the beginning—you or an agent can write them later when doing improvements, and beginners don't have to understand them either because they are written separately above the statement as a contract.
+Yes, via `#` contracts. You or an AI agent don't have to write sized scalar types (`u8`, `u16`, `i32`, `f64`, etc.) up front—you can add them later during optimization or refactoring. Beginners don't need to learn them right away because they live on separate contract lines above the statement rather than cluttering the code itself:
+
+```rhp
+#param $port: u16
+#returns u16
+function normalizePort($port: int): int {
+    #var $offset: u8
+    $offset: int = 1;
+    return $port + $offset;
+}
+```
+
+### Does RHP require defining error types in variables like Rust?
+
+No. You don't have to wrap return values in `Result<T, E>` variables. Instead, you can declare `#throws` contracts above a function definition so the compiler and tooling know exactly which exceptions a function can throw:
+
+```rhp
+#throws ValidationException
+#throws IoException
+function saveProfile($data: array): void {
+    if (!$data->has('email')) {
+        throw new ValidationException('Email is required');
+    }
+}
+```
 
 ---
 
@@ -36,7 +130,7 @@ Yes, but you or an agent don't have to write them in the beginning—you or an a
 
 ### Does RHP support statements without semicolons like JS?
 
-Yes, but the mandatory linter will automatically put those in place.
+Yes. You can omit semicolons while writing code, and the mandatory linter (`rhp run lint`) will automatically insert them in place.
 
 ---
 
@@ -44,7 +138,11 @@ Yes, but the mandatory linter will automatically put those in place.
 
 ### Does RHP support mandatory indentation like Python?
 
-Yes, but you don't have to put it manually—the mandatory linter will automatically apply the respective indentation, as it is the most important thing for code review, and the compiler will read code irrespective of indentation.
+Yes, for code readability—except you don't have to format it manually. The mandatory linter automatically applies consistent indentation for clean code reviews, while the compiler itself reads your code regardless of indentation.
+
+### Does RHP work without curly braces?
+
+Yes. If your code is already properly indented, the RHP linter will automatically insert curly braces `{ ... }` for you—so Python developers don't have to do extra work.
 
 ---
 
@@ -52,25 +150,24 @@ Yes, but you don't have to put it manually—the mandatory linter will automatic
 
 ### Does RHP support Go-like error handling?
 
-Yes, by using `@` you can produce Go-like `[resp, fail]` tuples.
+Yes. Prepending `@` to an expression evaluates it safely and returns a Go-like `[$resp, $fail]` tuple, where `$fail` holds the thrown exception object (or `null` on success). RHP also supports traditional `try`/`catch`, though developers and AI agents are encouraged to use `@`.
 
----
+This cuts down on `try`/`catch` nesting and eliminates PHP's old `@` error-suppression pitfall:
 
-## RHP vs PHP
+```rhp
+function fetchUser($id: int): array {
+    if ($id <= 0) {
+        throw new InvalidArgumentException('Invalid user ID');
+    }
+    return ['id' => $id, 'name' => 'Ada'];
+}
 
-### Does RHP support PHP-like Object-Oriented Programming (OOP)?
-
-Yes, RHP supports full OOP like PHP—classes, traits, inheritance, `interface`, `abstract`, `final`, and `readonly`—and on top of that, RHP also gives you `shared class` for safely sharing boot-time state across workers, along with `enum` and `struct`.
-
----
-
-## RHP vs Swoole
-
-### Does RHP come with a multi-core, multi-process, and multi-thread runtime like Swoole?
-
-Yes, RHP ships a runtime just like Swoole in the same binary, without needing any external PHP extensions or a separate web server. It uses a master supervisor, pre-forked workers, and a multi-threaded Tokio async runtime to use all your CPU cores.
-
-On top of that, RHP is memory-safe by design with a new concept called `shared class`: things like database connection pools or read-only configuration are created once when the app boots and safely shared across all worker threads, while normal request variables stay strictly isolated per request and are cleaned up automatically so one request can never leak data into another.
+[$user, $err] = @fetchUser(0);
+if ($err !== null) {
+    Log::error($err->getMessage());
+    return;
+}
+```
 
 ---
 
@@ -78,7 +175,18 @@ On top of that, RHP is memory-safe by design with a new concept called `shared c
 
 ### Does RHP support Dart-like synchronous and asynchronous execution?
 
-Yes, RHP follows Dart-like synchronous execution so your migrated PHP code behaves the same. The normal helper facades (`DB`, `File`, and `Http`) run blocking synchronous code because that is what is required most of the time in backend development, and in cases where you require asynchronous execution, you can use `Future`, `ADB`, `AFile`, and `AHttp`.
+Yes. RHP defaults to Dart-like synchronous execution so migrated PHP code behaves identically. Standard facades (`DB`, `File`, and `Http`) run blocking synchronous operations—which is what most backend handlers need—while `Future`, `ADB`, `AFile`, and `AHttp` give you non-blocking async execution whenever you want concurrency:
+
+```rhp
+// Synchronous (default)
+$user = DB::table('users')->where('id', 1)->first();
+
+// Asynchronous parallel execution
+[$users, $profile] = Future::all([
+    ADB::table('users')->get(),
+    AHttp::get('https://api.example.com/profile'),
+]);
+```
 
 ---
 
@@ -86,7 +194,19 @@ Yes, RHP follows Dart-like synchronous execution so your migrated PHP code behav
 
 ### Does RHP support strict type checking like TypeScript?
 
-Yes, but you or an agent don't have to declare everything obvious. The mandatory linter automatically picks obvious types based on your intent from the code. Declaring types with variable declarations and function parameters is mandatory, but for nested complex types you don't have to write them inline—you or an agent can write them at the time of improvements on a separate line as a contract for better readability.
+Yes, without forcing you to annotate everything obvious. The mandatory linter infers obvious types from your code. Declaring base types on variable declarations and function parameters is mandatory, while complex nested types don't have to be written inline—you or an AI agent can add them later on separate `#` contract lines for clarity:
+
+```rhp
+#param $items: list<map<string, int>>
+#returns list<string>
+function extractKeys($items: array): array {
+    $keys: list = [];
+    foreach ($items as $item) {
+        $keys[] = $item['name'];
+    }
+    return $keys;
+}
+```
 
 ---
 
