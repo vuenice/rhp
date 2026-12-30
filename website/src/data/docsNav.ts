@@ -22,6 +22,7 @@ export const docsNavigation: DocNavSection[] = [
     title: "Getting Started",
     items: [
       item("Installation", "getting-started/installation"),
+      item("Comparison", "getting-started/comparison"),
       item("Hello World", "getting-started/hello-world"),
       item("Core Architecture", "getting-started/core-architecture"),
       item("CLI Reference", "getting-started/cli-reference"),

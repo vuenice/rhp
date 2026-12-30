@@ -2,7 +2,7 @@
 title: "Hello World"
 description: "Create, format, and execute your first RHP script."
 section: "Getting Started"
-order: 2
+order: 3
 ---
 
 ## Creating Your First Script

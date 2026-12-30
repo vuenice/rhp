@@ -2,7 +2,7 @@
 title: "Core Architecture"
 description: "Core architecture of RHP: master supervisor process, pre-forked worker pool, single index.rhp entrypoint, zero-GC bump arenas, and strict language rules."
 section: "Getting Started"
-order: 3
+order: 4
 ---
 
 ## What RHP Is

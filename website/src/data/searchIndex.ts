@@ -18,6 +18,13 @@ const rawSearchIndex: SearchItem[] = [
     keywords: ["install", "curl", "cargo", "binary", "macos", "linux", "setup", "homebrew"]
   },
   {
+    title: "Comparison",
+    section: "Getting Started",
+    description: "How RHP compares to Rust, JavaScript, Python, Go, PHP, Dart, and TypeScript.",
+    url: "/docs/getting-started/comparison",
+    keywords: ["comparison", "rust", "javascript", "python", "go", "php", "dart", "typescript", "benchmarks", "compilation", "linter", "async"]
+  },
+  {
     title: "Hello World",
     section: "Getting Started",
     description: "Write, check, and execute your first .rhp script with dev and build modes.",
