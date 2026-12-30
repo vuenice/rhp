@@ -7,7 +7,7 @@ fn test_basic_namespace_declaration_and_instantiation() {
 
         class Handler {
             public $action: string = 'render_home';
-            public function getAction(): string {
+            public fun getAction(): string {
                 return $this->action;
             }
         }
@@ -36,7 +36,7 @@ fn test_use_import_and_aliasing() {
         namespace App\Models {
             class User {
                 public $name: string = 'Alice';
-                public function getName(): string {
+                public fun getName(): string {
                     return $this->name;
                 }
             }
@@ -121,7 +121,7 @@ fn test_subnamespace_use_and_instantiation() {
         namespace App\Models {
             class User {
                 public $id: int = 99;
-                public function getId(): int {
+                public fun getId(): int {
                     return $this->id;
                 }
             }
@@ -172,7 +172,7 @@ fn test_namespaced_interfaces_and_instanceof() {
     let source = r#"
         namespace App\Contracts {
             interface Greeter {
-                public function greet(): string;
+                public fun greet(): string;
             }
         }
 
@@ -180,7 +180,7 @@ fn test_namespaced_interfaces_and_instanceof() {
             use App\Contracts\Greeter;
 
             class Service implements Greeter {
-                public function greet(): string {
+                public fun greet(): string {
                     return "hello from service";
                 }
             }
@@ -257,7 +257,7 @@ fn test_class_extends_qualified_parent_and_trait_use() {
         namespace App\Traits {
             trait Timestampable {
                 public $createdAt: string = '2026-01-01';
-                public function getCreatedAt(): string {
+                public fun getCreatedAt(): string {
                     return $this->createdAt;
                 }
             }
@@ -266,7 +266,7 @@ fn test_class_extends_qualified_parent_and_trait_use() {
         namespace App\Base {
             class Model {
                 public $id: int = 100;
-                public function getId(): int {
+                public fun getId(): int {
                     return $this->id;
                 }
             }
@@ -311,7 +311,7 @@ fn test_qualified_type_hints_in_methods_and_properties() {
             use App\DTO\UserData;
 
             class UserService {
-                public function transform($data: \App\DTO\UserData): string {
+                public fun transform($data: \App\DTO\UserData): string {
                     return $data->username;
                 }
             }
@@ -338,7 +338,7 @@ fn test_user_requested_dnf_and_namespaced_union_types() {
         class IdArrayItem implements HasId, Arrayable {}
 
         // Accepts: an object implementing BOTH interfaces, OR null
-        function save($item: (HasId&Arrayable)|null): string {
+        fun save($item: (HasId&Arrayable)|null): string {
             if ($item == null) {
                 return "saved_null";
             }
@@ -346,7 +346,7 @@ fn test_user_requested_dnf_and_namespaced_union_types() {
         }
 
         // Mixed: (A and B) or C
-        function render($data: (Countable&Traversable)|array): string {
+        fun render($data: (Countable&Traversable)|array): string {
             return "rendered";
         }
 
@@ -354,15 +354,15 @@ fn test_user_requested_dnf_and_namespaced_union_types() {
         class Repo {
             private $cached: (HasId&Arrayable)|null = null;
 
-            public function find(): (HasId&Arrayable)|false {
+            public fun find(): (HasId&Arrayable)|false {
                 return false;
             }
 
-            public function setCache($val: (HasId&Arrayable)|null): void {
+            public fun setCache($val: (HasId&Arrayable)|null): void {
                 $this->cached = $val;
             }
 
-            public function getCache(): (HasId&Arrayable)|null {
+            public fun getCache(): (HasId&Arrayable)|null {
                 return $this->cached;
             }
         }
@@ -389,12 +389,12 @@ fn test_user_requested_dnf_and_namespaced_union_types() {
             use App\Models\User;
             use App\Models\Admin as AdminModel;
 
-            function notify($recipient: User|AdminModel|\Stringable): string {
+            fun notify($recipient: User|AdminModel|\Stringable): string {
                 return "notified";
             }
 
-            // Fully qualified are not supported, even in return value or function parameter
-            function handle($subject: \App\Models\User|\App\Models\Team): \App\Models\User|\App\Models\Team {
+            // Fully qualified are not supported, even in return value or fun parameter
+            fun handle($subject: \App\Models\User|\App\Models\Team): \App\Models\User|\App\Models\Team {
                 return $subject;
             }
 
@@ -429,7 +429,7 @@ fn test_dnf_type_rejects_partial_interface_implementation_at_compile_time() {
 
         class OnlyHasId implements HasId {}
 
-        function save($item: (HasId&Arrayable)|null): void {}
+        fun save($item: (HasId&Arrayable)|null): void {}
 
         $item = new OnlyHasId();
         save($item);
@@ -445,20 +445,20 @@ fn test_dnf_type_rejects_partial_interface_implementation_at_compile_time() {
 fn test_dnf_syntax_errors_for_unparenthesized_mixing() {
     // Unparenthesized & with | should fail parsing
     let source1 = r#"
-        function test($item: A & B | C): void {}
+        fun test($item: A & B | C): void {}
     "#;
     let res1 = run_source_with_vm(source1);
     assert!(res1.is_err(), "Mixing unparenthesized '&' and '|' must fail parse");
 
     let source2 = r#"
-        function test($item: A | B & C): void {}
+        fun test($item: A | B & C): void {}
     "#;
     let res2 = run_source_with_vm(source2);
     assert!(res2.is_err(), "Mixing unparenthesized '|' and '&' must fail parse");
 
     // Parenthesized with only 1 member (A) in union must fail
     let source3 = r#"
-        function test($item: (A)|B): void {}
+        fun test($item: (A)|B): void {}
     "#;
     let res3 = run_source_with_vm(source3);
     assert!(res3.is_err(), "Single member parenthesized type '(A)' must fail parse");
@@ -475,7 +475,7 @@ fn test_dnf_local_variable_declaration_and_multiple_clauses() {
         class AB implements A, B {}
         class CD implements C, D {}
 
-        function check($val: (A&B)|(C&D)): string {
+        fun check($val: (A&B)|(C&D)): string {
             if ($val instanceof A) {
                 return "AB";
             }
@@ -517,14 +517,14 @@ fn test_namespaced_dnf_types_with_fully_qualified_and_aliased_interfaces() {
             class Entity implements Identifiable, JsonSerializable {}
 
             class Handler {
-                public function process($target: (Identifiable&JsonSerializable)|null): string {
+                public fun process($target: (Identifiable&JsonSerializable)|null): string {
                     if ($target == null) {
                         return "processed_null";
                     }
                     return "processed_entity";
                 }
 
-                public function export(): (\App\Contracts\Identifiable&\App\Contracts\Serializable)|false {
+                public fun export(): (\App\Contracts\Identifiable&\App\Contracts\Serializable)|false {
                     return new Entity();
                 }
             }
@@ -551,7 +551,7 @@ fn test_group_use_functions_and_constants() {
             const myArr = [10, 20, 30];
             const myConst = 42;
 
-            function myFun($x: int): int {
+            fun myFun($x: int): int {
                 return $x * 2;
             }
         }
@@ -581,7 +581,7 @@ fn test_group_use_with_alias_and_double_colon() {
         namespace App\Math {
             const PI: float = 3.14;
 
-            function add($a: int, $b: int): int {
+            fun add($a: int, $b: int): int {
                 return $a + $b;
             }
         }
@@ -605,7 +605,7 @@ fn test_group_use_with_slash_separator() {
         namespace App\Utilities {
             const GREETING = "Hello from Utilities";
 
-            function shout($msg: string): string {
+            fun shout($msg: string): string {
                 return $msg + "!";
             }
         }
@@ -633,19 +633,19 @@ fn test_group_use_with_self_and_auxiliary_classes() {
             }
 
             class UserRole {
-                public function title(): string {
+                public fun title(): string {
                     return "Administrator";
                 }
             }
 
             class User {
                 public $name: string = "Alice";
-                public function getName(): string {
+                public fun getName(): string {
                     return $this->name;
                 }
             }
 
-            function defaultUser(): User {
+            fun defaultUser(): User {
                 return new User();
             }
         }

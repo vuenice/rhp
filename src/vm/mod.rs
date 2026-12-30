@@ -726,7 +726,7 @@ mod struct_vm_tests {
         struct Item { id: int }
         #param $items: list<Item>
         #returns int
-        function sumIds($items: list): int {
+        fun sumIds($items: list): int {
             $total = 0;
             foreach ($items as $it) {
                 $total += $it->id;

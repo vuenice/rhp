@@ -116,35 +116,35 @@ $unique = Arr::set([1, 1, 2]);
 #[test]
 fn test_autotype_adds_return_types() {
     let code = r#"
-function ids() {
+fun ids() {
     return [1, 2, 3];
 }
 
-function person() {
+fun person() {
     $row = ['name' => 'Ada'];
     return $row;
 }
 
-function emptyBag() {
+fun emptyBag() {
     return [];
 }
 
-function ping() {
+fun ping() {
     $n = 1;
 }
 
-function keep($items: list): list {
+fun keep($items: list): list {
     return $items;
 }
 "#;
 
     let typed = add_variable_types(code);
-    assert!(typed.contains("function ids(): list"), "Got: {}", typed);
-    assert!(typed.contains("function person(): dict"), "Got: {}", typed);
-    assert!(typed.contains("function emptyBag(): array"), "Got: {}", typed);
-    assert!(typed.contains("function ping()"), "Got: {}", typed);
-    assert!(!typed.contains("function ping():"), "void stays unannotated, got: {}", typed);
-    assert!(typed.contains("function keep($items: list): list"), "Got: {}", typed);
+    assert!(typed.contains("fun ids(): list"), "Got: {}", typed);
+    assert!(typed.contains("fun person(): dict"), "Got: {}", typed);
+    assert!(typed.contains("fun emptyBag(): array"), "Got: {}", typed);
+    assert!(typed.contains("fun ping()"), "Got: {}", typed);
+    assert!(!typed.contains("fun ping():"), "void stays unannotated, got: {}", typed);
+    assert!(typed.contains("fun keep($items: list): list"), "Got: {}", typed);
     assert!(!typed.contains("): list: list"), "Got: {}", typed);
 }
 
@@ -152,7 +152,7 @@ function keep($items: list): list {
 fn test_autotype_infers_default_parameter_types() {
     // If variables or parameters are defined with default values at declaration time, infer their types
     let code = r#"
-function configure(
+fun configure(
     $timeout = 30,
     $appName = 'my-app',
     $debug = false,
@@ -182,7 +182,7 @@ $wrongVar: int = 'hello';
 class Config {
     public $wrongProp: int = [1, 2, 3];
 
-    public function process($wrongParam: int = 'not-an-int'): void {
+    public fun process($wrongParam: int = 'not-an-int'): void {
     }
 }
 "#;
@@ -275,14 +275,14 @@ if ($y > 0) {
 #[test]
 fn test_lint_pipeline_detects_type_boundary_issues_in_json() {
     let bad_code = r#"
-function calculate($a, $b) {
+fun calculate($a, $b) {
     return $a + $b;
 }
 "#;
 
     let res = lint_source(bad_code, "math.rhp");
     assert!(
-        res.formatted_content.contains("function calculate($a, $b): int"),
+        res.formatted_content.contains("fun calculate($a, $b): int"),
         "return type comes from the linter, got: {}",
         res.formatted_content
     );
@@ -364,12 +364,12 @@ fn test_casing_class_pascal_case_and_function_camel_case() {
 class user_account {
     public $userEmail = 'test@example.com';
 
-    public function get_user_email(): string {
+    public fun get_user_email(): string {
         return $this->userEmail;
     }
 }
 
-function calculate_user_tax($taxAmount: int): int {
+fun calculate_user_tax($taxAmount: int): int {
     return $taxAmount * 2;
 }
 
@@ -385,8 +385,8 @@ $res = calculate_user_tax(50);
     assert!(content.contains("new UserAccount()"), "Got: {}", content);
 
     // Function and method names to camelCase, with opening braces on the next line
-    assert!(content.contains("function getUserEmail(): string\n    {"), "Got: {}", content);
-    assert!(content.contains("function calculateUserTax($tax_amount: int): int\n{"), "Got: {}", content);
+    assert!(content.contains("fun getUserEmail(): string\n    {"), "Got: {}", content);
+    assert!(content.contains("fun calculateUserTax($tax_amount: int): int\n{"), "Got: {}", content);
     assert!(content.contains("calculateUserTax(50);"), "Got: {}", content);
 
     // Variable and property to snake_case
@@ -399,15 +399,15 @@ $res = calculate_user_tax(50);
 fn test_casing_test_function_snake_case_exception() {
     // Function name will have an exception that if it starts with test then it should be in snake_case
     let code = r#"
-function testUserLogin(): void {
+fun testUserLogin(): void {
     $sessionToken = 'xyz';
 }
 
-function test_database_connection(): void {
+fun test_database_connection(): void {
     $dbHost = 'localhost';
 }
 
-function normal_utility_function(): void {
+fun normal_utility_function(): void {
 }
 "#;
 
@@ -415,11 +415,11 @@ function normal_utility_function(): void {
     let content = res.formatted_content;
 
     // Functions starting with 'test' must be in snake_case, with opening braces on the next line
-    assert!(content.contains("function test_user_login(): void\n{"), "Got: {}", content);
-    assert!(content.contains("function test_database_connection(): void\n{"), "Got: {}", content);
+    assert!(content.contains("fun test_user_login(): void\n{"), "Got: {}", content);
+    assert!(content.contains("fun test_database_connection(): void\n{"), "Got: {}", content);
 
     // Standard non-test functions must be in camelCase
-    assert!(content.contains("function normalUtilityFunction(): void\n{"), "Got: {}", content);
+    assert!(content.contains("fun normalUtilityFunction(): void\n{"), "Got: {}", content);
 
     // Variables inside both are snake_case
     assert!(content.contains("$session_token: string = 'xyz';"), "Got: {}", content);
@@ -430,7 +430,7 @@ function normal_utility_function(): void {
 fn test_lint_no_fix_flag_reports_warnings_in_json_and_leaves_file_untouched() {
     let unformatted_code = r#"
 class my_controller {
-    function do_action($myInput = 10): void {
+    fun do_action($myInput = 10): void {
         $calculatedVal = $myInput * 2;
     }
 }
@@ -462,7 +462,7 @@ class my_controller {
 fn test_lint_no_case_change_flag_skips_casing_conversion() {
     let code = r#"
 class my_service {
-    function calculate_total($itemPrice = 100): int {
+    fun calculate_total($itemPrice = 100): int {
         $myVar = $itemPrice;
         return $myVar;
     }
@@ -480,7 +480,7 @@ class my_service {
     // Formatted and autotyped, but original casing preserved!
     let content = res.formatted_content;
     assert!(content.contains("class my_service {"), "Casing should NOT change: {}", content);
-    assert!(content.contains("function calculate_total($itemPrice: int = 100): int\n    {"), "Casing should NOT change: {}", content);
+    assert!(content.contains("fun calculate_total($itemPrice: int = 100): int\n    {"), "Casing should NOT change: {}", content);
     assert!(content.contains("$myVar: int = $itemPrice;"), "Casing should NOT change: {}", content);
 }
 
@@ -490,7 +490,7 @@ fn test_cli_no_fix_and_no_case_change_options() {
     let _ = fs::create_dir_all(&temp_dir);
     let temp_file = temp_dir.join("test_sample.rhp");
 
-    let sample_code = "class my_demo { function testRun($userName = 'Alice'): void { $totalCount = 1; } }\n";
+    let sample_code = "class my_demo { fun testRun($userName = 'Alice'): void { $totalCount = 1; } }\n";
     fs::write(&temp_file, sample_code).expect("Failed to write temp file");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");
@@ -538,7 +538,7 @@ fn test_cli_no_fix_and_no_case_change_options() {
 
     let content_fixed = fs::read_to_string(&temp_file).unwrap();
     assert!(content_fixed.contains("class MyDemo {"), "Expected PascalCase: {}", content_fixed);
-    assert!(content_fixed.contains("function test_run($user_name: string = 'Alice'): void {"), "Expected snake_case test func: {}", content_fixed);
+    assert!(content_fixed.contains("fun test_run($user_name: string = 'Alice'): void {"), "Expected snake_case test func: {}", content_fixed);
     assert!(content_fixed.contains("$total_count: int = 1;"), "Expected snake_case var: {}", content_fixed);
 
     let _ = fs::remove_file(temp_file);
@@ -600,7 +600,7 @@ dd(
 #[test]
 fn test_multiline_function_params_and_next_line_curly_braces() {
     let unformatted = r#"
-function computeTax(
+fun computeTax(
 $subtotal: int,
 $rate: float,
 $discounts: list = [10, 20]
@@ -611,7 +611,7 @@ return $subtotal * $rate;
 
     let formatted = format_source(unformatted);
     let expected = "\
-function computeTax(
+fun computeTax(
     $subtotal: int,
     $rate: float,
     $discounts: list = [10, 20]
@@ -835,7 +835,7 @@ fn test_mutated_array_parameters_converted_to_copy_by_reference_and_comma_spacin
     // should become
     // myFunction(&$x: array, &$y: list, &$z: dict)
     let code = r#"
-function myFunction($x: array, $y: list, $z: dict) {
+fun myFunction($x: array, $y: list, $z: dict) {
     $x[0] = 1;
     $y[] = 2;
     $z['key'] = 'val';
@@ -844,8 +844,8 @@ function myFunction($x: array, $y: list, $z: dict) {
 
     let res = lint_source(code, "test.rhp");
     assert!(
-        res.formatted_content.contains("function myFunction(&$x: array, &$y: list, &$z: dict)"),
-        "Expected 'function myFunction(&$x: array, &$y: list, &$z: dict)', got:\n{}",
+        res.formatted_content.contains("fun myFunction(&$x: array, &$y: list, &$z: dict)"),
+        "Expected 'fun myFunction(&$x: array, &$y: list, &$z: dict)', got:\n{}",
         res.formatted_content
     );
 }
@@ -858,7 +858,7 @@ fn test_combined_user_request_array_mutation_and_auto_assign() {
     // 3. $y is mutated via index assignment
     // 4. Space added between parameters and statements on different lines
     let code = r#"
-function myFunction($x: array, $y: list, $z: dict) {
+fun myFunction($x: array, $y: list, $z: dict) {
     $x->map();Arr::list($z)->map();
     $y[0] = 100;
 }
@@ -866,7 +866,7 @@ function myFunction($x: array, $y: list, $z: dict) {
 
     let res = lint_source(code, "test.rhp");
     assert!(
-        res.formatted_content.contains("function myFunction(&$x: array, &$y: list, &$z: dict)"),
+        res.formatted_content.contains("fun myFunction(&$x: array, &$y: list, &$z: dict)"),
         "Expected signature with reference params and space between commas:\n{}",
         res.formatted_content
     );
@@ -890,7 +890,7 @@ function myFunction($x: array, $y: list, $z: dict) {
 #[test]
 fn test_non_mutated_arrays_and_scalars_remain_unchanged() {
     let code = r#"
-function process($x: array, $y: list, $count: int): void {
+fun process($x: array, $y: list, $count: int): void {
     $x[] = 'modified';
     print($y[0]);
     $count = $count + 1;
@@ -902,7 +902,7 @@ function process($x: array, $y: list, $count: int): void {
     // $y is read-only array -> remains $y: list
     // $count is scalar -> remains $count: int
     assert!(
-        res.formatted_content.contains("function process(&$x: array, $y: list, $count: int): void"),
+        res.formatted_content.contains("fun process(&$x: array, $y: list, $count: int): void"),
         "Got:\n{}",
         res.formatted_content
     );
@@ -911,7 +911,7 @@ function process($x: array, $y: list, $count: int): void {
 #[test]
 fn test_call_sites_updated_with_references_when_variables_passed() {
     let code = r#"
-function appendVal($arr: array): void {
+fun appendVal($arr: array): void {
     $arr[] = 42;
 }
 
@@ -921,7 +921,7 @@ appendVal($myList);
 
     let res = lint_source(code, "test.rhp");
     assert!(
-        res.formatted_content.contains("function appendVal(&$arr: array): void"),
+        res.formatted_content.contains("fun appendVal(&$arr: array): void"),
         "Got:\n{}",
         res.formatted_content
     );
@@ -989,10 +989,10 @@ $f: float = 5 / 2;
 #[test]
 fn test_explicit_void_return_and_void_assignment() {
     let code = r#"
-function ping(): void {
+fun ping(): void {
 }
 
-function titled(): Void {
+fun titled(): Void {
 }
 "#;
 
@@ -1007,7 +1007,7 @@ function titled(): Void {
         assert_eq!(issue.message, "no need to mention return type for void");
     }
 
-    let assigned = "function ping() {\n}\n$x = ping();\n";
+    let assigned = "fun ping() {\n}\n$x = ping();\n";
     let assigned_res = lint_source(assigned, "assign.rhp");
     let assignments: Vec<_> = assigned_res
         .issues
@@ -1020,7 +1020,7 @@ function titled(): Void {
         "Type Error: Cannot assign the result of void function 'ping'."
     );
 
-    let declared = "function ping() {\n}\n$y: int = ping();\n";
+    let declared = "fun ping() {\n}\n$y: int = ping();\n";
     let declared_res = lint_source(declared, "declare.rhp");
     let declared_assignments: Vec<_> = declared_res
         .issues
@@ -1037,7 +1037,7 @@ function titled(): Void {
 
 #[test]
 fn test_omitted_void_call_is_not_an_error() {
-    let code = "function ping() {\n}\nping();\n";
+    let code = "fun ping() {\n}\nping();\n";
     let res = lint_source(code, "void.rhp");
     assert!(
         res.issues.iter().all(|issue| {
@@ -1055,7 +1055,7 @@ fn test_formatter_colon_type_spacing() {
     let input = r#"
 $x : int = 10;
 $y:string = "hello";
-function compute($a : int, &$b:string, ...$c : list) : int {
+fun compute($a : int, &$b:string, ...$c : list) : int {
     return $a;
 }
 class User {
@@ -1069,7 +1069,7 @@ $ternary = $cond ? $x : $y;
     assert!(formatted.contains("$x: int = 10;"), "got:\n{}", formatted);
     assert!(formatted.contains("$y: string = \"hello\";"), "got:\n{}", formatted);
     assert!(
-        formatted.contains("function compute($a: int, &$b: string, ...$c: list): int\n{"),
+        formatted.contains("fun compute($a: int, &$b: string, ...$c: list): int\n{"),
         "got:\n{}",
         formatted
     );
@@ -1094,7 +1094,7 @@ fn test_cli_lint_stream_multi_file_and_dependency_order() {
         &base_file,
         concat!(
             "class BaseService {\n",
-            "    public function baseValue(): int {\n",
+            "    public fun baseValue(): int {\n",
             "        return 42;\n",
             "    }\n",
             "}\n"
@@ -1107,7 +1107,7 @@ fn test_cli_lint_stream_multi_file_and_dependency_order() {
         &child_file,
         concat!(
             "class ChildService extends BaseService {\n",
-            "    public function calculate(): int {\n",
+            "    public fun calculate(): int {\n",
             "        $total = 100;\n",
             "        return $total;\n",
             "    }\n",
@@ -1204,7 +1204,7 @@ fn test_cli_lint_format_ndjson_flag_and_diagnostics() {
     fs::write(
         &ok_file,
         concat!(
-            "function ping(): string {\n",
+            "fun ping(): string {\n",
             "    return 'pong';\n",
             "}\n"
         ),
@@ -1215,7 +1215,7 @@ fn test_cli_lint_format_ndjson_flag_and_diagnostics() {
     fs::write(
         &broken_file,
         concat!(
-            "function broken( {\n"
+            "fun broken( {\n"
         ),
     )
     .unwrap();
@@ -1326,12 +1326,12 @@ fn test_cli_lint_single_file_stream() {
 #[test]
 fn test_legacy_php_functions_not_rewritten_to_phpfun() {
     let source = concat!(
-        "function page_title() {\n",
+        "fun page_title() {\n",
         "    $page = htmlspecialchars(Request::query('page'));\n",
         "    print(ucwords(str_replace('-', ' ', $page)));\n",
         "}\n",
         "\n",
-        "function page_content() {\n",
+        "fun page_content() {\n",
         "    $page = basename(Request::query('page'));\n",
         "    $path = dirname(__DIR__) + '/' + $page + '.phtml';\n",
         "    if (!file_exists($path)) {\n",
@@ -1351,8 +1351,8 @@ fn test_legacy_php_functions_not_rewritten_to_phpfun() {
     assert!(out.contains("dirname("), "Missing dirname in:\n{}", out);
     assert!(out.contains("File::exists("), "Missing File::exists in:\n{}", out);
     assert!(out.contains("File::read("), "Missing File::read in:\n{}", out);
-    assert!(out.contains("function pageTitle()"), "Expected page_title -> pageTitle in:\n{}", out);
-    assert!(out.contains("function pageContent()"), "Expected page_content -> pageContent in:\n{}", out);
+    assert!(out.contains("fun pageTitle()"), "Expected page_title -> pageTitle in:\n{}", out);
+    assert!(out.contains("fun pageContent()"), "Expected page_content -> pageContent in:\n{}", out);
 }
 
 #[test]
@@ -1360,14 +1360,14 @@ fn test_casing_promoted_constructor_property_access() {
     let source = concat!(
         "class ArticleDimensionContentAdditionalWebspace {\n",
         "    protected $id: int;\n",
-        "    public function __construct(\n",
+        "    public fun __construct(\n",
         "        protected $additionalWebspace: string,\n",
         "        protected $articleDimensionContent: ArticleDimensionContent\n",
         "    ) {}\n",
-        "    public function getAdditionalWebspace(): string {\n",
+        "    public fun getAdditionalWebspace(): string {\n",
         "        return $this->additionalWebspace;\n",
         "    }\n",
-        "    public function getArticleDimensionContent(): ArticleDimensionContent {\n",
+        "    public fun getArticleDimensionContent(): ArticleDimensionContent {\n",
         "        return $this->articleDimensionContent;\n",
         "    }\n",
         "}\n",

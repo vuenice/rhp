@@ -80,11 +80,11 @@ pub struct CombinatorStream<'s> {
 impl<'s> CombinatorStream<'s> {
     pub fn new(tokens: Vec<SpannedToken<'s>>, file_id: usize) -> Self {
         let mut user_functions = HashSet::default();
-        // Pre-scan token stream to collect declared user function names (`function name(`)
+        // Pre-scan token stream to collect declared user function names (`fun name(`)
         // so that calls before or after declaration are recognized as user-defined functions.
         let mut i = 0;
         while i + 2 < tokens.len() {
-            if tokens[i].token == Token::Function || tokens[i].token == Token::Fn {
+            if tokens[i].token == Token::Fun {
                 // Only standalone function declarations (not method declarations inside a class or anonymous closures)
                 if let Token::Ident(name) = tokens[i + 1].token {
                     if tokens[i + 2].token == Token::OpenParen {

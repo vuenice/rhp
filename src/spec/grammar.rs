@@ -7,10 +7,10 @@ pub const GRAMMAR_SECTION: &str = r#"## 1. Grammar & Syntax
 - Operators: arithmetic `+ - * / % **`, string concat `.`, comparison `=== !== == != < <= > >= <=>`, null-coalesce `??`, null-safe `?->`, pipe/union in types `|`.
 - Control flow: `if`/`elseif`/`else`, `while`, `do..while`, `for`, `foreach ($xs as $k => $v)`, `switch`, `match ($x) { 1 => 'a', default => 'b' }`, `return`, `break`, `continue`.
 - Functions & Closures:
-  - `function foo(int $a, string $b = 'x'): string { ... }`
-  - Void functions MUST omit return type: `function ping() { ... }` (`: void` is rejected, `RHP0233`).
+  - `fun foo($a: int, $b: string = 'x'): string { ... }`
+  - Void functions MUST omit return type: `fun ping() { ... }` (`: void` is rejected, `RHP0233`).
   - Named arguments use string key + `=>`: `connect('host' => 'localhost', 'port' => 8080)` (`RHP0206`). Required params precede optional (`RHP0230`).
-  - Closures: `fn(int $x): int => $x * 2` or `function(int $x) use ($y): int { ... }`.
+  - Closures (auto-capture outer lexical variables): `fn($x: int): int => $x * 2`, `fn $x => $x * 2`, or `fn($x: int): int { return $x * $y; }`.
 - OOP: `class` (`final`, `abstract`, `readonly`, `shared`), `interface`, `trait`, `enum`. Visibility: `public`, `protected`, `private`. Attributes: `#[Attr]`.
 "#;
 

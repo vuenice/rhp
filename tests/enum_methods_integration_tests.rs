@@ -4,7 +4,7 @@ use rhp::{run_source, CompilationError, ExecutionError, PhpValue, RuntimeErrorKi
 fn test_enum_from_string_backed() {
     let source = r#"
         class UserRequest {
-            public function __construct(public $status: string) {}
+            public fun __construct(public $status: string) {}
         }
 
         enum SiteStatus: string {

@@ -7,7 +7,7 @@ use rhp::lexer::{
 
 #[test]
 fn test_zero_copy_string_slicing() {
-    let source = "function computeUserData($userId: Int, $name: String): Float { return $userId * 1.5; }";
+    let source = "fun computeUserData($userId: Int, $name: String): Float { return $userId * 1.5; }";
     let tokens = Lexer::tokenize(source).expect("Tokenization must succeed");
 
     let source_start = source.as_ptr() as usize;
@@ -219,14 +219,14 @@ fn test_spec_numeric_types_and_fluent_apis() {
 #[test]
 fn test_spec_surface_level_gradual_typing() {
     let source = r#"
-        function calculateTotal($quantity: int, $unitPrice: float, $currency: string): float {
+        fun calculateTotal($quantity: int, $unitPrice: float, $currency: string): float {
             $subtotal = $quantity * $unitPrice;
             $tax = $subtotal * 0.18;
             return $subtotal + $tax;
         }
     "#;
     let tokens = Lexer::tokenize(source).expect("Failed to tokenize function");
-    assert_eq!(tokens[0].token, Token::Function);
+    assert_eq!(tokens[0].token, Token::Fun);
     assert_eq!(tokens[1].token, Token::Ident("calculateTotal"));
     assert_eq!(tokens[3].token, Token::Variable("$quantity"));
     assert_eq!(tokens[4].token, Token::Colon);
@@ -408,7 +408,7 @@ fn test_operators_and_delimiters() {
 
 #[test]
 fn test_source_map_and_diagnostics() {
-    let source = "class UserService {\n    public function find(): User {\n        return $invalid;\n    }\n}";
+    let source = "class UserService {\n    public fun find(): User {\n        return $invalid;\n    }\n}";
     let mut sm = SourceMap::new();
     let file_id = sm.add_file("UserService.rhp", source);
 

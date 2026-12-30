@@ -607,7 +607,7 @@ fn test_arr_macro_registration_and_dict_execution() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        Arr::macro('upperValues', function () {
+        Arr::macro('upperValues', fn() {
             return $this->map(fn($v, $k) => strtoupper($v));
         });
 
@@ -618,7 +618,7 @@ fn test_arr_macro_registration_and_dict_execution() {
 
         $upper = $dict->upperValues();
 
-        Arr::macro('toHeaderLine', function ($sep = ': ') {
+        Arr::macro('toHeaderLine', fn($sep = ': ') {
             $lines = [];
             foreach ($this->all() as $k => $v) {
                 $lines[] = $k + $sep + $v;
@@ -659,7 +659,7 @@ fn test_dict_type_boundary_contracts() {
 
     // 1. Function boundary contract with `Dict` parameter and return type
     let source = r#"
-        function mergeWithDefaults($options: Dict): Dict {
+        fun mergeWithDefaults($options: Dict): Dict {
             return $options->merge(Arr::dict(['timeout' => 30, 'retries' => 3]));
         }
 
@@ -680,7 +680,7 @@ fn test_dict_type_boundary_contracts() {
 
     // 2. Static type boundary contract rejection at compile-time
     let source_compile_invalid = r#"
-        function requireDict($items: Dict): int {
+        fun requireDict($items: Dict): int {
             return $items->count();
         }
 
@@ -698,11 +698,11 @@ fn test_dict_type_boundary_contracts() {
 
     // 3. Unnarrowed `mixed` cannot cross into `Dict` boundary at compile time
     let source_mixed_invalid = r#"
-        function requireDictDynamic($items: Dict): int {
+        fun requireDictDynamic($items: Dict): int {
             return $items->count();
         }
 
-        function testBridge($x: mixed): int {
+        fun testBridge($x: mixed): int {
             return requireDictDynamic($x);
         }
 
@@ -723,7 +723,7 @@ fn test_dict_lowercase_type_hint_and_local_scope() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        function configureApp($config: dict): dict {
+        fun configureApp($config: dict): dict {
             $scoped: dict = [];
             $scoped['app_name'] = $config->get('name', 'MyApp');
             $scoped['env'] = $config->get('env', 'production');

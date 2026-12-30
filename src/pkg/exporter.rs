@@ -216,10 +216,10 @@ pub fn generate_autoloader(
 
     // Standard RHP Package Helper Class
     rhp_autoloader.push_str("class RHP {\n");
-    rhp_autoloader.push_str("    public static function version(): string {\n");
+    rhp_autoloader.push_str("    public static fun version(): string {\n");
     rhp_autoloader.push_str("        return \"0.1.0\";\n");
     rhp_autoloader.push_str("    }\n\n");
-    rhp_autoloader.push_str("    public static function packages(): array {\n");
+    rhp_autoloader.push_str("    public static fun packages(): array {\n");
     rhp_autoloader.push_str("        return [\n");
     for pkg in installed {
         rhp_autoloader.push_str(&format!("            \"{}\" => \"{}\",\n", pkg.name, pkg.version));

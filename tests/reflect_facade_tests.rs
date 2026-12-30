@@ -34,11 +34,11 @@ fn test_reflect_class_exists_user_classes_enums_traits_interfaces() {
         }
 
         trait LoggerTrait {
-            public function log() {}
+            public fun log() {}
         }
 
         interface GreeterInterface {
-            public function greet(): string;
+            public fun greet(): string;
         }
 
         enum Status: string {
@@ -108,12 +108,12 @@ fn test_reflect_class_exists_builtin_classes_and_facades() {
 #[test]
 fn test_reflect_function_exists_user_functions_and_builtins() {
     let source = r#"
-        function calculateTotal($a: int, $b: int): int {
+        fun calculateTotal($a: int, $b: int): int {
             return $a + $b;
         }
 
         class Order {
-            public function process() {}
+            public fun process() {}
         }
 
         $calcExists = Reflect::functionExists('calculateTotal');
@@ -159,7 +159,7 @@ fn test_php_syntax_class_exists_and_function_exists_rewriting() {
             public $title: string = 'News';
         }
 
-        function publishArticle(): string {
+        fun publishArticle(): string {
             return 'published';
         }
 
@@ -195,7 +195,7 @@ fn test_reflect_method_aliases_and_namespaced_classes() {
                 public $id: int = 42;
             }
 
-            function getCustomer(): string {
+            fun getCustomer(): string {
                 return 'Customer42';
             }
         }

@@ -14,6 +14,7 @@ pub fn is_contract_token(tok: &Token<'_>) -> bool {
             | Token::ContractReturns
             | Token::ContractThrows
             | Token::ContractVar
+            | Token::ContractLet
             | Token::ContractConst
             | Token::ContractProp
             | Token::ContractPure
@@ -22,7 +23,7 @@ pub fn is_contract_token(tok: &Token<'_>) -> bool {
 }
 
 impl<'s> CombinatorStream<'s> {
-    /// Parse an optional `#param` / `#returns` / `#throws` / `#var` / `#pure` / `#effects` contract block
+    /// Parse an optional `#param` / `#returns` / `#throws` / `#var` / `#let` / `#const` / `#pure` / `#effects` contract block
     /// immediately preceding a declaration, enforcing strict adjacency and single-line rules.
     pub fn parse_optional_contract(&mut self) -> Result<Option<Contract<'s>>, ParseError> {
         if !self.peek().map_or(false, |t| is_contract_token(&t.token)) {
@@ -32,6 +33,7 @@ impl<'s> CombinatorStream<'s> {
         let mut directives: Vec<ContractDirective<'s>> = Vec::new();
         let mut seen_returns = false;
         let mut seen_var = false;
+        let mut seen_let = false;
         let mut seen_const = false;
         let mut seen_prop = false;
         let mut seen_pure = false;
@@ -105,6 +107,17 @@ impl<'s> CombinatorStream<'s> {
                     }
                     seen_var = true;
                 }
+                ContractDirectiveKind::Let { .. } => {
+                    if seen_let {
+                        return Err(ParseError::new(
+                            ParseErrorKind::Custom {
+                                message: "Duplicate `#let` directive in contract; at most one `#let` is allowed.".to_string(),
+                            },
+                            dir.span,
+                        ));
+                    }
+                    seen_let = true;
+                }
                 ContractDirectiveKind::Const { .. } => {
                     if seen_const {
                         return Err(ParseError::new(
@@ -121,16 +134,22 @@ impl<'s> CombinatorStream<'s> {
                 }
             }
 
-            if seen_var && seen_const {
+            if (seen_var as u8 + seen_let as u8 + seen_const as u8) > 1 {
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "Cannot mix `#const` and `#var` in the same contract.".to_string(),
+                        message: "Cannot mix `#var`, `#let`, and `#const` in the same contract.".to_string(),
                     },
                     dir.span,
                 ));
             }
-            if (seen_var || seen_const) && seen_fn_directive {
-                let name = if seen_const { "#const" } else { "#var" };
+            if (seen_var || seen_let || seen_const) && seen_fn_directive {
+                let name = if seen_const {
+                    "#const"
+                } else if seen_let {
+                    "#let"
+                } else {
+                    "#var"
+                };
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
                         message: format!(
@@ -141,10 +160,10 @@ impl<'s> CombinatorStream<'s> {
                     dir.span,
                 ));
             }
-            if seen_prop && (seen_var || seen_const || seen_fn_directive) {
+            if seen_prop && (seen_var || seen_let || seen_const || seen_fn_directive) {
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "Cannot mix `#prop` with `#var`, `#const`, `#param`, `#returns`, `#throws`, `#pure`, or `#effects` in the same contract.".to_string(),
+                        message: "Cannot mix `#prop` with `#var`, `#let`, `#const`, `#param`, `#returns`, `#throws`, `#pure`, or `#effects` in the same contract.".to_string(),
                     },
                     dir.span,
                 ));
@@ -260,18 +279,18 @@ impl<'s> CombinatorStream<'s> {
                 let end = ty.span;
                 (ContractDirectiveKind::Param { var, ty }, end)
             }
-            Token::ContractVar | Token::ContractConst => {
-                let is_const = matches!(kw_tok.token, Token::ContractConst);
+            Token::ContractVar | Token::ContractLet | Token::ContractConst => {
+                let tok_kind = kw_tok.token.clone();
                 self.ensure_same_line(dir_line)?;
                 let var = self.expect_variable()?;
                 self.ensure_same_line(dir_line)?;
                 self.expect(Token::Colon)?;
                 let ty = self.parse_contract_type(dir_line)?;
                 let end = ty.span;
-                let kind = if is_const {
-                    ContractDirectiveKind::Const { var, ty }
-                } else {
-                    ContractDirectiveKind::Var { var, ty }
+                let kind = match tok_kind {
+                    Token::ContractConst => ContractDirectiveKind::Const { var, ty },
+                    Token::ContractLet => ContractDirectiveKind::Let { var, ty },
+                    _ => ContractDirectiveKind::Var { var, ty },
                 };
                 (kind, end)
             }

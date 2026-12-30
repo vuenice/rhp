@@ -312,6 +312,10 @@ pub enum ContractDirectiveKind<'s> {
         var: Variable<'s>,
         ty: ContractType<'s>,
     },
+    Let {
+        var: Variable<'s>,
+        ty: ContractType<'s>,
+    },
     Const {
         var: Variable<'s>,
         ty: ContractType<'s>,
@@ -326,6 +330,35 @@ pub enum ContractDirectiveKind<'s> {
     },
 }
 
+/// Scope and mutability intent for local variable contract directives (`#var`, `#let`, `#const`).
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum LocalVarKind {
+    Var,
+    Let,
+    Const,
+}
+
+impl LocalVarKind {
+    #[inline]
+    pub fn is_const(self) -> bool {
+        matches!(self, Self::Const)
+    }
+
+    #[inline]
+    pub fn is_block_scoped(self) -> bool {
+        matches!(self, Self::Let | Self::Const)
+    }
+
+    #[inline]
+    pub fn directive_name(self) -> &'static str {
+        match self {
+            Self::Var => "#var",
+            Self::Let => "#let",
+            Self::Const => "#const",
+        }
+    }
+}
+
 impl<'s> fmt::Display for ContractDirective<'s> {
     fn fmt(&self, f: &mut fmt::Formatter<'_>) -> fmt::Result {
         match &self.kind {
@@ -333,6 +366,7 @@ impl<'s> fmt::Display for ContractDirective<'s> {
             ContractDirectiveKind::Returns { ty } => write!(f, "#returns {}", ty),
             ContractDirectiveKind::Throws { target } => write!(f, "#throws {}", target),
             ContractDirectiveKind::Var { var, ty } => write!(f, "#var {}: {}", var.name, ty),
+            ContractDirectiveKind::Let { var, ty } => write!(f, "#let {}: {}", var.name, ty),
             ContractDirectiveKind::Const { var, ty } => write!(f, "#const {}: {}", var.name, ty),
             ContractDirectiveKind::Prop { name, ty } => write!(f, "#prop {}: {}", name.name, ty),
             ContractDirectiveKind::Pure => write!(f, "#pure"),
@@ -404,11 +438,16 @@ impl<'s> Contract<'s> {
             .collect()
     }
 
-    /// Returns `(var, ty, is_const, span)` if this contract has a `#var` or `#const` directive.
-    pub fn local_var_directive(&self) -> Option<(&Variable<'s>, &ContractType<'s>, bool, Span)> {
+    /// Returns `(var, ty, kind, span)` if this contract has a `#var`, `#let`, or `#const` directive.
+    pub fn local_var_directive(
+        &self,
+    ) -> Option<(&Variable<'s>, &ContractType<'s>, LocalVarKind, Span)> {
         self.directives.iter().find_map(|d| match &d.kind {
-            ContractDirectiveKind::Var { var, ty } => Some((var, ty, false, d.span)),
-            ContractDirectiveKind::Const { var, ty } => Some((var, ty, true, d.span)),
+            ContractDirectiveKind::Var { var, ty } => Some((var, ty, LocalVarKind::Var, d.span)),
+            ContractDirectiveKind::Let { var, ty } => Some((var, ty, LocalVarKind::Let, d.span)),
+            ContractDirectiveKind::Const { var, ty } => {
+                Some((var, ty, LocalVarKind::Const, d.span))
+            }
             _ => None,
         })
     }
@@ -498,6 +537,12 @@ impl<'s> ContractDirective<'s> {
             }),
             ContractDirectiveKind::Var { var, ty } => serde_json::json!({
                 "kind": "var",
+                "var": var.name,
+                "type": ty.to_string(),
+                "span": span_obj,
+            }),
+            ContractDirectiveKind::Let { var, ty } => serde_json::json!({
+                "kind": "let",
                 "var": var.name,
                 "type": ty.to_string(),
                 "span": span_obj,

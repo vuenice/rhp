@@ -298,17 +298,17 @@ fn test_arr_macro_registration_and_list_execution() {
     clear_runtime_closure_macros();
 
     // The canonical architecture specification example:
-    // Arr::macro('toCsv', function ($delimiter = ',') { return implode($delimiter, $this->all()); });
+    // Arr::macro('toCsv', fn($delimiter = ',') { return implode($delimiter, $this->all()); });
     // $csv = Arr::list([1, 2, 3])->toCsv();
     let source = r#"
-        Arr::macro('toCsv', function ($delimiter = ',') {
+        Arr::macro('toCsv', fn($delimiter = ',') {
             return implode($delimiter, $this->all());
         });
 
         $csvDefault = Arr::list([1, 2, 3])->toCsv();
         $csvPipe = Arr::list(['red', 'green', 'blue'])->toCsv('|');
 
-        Arr::macro('sumDoubled', function () {
+        Arr::macro('sumDoubled', fn() {
             return $this->map(fn($x) => $x * 2)->sum();
         });
 
@@ -389,7 +389,7 @@ fn test_list_type_boundary_contracts() {
 
     // 1. Function boundary contract with `List` parameter and return type
     let source = r#"
-        function doubleElements($items: List): List {
+        fun doubleElements($items: List): List {
             return $items->map(fn($x) => $x * 2);
         }
 
@@ -410,7 +410,7 @@ fn test_list_type_boundary_contracts() {
 
     // 2. Static type boundary contract rejection at compile-time
     let source_compile_invalid = r#"
-        function requireList($items: List): int {
+        fun requireList($items: List): int {
             return $items->count();
         }
 
@@ -426,7 +426,7 @@ fn test_list_type_boundary_contracts() {
 
     // 3. Dynamic runtime boundary contract rejection with AssertType
     let source_runtime_invalid = r#"
-        function requireListDynamic($items: List): int {
+        fun requireListDynamic($items: List): int {
             return $items->count();
         }
 
@@ -448,7 +448,7 @@ fn test_user_requested_lowercase_list_and_dict_syntax() {
 
     // 1. The user's exact specification syntax:
     let source = r#"
-        function process_items($my_arr: list, $my_dict: dict) {
+        fun process_items($my_arr: list, $my_dict: dict) {
             $my_new_scoped_arr: list = [];
             $my_new_scoped_dict: dict = [];
         }
@@ -463,7 +463,7 @@ fn test_user_requested_lowercase_list_and_dict_syntax() {
 
     // 2. Verifying mutations and operations on locally scoped list and dict:
     let source_returns = r#"
-        function process_items_and_return($my_arr: list, $my_dict: dict): list {
+        fun process_items_and_return($my_arr: list, $my_dict: dict): list {
             $my_new_scoped_arr: list = [];
             $my_new_scoped_dict: dict = [];
 
@@ -488,7 +488,7 @@ fn test_user_requested_lowercase_list_and_dict_syntax() {
 
     // 3. Parameter type safety rejects non-collection arguments:
     let source_invalid_list = r#"
-        function process_items($my_arr: list, $my_dict: dict) {
+        fun process_items($my_arr: list, $my_dict: dict) {
             $my_new_scoped_arr: list = [];
             $my_new_scoped_dict: dict = [];
         }

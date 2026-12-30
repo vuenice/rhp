@@ -429,7 +429,7 @@ fn test_file_copy_rename_chmod_chown_touch() {
         // 6. File::touch with specific timestamp
         $t2 = File::touch("{p3}", 1700000000);
 
-        // 7. Legacy PHP function calls: touch, copy, rename, chmod
+        // 7. Legacy PHP fun calls: touch, copy, rename, chmod
         $leg_touch = touch("{p4}");
         $leg_copy = copy("{p4}", "{p2}");
         $leg_rename = rename("{p2}", "{p1}");

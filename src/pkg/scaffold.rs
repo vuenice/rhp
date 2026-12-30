@@ -119,9 +119,9 @@ use Str;
  * High performance static facade for {class_name}.
  */
 final class {class_name} {{
-    private function __construct() {{}}
+    private fun __construct() {{}}
 
-    public static function execute(string $input): string {{
+    public static fun execute(string $input): string {{
         return Str::upper($input);
     }}
 }}
@@ -281,10 +281,10 @@ namespace {{
      * @final
      */
     final class {class_name} {{
-        private function __construct() {{}}
+        private fun __construct() {{}}
 
-        public static function connect(string $endpoint): int {{}}
-        public static function ping(): array {{}}
+        public static fun connect(string $endpoint): int {{}}
+        public static fun ping(): array {{}}
     }}
 }}
 "#,
@@ -397,11 +397,11 @@ use {class_name} as NativeKernel;
 class {class_name} {{
     protected int $handle;
 
-    public function __construct(string $endpoint) {{
+    public fun __construct(string $endpoint) {{
         $this->handle = NativeKernel::connect($endpoint);
     }}
 
-    public function ping(): array {{
+    public fun ping(): array {{
         return NativeKernel::ping();
     }}
 }}

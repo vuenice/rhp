@@ -70,7 +70,7 @@ fn test_hashmap_complex_keys_support() {
     let source = r#"
         class Entity {
             public $id: int;
-            public function __construct($id: int) {
+            public fun __construct($id: int) {
                 $this->id = $id;
             }
         }
@@ -319,7 +319,7 @@ fn test_hashmap_foreach_iteration_with_complex_keys() {
     let source = r#"
         class KeyItem {
             public $val: int;
-            public function __construct($v: int) { $this->val = $v; }
+            public fun __construct($v: int) { $this->val = $v; }
         }
 
         $map = Arr::hashMap();
@@ -369,11 +369,11 @@ fn test_hashmap_type_boundary_contracts() {
 
     // 1. Strict `hashmap $m` declaration, parameter, and return type contracts
     let valid_source = r#"
-        function processMap($m: hashmap): int {
+        fun processMap($m: hashmap): int {
             return $m->count();
         }
 
-        function createMap(): hashmap {
+        fun createMap(): hashmap {
             return Arr::hashMap([
                 'x' => 1,
                 'y' => 2,
@@ -389,7 +389,7 @@ fn test_hashmap_type_boundary_contracts() {
 
     // 2. Strict `map $m` alias
     let valid_alias_source = r#"
-        function processMapAlias($m: map): int {
+        fun processMapAlias($m: map): int {
             return $m->count();
         }
 
@@ -400,9 +400,9 @@ fn test_hashmap_type_boundary_contracts() {
     let res2 = run_source(valid_alias_source).expect("Valid map alias contract must succeed");
     assert_eq!(res2, PhpValue::Int(3));
 
-    // 3. Passing integer to function expecting `hashmap` must fail
+    // 3. Passing integer to fun expecting `hashmap` must fail
     let invalid_scalar_source = r#"
-        function requireHashMap($m: hashmap): int {
+        fun requireHashMap($m: hashmap): int {
             return $m->count();
         }
 
@@ -418,9 +418,9 @@ fn test_hashmap_type_boundary_contracts() {
         err1
     );
 
-    // 4. Passing sequential List to function expecting `hashmap` must fail
+    // 4. Passing sequential List to fun expecting `hashmap` must fail
     let invalid_list_source = r#"
-        function requireHashMap($m: hashmap): int {
+        fun requireHashMap($m: hashmap): int {
             return $m->count();
         }
 
@@ -442,11 +442,11 @@ fn test_hashmap_permissive_parent_array_type_acceptance() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        function countAnyCollection($items: array): int {
+        fun countAnyCollection($items: array): int {
             return $items->count();
         }
 
-        function returnHashMapAsArray(): array {
+        fun returnHashMapAsArray(): array {
             return Arr::hashMap([
                 'host' => '127.0.0.1',
                 'port' => 8080,
@@ -475,7 +475,7 @@ fn test_arr_macro_registration_and_hashmap_execution() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        Arr::macro('countPlusFifty', function() {
+        Arr::macro('countPlusFifty', fn() {
             return $this->count() + 50;
         });
 

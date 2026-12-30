@@ -6,19 +6,19 @@ use rhp::{
 fn test_insteadof_conflict_resolution() {
     let source = r#"
         trait A {
-            public function smallTalk(): string {
+            public fun smallTalk(): string {
                 return 'a';
             }
-            public function bigTalk(): string {
+            public fun bigTalk(): string {
                 return 'A';
             }
         }
 
         trait B {
-            public function smallTalk(): string {
+            public fun smallTalk(): string {
                 return 'b';
             }
-            public function bigTalk(): string {
+            public fun bigTalk(): string {
                 return 'B';
             }
         }
@@ -44,19 +44,19 @@ fn test_insteadof_conflict_resolution() {
 fn test_trait_aliasing_with_as() {
     let source = r#"
         trait A {
-            public function smallTalk(): string {
+            public fun smallTalk(): string {
                 return 'a';
             }
-            public function bigTalk(): string {
+            public fun bigTalk(): string {
                 return 'A';
             }
         }
 
         trait B {
-            public function smallTalk(): string {
+            public fun smallTalk(): string {
                 return 'b';
             }
-            public function bigTalk(): string {
+            public fun bigTalk(): string {
                 return 'B';
             }
         }
@@ -85,19 +85,19 @@ fn test_trait_aliasing_with_as() {
 fn test_insteadof_multiple_exclusions() {
     let source = r#"
         trait T1 {
-            public function greet(): string {
+            public fun greet(): string {
                 return 'Hello from T1';
             }
         }
 
         trait T2 {
-            public function greet(): string {
+            public fun greet(): string {
                 return 'Hello from T2';
             }
         }
 
         trait T3 {
-            public function greet(): string {
+            public fun greet(): string {
                 return 'Hello from T3';
             }
         }
@@ -120,7 +120,7 @@ fn test_insteadof_multiple_exclusions() {
 fn test_trait_method_visibility_modification_with_as() {
     let source = r#"
         trait HelloWorld {
-            public function sayHello(): string {
+            public fun sayHello(): string {
                 return 'Hello World!';
             }
         }
@@ -130,7 +130,7 @@ fn test_trait_method_visibility_modification_with_as() {
                 sayHello as protected;
             }
 
-            public function test(): string {
+            public fun test(): string {
                 return $this->sayHello();
             }
         }
@@ -140,11 +140,11 @@ fn test_trait_method_visibility_modification_with_as() {
                 sayHello as private myPrivateHello;
             }
 
-            public function testOriginal(): string {
+            public fun testOriginal(): string {
                 return $this->sayHello();
             }
 
-            public function testPrivate(): string {
+            public fun testPrivate(): string {
                 return $this->myPrivateHello();
             }
         }
@@ -167,13 +167,13 @@ fn test_trait_method_visibility_modification_with_as() {
 fn test_class_method_precedence_over_conflicting_traits() {
     let source = r#"
         trait TraitX {
-            public function compute(): int {
+            public fun compute(): int {
                 return 10;
             }
         }
 
         trait TraitY {
-            public function compute(): int {
+            public fun compute(): int {
                 return 20;
             }
         }
@@ -182,7 +182,7 @@ fn test_class_method_precedence_over_conflicting_traits() {
             use TraitX, TraitY;
 
             // Class method takes precedence over trait collision
-            public function compute(): int {
+            public fun compute(): int {
                 return 999;
             }
         }
@@ -199,13 +199,13 @@ fn test_class_method_precedence_over_conflicting_traits() {
 fn test_unresolved_trait_collision_fails_compilation() {
     let source = r#"
         trait First {
-            public function doWork(): string {
+            public fun doWork(): string {
                 return 'first';
             }
         }
 
         trait Second {
-            public function doWork(): string {
+            public fun doWork(): string {
                 return 'second';
             }
         }
@@ -236,16 +236,16 @@ fn test_unresolved_trait_collision_fails_compilation() {
 fn test_traits_composing_traits_with_adaptations() {
     let source = r#"
         trait BaseA {
-            public function ping(): string {
+            public fun ping(): string {
                 return 'pongA';
             }
         }
 
         trait BaseB {
-            public function ping(): string {
+            public fun ping(): string {
                 return 'pongB';
             }
-            public function extra(): string {
+            public fun extra(): string {
                 return 'extraB';
             }
         }
@@ -278,12 +278,12 @@ fn test_namespaced_trait_adaptations() {
     let source = r#"
         namespace App\Traits {
             trait Alpha {
-                public function message(): string {
+                public fun message(): string {
                     return 'alpha';
                 }
             }
             trait Beta {
-                public function message(): string {
+                public fun message(): string {
                     return 'beta';
                 }
             }
@@ -312,10 +312,10 @@ fn test_namespaced_trait_adaptations() {
 fn test_invalid_insteadof_target_fails_compilation() {
     let source = r#"
         trait T1 {
-            public function foo(): void {}
+            public fun foo(): void {}
         }
         trait T2 {
-            public function foo(): void {}
+            public fun foo(): void {}
         }
         class Bad {
             use T1, T2 {
@@ -340,10 +340,10 @@ fn test_invalid_insteadof_target_fails_compilation() {
 fn test_invalid_insteadof_method_fails_compilation() {
     let source = r#"
         trait T1 {
-            public function foo(): void {}
+            public fun foo(): void {}
         }
         trait T2 {
-            public function foo(): void {}
+            public fun foo(): void {}
         }
         class Bad {
             use T1, T2 {

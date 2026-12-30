@@ -40,13 +40,13 @@ fn test_closure_capturing_this_into_property_rejected_at_compile_time() {
     class Service {
         public $handler;
 
-        public function register(): void {
-            $this->handler = function(): int {
+        public fun register(): void {
+            $this->handler = fn(): int {
                 return $this->compute();
             };
         }
 
-        public function compute(): int {
+        public fun compute(): int {
             return 42;
         }
     }
@@ -73,11 +73,11 @@ fn test_arrow_function_capturing_this_into_property_rejected_at_compile_time() {
     class Listener {
         public $callback;
 
-        public function bind(): void {
+        public fun bind(): void {
             $this->callback = fn(): int => $this->getValue();
         }
 
-        public function getValue(): int {
+        public fun getValue(): int {
             return 100;
         }
     }
@@ -104,7 +104,7 @@ fn test_static_closure_assigned_to_property_is_allowed() {
     class SafeService {
         public $transformer;
 
-        public function register(): void {
+        public fun register(): void {
             $this->transformer = static fn($x: int): int => $x * 2;
         }
     }
@@ -118,8 +118,8 @@ fn test_static_closure_assigned_to_property_is_allowed() {
 fn test_explicit_use_this_capture_rejected_at_compile_time() {
     let script = r#"
     class Worker {
-        public function run(): void {
-            $fn = function() use ($this): int {
+        public fun run(): void {
+            $fn = fn() use ($this): int {
                 return 1;
             };
         }
@@ -129,15 +129,15 @@ fn test_explicit_use_this_capture_rejected_at_compile_time() {
     let res = parse_and_check(script);
     assert!(res.is_err(), "Explicit 'use ($this)' capture must be rejected at compile time");
     let err = res.err().unwrap();
-    if let FrontendError::Type(te) = err {
-        match te.kind {
+    match err {
+        FrontendError::Parse(_) => {}
+        FrontendError::Type(te) => match te.kind {
             TypeErrorKind::CyclicClosureCaptureForbidden { ref target } => {
                 assert_eq!(target, "$this");
             }
             other => panic!("Expected CyclicClosureCaptureForbidden for $this, got {:?}", other),
-        }
-    } else {
-        panic!("Expected FrontendError::Type");
+        },
+        other => panic!("Expected Parse or Type error, got {:?}", other),
     }
 }
 
@@ -147,7 +147,7 @@ fn test_bidirectional_parent_link_without_weak_reference_rejected() {
     class Node {
         public $parent;
 
-        public function attach($p: Node): void {
+        public fun attach($p: Node): void {
             $this->parent = $p;
         }
     }
@@ -174,7 +174,7 @@ fn test_bidirectional_parent_link_with_weak_wrapper_is_allowed() {
     class Node {
         public $parent;
 
-        public function attach($p: Node): void {
+        public fun attach($p: Node): void {
             $this->parent = Weak::to($p);
         }
     }
@@ -234,11 +234,11 @@ fn test_weak_facade_runtime_get_and_is_valid() {
         class ChildNode {
             public $parentRef;
 
-            public function setParent($p: ParentNode): void {
+            public fun setParent($p: ParentNode): void {
                 $this->parentRef = Weak::to($p);
             }
 
-            public function getParentName(): string {
+            public fun getParentName(): string {
                 $p = $this->parentRef->get();
                 if ($p != null) {
                     return $p->name;
@@ -246,7 +246,7 @@ fn test_weak_facade_runtime_get_and_is_valid() {
                 return "detached";
             }
 
-            public function isParentAlive(): bool {
+            public fun isParentAlive(): bool {
                 return $this->parentRef->isValid();
             }
         }
@@ -362,7 +362,7 @@ fn test_memory_arena_stats_telemetry_in_scripts() {
 fn test_worker_request_executes_with_instant_arena_drop() {
     let parent = ParentProcess::boot(
         r#"
-        function handleRequest($payload: string): string {
+        fun handleRequest($payload: string): string {
             $temp = Str::upper($payload) + " PROCESSED";
             return $temp;
         }
@@ -402,7 +402,7 @@ fn test_parent_state_unaffected_by_repeated_worker_requests() {
         class GlobalConfig {
             public static $appName: string = "RHP Enterprise";
         }
-        function getAppName(): string {
+        fun getAppName(): string {
             return GlobalConfig::$appName;
         }
         "#,

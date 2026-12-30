@@ -6,7 +6,7 @@ fn test_instance_object_hook_call_forwarding() {
         class EloquentModel {
             public $table: string = 'users';
 
-            public function __call($name: string, $args: array): string {
+            public fun __call($name: string, $args: array): string {
                 return "dynamic_call:" + $name + ":" + implode(",", $args);
             }
         }
@@ -90,17 +90,17 @@ fn test_di_container_app_make_and_bind() {
 fn test_class_hierarchy_analysis_and_devirtualization_detection() {
     let source = r#"
         class BaseEntity {
-            public function save(): string {
+            public fun save(): string {
                 return "base_saved";
             }
 
-            public function customHook(): string {
+            public fun customHook(): string {
                 return "base_hook";
             }
         }
 
         class SubEntityA extends BaseEntity {
-            public function customHook(): string {
+            public fun customHook(): string {
                 return "sub_a_hook";
             }
         }
@@ -129,22 +129,22 @@ fn test_class_hierarchy_analysis_and_devirtualization_detection() {
 fn test_polymorphic_method_dispatch_runtime() {
     let source = r#"
         abstract class Animal {
-            public abstract function speak(): string;
+            public abstract fun speak(): string;
         }
 
         class Dog extends Animal {
-            public function speak(): string {
+            public fun speak(): string {
                 return "Woof";
             }
         }
 
         class Cat extends Animal {
-            public function speak(): string {
+            public fun speak(): string {
                 return "Meow";
             }
         }
 
-        function makeItSpeak($a: Animal): string {
+        fun makeItSpeak($a: Animal): string {
             return $a->speak();
         }
 
@@ -168,15 +168,15 @@ fn test_dynamic_method_and_property_with_curly_braces() {
             public $status: string = 'initial';
             public $count: int = 10;
 
-            public function calculate($a: int, $b: int): int {
+            public fun calculate($a: int, $b: int): int {
                 return $a * $b;
             }
 
-            public function getSecret(): string {
+            public fun getSecret(): string {
                 return "secret_value";
             }
 
-            public function __call($name: string, $args: array): string {
+            public fun __call($name: string, $args: array): string {
                 return "fallback:" + $name + ":" + implode("-", $args);
             }
         }
@@ -227,13 +227,13 @@ fn test_final_method_non_overriding_and_devirtualization() {
     // 1. Attempting to override a final method must fail compilation
     let invalid_override_source = r#"
         class ParentClass {
-            final public function saveRecord(): string {
+            final public fun saveRecord(): string {
                 return "saved";
             }
         }
 
         class ChildClass extends ParentClass {
-            public function saveRecord(): string {
+            public fun saveRecord(): string {
                 return "hacked";
             }
         }
@@ -248,24 +248,24 @@ fn test_final_method_non_overriding_and_devirtualization() {
     // 2. Final methods and methods in final classes are safely devirtualized and callable directly
     let valid_final_source = r#"
         class Model {
-            final public function save(): string {
+            final public fun save(): string {
                 return "model_saved";
             }
 
-            final public function update($status: string): string {
+            final public fun update($status: string): string {
                 return "updated_to_" + $status;
             }
         }
 
         class UserModel extends Model {
-            public function profile(): string {
+            public fun profile(): string {
                 // Call final method on $this
                 return $this->save();
             }
         }
 
         final class FinalService {
-            public function execute(): int {
+            public fun execute(): int {
                 return 12345;
             }
         }

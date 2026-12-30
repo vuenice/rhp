@@ -174,7 +174,7 @@ fn test_rune_type_hint_contract() {
     clear_runtime_closure_macros();
 
     let code = r#"
-        function getCode($r: rune): int {
+        fun getCode($r: rune): int {
             return $r->toInt();
         }
 
@@ -190,7 +190,7 @@ fn test_rune_type_hint_contract() {
 fn test_rune_strict_type_checking() {
     // 1. $r + 1 is rejected at compile time (no implicit arithmetic on runes)
     let arith_code = r#"
-        function addOne($r: rune): int {
+        fun addOne($r: rune): int {
             return $r + 1;
         }
     "#;
@@ -207,7 +207,7 @@ fn test_rune_strict_type_checking() {
 
     // 2. $r == "a" is rejected at compile time (cannot compare rune to string)
     let cmp_code = r#"
-        function isA($r: rune): bool {
+        fun isA($r: rune): bool {
             return $r == "a";
         }
     "#;
@@ -283,10 +283,10 @@ fn test_legacy_char_bridging() {
 #[test]
 fn test_rune_migration_tooling() {
     // 1. Parenthesized cast (rune)$x -> rune($x)
-    let src = "function test($x) { $r = (rune)$x; }";
+    let src = "fun test($x) { $r = (rune)$x; }";
     let (migrated, count) = replace_type_casts(src);
     assert_eq!(count, 1);
-    assert_eq!(migrated, "function test($x) { $r = rune($x); }");
+    assert_eq!(migrated, "fun test($x) { $r = rune($x); }");
 
     // 2. ctype_* usage notice
     let ctype_src = "if (ctype_digit($str)) { print('digits'); }";

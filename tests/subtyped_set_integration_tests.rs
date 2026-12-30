@@ -346,11 +346,11 @@ fn test_set_type_boundary_contracts() {
 
     // 1. Strict `set $s` declaration and return type hint
     let valid_source = r#"
-        function processSet($items: set): int {
+        fun processSet($items: set): int {
             return $items->count();
         }
 
-        function buildUniqueSet(): set {
+        fun buildUniqueSet(): set {
             return Arr::set(['x', 'y', 'z', 'x']);
         }
 
@@ -361,9 +361,9 @@ fn test_set_type_boundary_contracts() {
     let res = run_source(valid_source).expect("Valid set type contracts must succeed");
     assert_eq!(res, PhpValue::Int(3));
 
-    // 2. Passing integer to function expecting `set` must fail static or runtime type checks
+    // 2. Passing integer to fun expecting `set` must fail static or runtime type checks
     let invalid_param_source = r#"
-        function requireSet($items: set): int {
+        fun requireSet($items: set): int {
             return $items->count();
         }
 
@@ -379,9 +379,9 @@ fn test_set_type_boundary_contracts() {
         err
     );
 
-    // 3. Passing Dict to function expecting `set` must fail
+    // 3. Passing Dict to fun expecting `set` must fail
     let invalid_dict_param_source = r#"
-        function requireSet($items: set): int {
+        fun requireSet($items: set): int {
             return $items->count();
         }
 
@@ -404,11 +404,11 @@ fn test_set_permissive_parent_array_type_acceptance() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        function countAnyCollection($items: array): int {
+        fun countAnyCollection($items: array): int {
             return $items->count();
         }
 
-        function returnSetAsArray(): array {
+        fun returnSetAsArray(): array {
             return Arr::set([10, 20, 30, 20]);
         }
 
@@ -459,7 +459,7 @@ fn test_arr_macro_registration_and_set_execution() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        Arr::macro('countPlusTen', function() {
+        Arr::macro('countPlusTen', fn() {
             return $this->count() + 10;
         });
 

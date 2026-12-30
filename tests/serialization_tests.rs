@@ -40,12 +40,12 @@ fn serialize_scalars_lists_and_dicts() {
 fn serialize_constructor_envelope_and_roundtrip() {
     let source = r#"
         class Order {
-            public function __construct(
+            public fun __construct(
                 public readonly $id: int,
                 private $amount: float
             ) {}
 
-            public function total(): float {
+            public fun total(): float {
                 return $this->amount;
             }
         }
@@ -70,7 +70,7 @@ fn serialize_constructor_envelope_and_roundtrip() {
 fn missing_keys_use_defaults_and_unknown_keys_are_ignored() {
     let source = r#"
         class Job {
-            public function __construct(
+            public fun __construct(
                 public $name: string,
                 public $retry: bool = false,
                 public $priority: string = "normal"
@@ -99,7 +99,7 @@ fn missing_keys_use_defaults_and_unknown_keys_are_ignored() {
 fn casts_scalars_to_constructor_types() {
     let source = r#"
         class Sample {
-            public function __construct(
+            public fun __construct(
                 public $n: int,
                 public $label: string,
                 public $ok: bool
@@ -125,7 +125,7 @@ fn casts_scalars_to_constructor_types() {
 fn rejects_out_of_range_int_cast() {
     let source = r#"
         class Sample {
-            public function __construct(public $n: int) {}
+            public fun __construct(public $n: int) {}
         }
         unserialize('{"__class":"Sample","__data":{"n":1.5}}');
     "#;
@@ -138,7 +138,7 @@ fn rejects_out_of_range_int_cast() {
 fn date_tag_roundtrip() {
     let source = r#"
         class Reminder {
-            public function __construct(public $at: mixed = null) {}
+            public fun __construct(public $at: mixed = null) {}
         }
 
         $job = new Reminder(Time::parse("2026-11-22T08:56:00Z"));
@@ -165,19 +165,19 @@ fn date_tag_roundtrip() {
 fn model_serialize_hook_and_find_or_fail() {
     let source = r#"
         class Site {
-            public function __construct(public $id: int, public $name: string) {}
+            public fun __construct(public $id: int, public $name: string) {}
 
-            public function __serialize(): mixed {
+            public fun __serialize(): mixed {
                 return ["_m" => "Site", "id" => $this->id, "connection" => "mysql"];
             }
 
-            public static function findOrFail($id: int): Site {
+            public static fun findOrFail($id: int): Site {
                 return new Site($id, "db");
             }
         }
 
         class CheckSslStatus {
-            public function __construct(
+            public fun __construct(
                 public $site: Site,
                 public $isRetry: bool = false
             ) {}
@@ -208,17 +208,17 @@ fn model_unserialize_hook_when_find_or_fail_is_absent() {
         class Note {
             public $id: int = 0;
 
-            public function __serialize(): mixed {
+            public fun __serialize(): mixed {
                 return ["_m" => "Note", "id" => 7];
             }
 
-            public function __unserialize($data: dict): void {
+            public fun __unserialize($data: dict): void {
                 $this->id = $data["id"];
             }
         }
 
         class Wrap {
-            public function __construct(public $note: Note) {}
+            public fun __construct(public $note: Note) {}
         }
 
         $wrap = unserialize(serialize(new Wrap(new Note())));
@@ -232,20 +232,20 @@ fn model_unserialize_hook_when_find_or_fail_is_absent() {
 fn model_collection_calls_where_in_get() {
     let source = r#"
         class IdQuery {
-            public function __construct(public $ids: list) {}
-            public function get(): list {
+            public fun __construct(public $ids: list) {}
+            public fun get(): list {
                 return $this->ids;
             }
         }
 
         class Site {
-            public static function whereIn($column: string, $ids: list): IdQuery {
+            public static fun whereIn($column: string, $ids: list): IdQuery {
                 return new IdQuery($ids);
             }
         }
 
         class Bag {
-            public function __construct(public $sites: list) {}
+            public fun __construct(public $sites: list) {}
         }
 
         $bag = unserialize('{"__class":"Bag","__data":{"sites":{"_m_coll":"Site","ids":[1,2]}}}');
@@ -262,11 +262,11 @@ fn model_collection_calls_where_in_get() {
 fn injected_service_is_omitted_and_optional_service_stays_default() {
     let source = r#"
         class Logger {
-            public function __construct(public $name: string) {}
+            public fun __construct(public $name: string) {}
         }
 
         class Job {
-            public function __construct(
+            public fun __construct(
                 public $label: string,
                 $logger: ?Logger = null
             ) {}
@@ -292,11 +292,11 @@ fn nested_objects_lists_and_namespace() {
         namespace App\Jobs;
 
         class Point {
-            public function __construct(public $x: int, public $y: int) {}
+            public fun __construct(public $x: int, public $y: int) {}
         }
 
         class Line {
-            public function __construct(public $start: Point, public $points: list) {}
+            public fun __construct(public $start: Point, public $points: list) {}
         }
 
         $line = new Line(new Point(1, 2), [new Point(3, 4)]);
@@ -313,7 +313,7 @@ fn nested_objects_lists_and_namespace() {
         r#"
         namespace App\Jobs;
         class Ping {
-            public function __construct(public $ok: bool = true) {}
+            public fun __construct(public $ok: bool = true) {}
         }
         return serialize(new Ping(true));
         "#,
@@ -329,7 +329,7 @@ fn closure_resource_cycle_and_bad_payload_are_rejected() {
     let closure = run_source(
         r#"
         class Box {
-            public function __construct(public $fn: mixed) {}
+            public fun __construct(public $fn: mixed) {}
         }
         return serialize(new Box(fn(): int => 1));
         "#,
@@ -359,7 +359,7 @@ fn closure_resource_cycle_and_bad_payload_are_rejected() {
     let missing = run_source(
         r#"
         class Job {
-            public function __construct(public $name: string) {}
+            public fun __construct(public $name: string) {}
         }
         return unserialize('{"__class":"Job","__data":{}}');
         "#,
@@ -377,7 +377,7 @@ fn enum_roundtrip() {
         }
 
         class Ticket {
-            public function __construct(public $status: mixed) {}
+            public fun __construct(public $status: mixed) {}
         }
 
         $ticket = unserialize(serialize(new Ticket(OrderStatus::Paid)));

@@ -66,6 +66,8 @@ struct ChunkBuilder {
     return_contract: Option<crate::type_system::contracts::ContractTypeInfo>,
     /// Active `#var` contracts for local variables in this scope.
     var_contracts: HashMap<String, crate::type_system::contracts::ContractTypeInfo>,
+    /// Stack of lexical block scopes for `#let` and `#const` register bindings.
+    block_locals: Vec<HashMap<String, Reg>>,
 }
 
 impl ChunkBuilder {
@@ -88,6 +90,7 @@ impl ChunkBuilder {
             inferred_var_types,
             return_contract: None,
             var_contracts: HashMap::default(),
+            block_locals: Vec::new(),
         }
     }
 
@@ -229,6 +232,67 @@ impl ChunkBuilder {
         }
     }
 
+    fn enter_block(&mut self) {
+        self.block_locals.push(HashMap::default());
+    }
+
+    fn exit_block(&mut self) {
+        self.block_locals.pop();
+    }
+
+    fn has_local(&self, raw_name: &str) -> bool {
+        let name = normalize_var_name(raw_name);
+        for scope in self.block_locals.iter().rev() {
+            if scope.contains_key(&name) {
+                return true;
+            }
+        }
+        self.chunk.local_map.contains_key(&name)
+    }
+
+    /// Allocate a fresh register in the innermost block scope for `#let` / `#const`.
+    fn alloc_block_local(
+        &mut self,
+        raw_name: &str,
+        default_type: Option<RhpType>,
+        is_locked_type: bool,
+        span: Span,
+    ) -> Result<Reg, IrError> {
+        let name = normalize_var_name(raw_name);
+        if self.block_locals.is_empty() {
+            return self.get_or_alloc_local(raw_name, default_type, false, is_locked_type, span);
+        }
+        if self.chunk.num_registers == u16::MAX {
+            return Err(IrError::new(
+                IrErrorKind::RegisterOverflow {
+                    scope_name: self.scope_name.clone(),
+                },
+                span,
+            ));
+        }
+
+        let reg = Reg(self.chunk.num_registers);
+        self.chunk.num_registers += 1;
+        let rhp_type = default_type
+            .or_else(|| self.inferred_var_types.get(&name).cloned())
+            .unwrap_or(RhpType::Dynamic);
+
+        let bank = RegisterBank::from_type(&rhp_type, is_locked_type);
+        let bank_index = self.alloc_bank_slot(bank, reg);
+
+        self.block_locals.last_mut().unwrap().insert(name.clone(), reg);
+        self.chunk.register_info.push(RegisterInfo {
+            reg,
+            name: Some(name),
+            rhp_type,
+            is_param: false,
+            is_locked_type,
+            bank,
+            bank_index,
+        });
+        Ok(reg)
+    }
+
     /// Get or allocate a dedicated virtual register for a named local variable (`$var`).
     fn get_or_alloc_local(
         &mut self,
@@ -239,6 +303,11 @@ impl ChunkBuilder {
         span: Span,
     ) -> Result<Reg, IrError> {
         let name = normalize_var_name(raw_name);
+        for scope in self.block_locals.iter().rev() {
+            if let Some(&existing) = scope.get(&name) {
+                return Ok(existing);
+            }
+        }
         if let Some(&existing) = self.chunk.local_map.get(&name) {
             if let Some(ty) = default_type {
                 if let Some(info) = self.chunk.register_info.get_mut(existing.index()) {
@@ -656,13 +725,22 @@ impl<'a> IrLowerer<'a> {
                     .as_ref()
                     .and_then(|th| self.resolve_type_hint(th, b.enclosing_class.as_deref()));
 
-                let reg = b.get_or_alloc_local(
-                    var.name,
-                    locked_ty.clone(),
-                    false,
-                    locked_ty.is_some(),
-                    stmt.span,
-                )?;
+                let is_block_scoped = contract
+                    .as_ref()
+                    .and_then(|c| c.local_var_directive())
+                    .map_or(false, |(_, _, kind, _)| kind.is_block_scoped());
+
+                let reg = if is_block_scoped {
+                    b.alloc_block_local(var.name, locked_ty.clone(), locked_ty.is_some(), stmt.span)?
+                } else {
+                    b.get_or_alloc_local(
+                        var.name,
+                        locked_ty.clone(),
+                        false,
+                        locked_ty.is_some(),
+                        stmt.span,
+                    )?
+                };
 
                 if let Some(init_expr) = init {
                     // Implicit Lowering to Factory Calls:
@@ -760,9 +838,14 @@ impl<'a> IrLowerer<'a> {
             }
 
             StmtKind::Block(stmts) => {
+                b.enter_block();
                 for s in stmts {
-                    self.lower_stmt(b, s)?;
+                    if let Err(e) = self.lower_stmt(b, s) {
+                        b.exit_block();
+                        return Err(e);
+                    }
                 }
+                b.exit_block();
                 Ok(())
             }
 
@@ -2972,12 +3055,30 @@ impl<'a> IrLowerer<'a> {
                 };
                 let uses_this = !*is_static && closure_body_uses_this(body);
                 let ref_captures = uses.iter().filter(|u| u.by_ref).count();
-                let mut upvalues: Vec<String> = uses
-                    .iter()
-                    .map(|u| normalize_var_name(u.var.name))
-                    .collect();
+                let mut upvalues: Vec<String> = if uses.is_empty() {
+                    let param_names: Vec<String> = params
+                        .iter()
+                        .map(|p| normalize_var_name(p.name.name))
+                        .collect();
+                    let mut auto = Vec::new();
+                    for var_name in collect_closure_body_variables(body) {
+                        if var_name != "$this"
+                            && var_name != "this"
+                            && !param_names.contains(&var_name)
+                            && b.has_local(&var_name)
+                            && !auto.contains(&var_name)
+                        {
+                            auto.push(var_name);
+                        }
+                    }
+                    auto
+                } else {
+                    uses.iter()
+                        .map(|u| normalize_var_name(u.var.name))
+                        .collect()
+                };
                 if uses_this
-                    && b.chunk.local_map.contains_key("$this")
+                    && b.has_local("$this")
                     && !upvalues.iter().any(|u| u == "$this")
                 {
                     upvalues.push("$this".to_string());
@@ -5833,5 +5934,41 @@ pub fn expr_uses_this(expr: &Expr<'_>) -> bool {
     let mut scanner = ThisUsageScanner { found: false };
     scanner.visit_expr(expr);
     scanner.found
+}
+
+/// AST visitor that collects variable names referenced inside a closure body
+/// (excluding nested functions/classes).
+struct ClosureVarScanner {
+    vars: Vec<String>,
+}
+
+impl<'s> AstVisitor<'s> for ClosureVarScanner {
+    fn visit_stmt(&mut self, stmt: &Stmt<'s>) {
+        match &stmt.kind {
+            StmtKind::FunctionDecl(_) | StmtKind::ClassDecl(_) => return,
+            _ => walk_stmt(self, stmt),
+        }
+    }
+
+    fn visit_expr(&mut self, expr: &Expr<'s>) {
+        match &expr.kind {
+            ExprKind::Variable(v) => {
+                let norm = normalize_var_name(v.name);
+                if !self.vars.contains(&norm) {
+                    self.vars.push(norm);
+                }
+            }
+            ExprKind::AnonymousClass { .. } => return,
+            _ => walk_expr(self, expr),
+        }
+    }
+}
+
+fn collect_closure_body_variables(body: &[Stmt<'_>]) -> Vec<String> {
+    let mut scanner = ClosureVarScanner { vars: Vec::new() };
+    for s in body {
+        scanner.visit_stmt(s);
+    }
+    scanner.vars
 }
 

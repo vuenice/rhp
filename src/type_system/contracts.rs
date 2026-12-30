@@ -235,6 +235,7 @@ impl ContractInfo {
                     }
                 }
                 ContractDirectiveKind::Var { .. }
+                | ContractDirectiveKind::Let { .. }
                 | ContractDirectiveKind::Const { .. }
                 | ContractDirectiveKind::Prop { .. } => {}
             }

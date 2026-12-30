@@ -1,6 +1,6 @@
 use crate::ast::{
     expr::{
-        Argument, ArrayElement, AssignOp, BinaryOp, ClosureUse, Expr, ExprKind, Literal, MatchArm,
+        Argument, ArrayElement, AssignOp, BinaryOp, Expr, ExprKind, Literal, MatchArm,
         StringPart, UnaryOp,
     },
     stmt::{ClassDecl, Param, Stmt},
@@ -872,70 +872,17 @@ impl<'s> CombinatorStream<'s> {
                 Ok(Expr::new(ExprKind::Array(elements), span))
             }
 
-            // Static closure or arrow function `static fn(...) => ...` / `static function(...) { ... }`
+            // Static closure or arrow function `static fn(...) => ...` / `static fn(...) { ... }`
             Token::Static => {
                 if self.matches(&Token::Fn) {
-                    let (params, return_type, body) = self.with_function_scope("{closure}", |stream| {
-                        let params = stream.parse_formal_parameters()?;
-                        let return_type = if stream.matches(&Token::Colon) {
-                            Some(stream.parse_type_hint()?)
-                        } else {
-                            None
-                        };
-                        stream.expect(Token::DoubleArrow)?;
-                        let body = stream.parse_expr(binding_power::LOWEST)?;
-                        Ok((params, return_type, body))
-                    })?;
-                    let span = spanned.span.merge(body.span);
-                    Ok(Expr::new(
-                        ExprKind::ArrowFunction {
-                            params,
-                            return_type,
-                            body: Box::new(body),
+                    self.parse_fn_closure(true, spanned.span)
+                } else if self.check(&Token::Function) {
+                    let err_span = self.advance().unwrap().span;
+                    Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: "PHP 'function' keyword is not supported in RHP. Use 'static fn(...) { ... }' for static closures.".to_string(),
                         },
-                        span,
-                    ))
-                } else if self.matches(&Token::Function) {
-                    let (params, uses, return_type, body, end_span) = self.with_function_scope("{closure}", |stream| {
-                        let params = stream.parse_formal_parameters()?;
-                        let mut uses = Vec::new();
-                        if stream.matches(&Token::Use) {
-                            stream.expect(Token::OpenParen)?;
-                            uses = stream.separated_by(
-                                |s| {
-                                    let u_start = s.current_span();
-                                    let by_ref = s.matches(&Token::Ampersand);
-                                    let var = s.expect_variable()?;
-                                    let span = u_start.merge(var.span);
-                                    Ok(ClosureUse { span, var, by_ref })
-                                },
-                                Token::Comma,
-                                &Token::CloseParen,
-                            )?;
-                            stream.expect(Token::CloseParen)?;
-                        }
-
-                        let return_type = if stream.matches(&Token::Colon) {
-                            Some(stream.parse_type_hint()?)
-                        } else {
-                            None
-                        };
-
-                        let body = stream.parse_block_statements()?;
-                        let end_span = stream.current_span();
-                        Ok((params, uses, return_type, body, end_span))
-                    })?;
-                    let span = spanned.span.merge(end_span);
-
-                    Ok(Expr::new(
-                        ExprKind::Closure {
-                            is_static: true,
-                            params,
-                            uses,
-                            return_type,
-                            body,
-                        },
-                        span,
+                        err_span,
                     ))
                 } else {
                     let ident = Ident::new("static", spanned.span);
@@ -943,73 +890,16 @@ impl<'s> CombinatorStream<'s> {
                 }
             }
 
-            // Arrow function `fn($n) => $n * 2`
-            Token::Fn => {
-                let (params, return_type, body) = self.with_function_scope("{closure}", |stream| {
-                    let params = stream.parse_formal_parameters()?;
-                    let return_type = if stream.matches(&Token::Colon) {
-                        Some(stream.parse_type_hint()?)
-                    } else {
-                        None
-                    };
-                    stream.expect(Token::DoubleArrow)?;
-                    let body = stream.parse_expr(binding_power::LOWEST)?;
-                    Ok((params, return_type, body))
-                })?;
-                let span = spanned.span.merge(body.span);
-                Ok(Expr::new(
-                    ExprKind::ArrowFunction {
-                        params,
-                        return_type,
-                        body: Box::new(body),
-                    },
-                    span,
-                ))
-            }
+            // Closure or arrow function: `fn($x) { ... }`, `fn($x) => ...`, or `fn $x => ...`
+            Token::Fn => self.parse_fn_closure(false, spanned.span),
 
-            // Closure expression `function($x) use ($y) { ... }`
-            Token::Function => {
-                let (params, uses, return_type, body, end_span) = self.with_function_scope("{closure}", |stream| {
-                    let params = stream.parse_formal_parameters()?;
-                    let mut uses = Vec::new();
-                    if stream.matches(&Token::Use) {
-                        stream.expect(Token::OpenParen)?;
-                        uses = stream.separated_by(
-                            |s| {
-                                let u_start = s.current_span();
-                                let by_ref = s.matches(&Token::Ampersand);
-                                let var = s.expect_variable()?;
-                                let span = u_start.merge(var.span);
-                                Ok(ClosureUse { span, var, by_ref })
-                            },
-                            Token::Comma,
-                            &Token::CloseParen,
-                        )?;
-                        stream.expect(Token::CloseParen)?;
-                    }
-
-                    let return_type = if stream.matches(&Token::Colon) {
-                        Some(stream.parse_type_hint()?)
-                    } else {
-                        None
-                    };
-
-                    let body = stream.parse_block_statements()?;
-                    let end_span = stream.current_span();
-                    Ok((params, uses, return_type, body, end_span))
-                })?;
-                let span = spanned.span.merge(end_span);
-                Ok(Expr::new(
-                    ExprKind::Closure {
-                        is_static: false,
-                        params,
-                        uses,
-                        return_type,
-                        body,
-                    },
-                    span,
-                ))
-            }
+            // Hard-reject legacy PHP `function(...)` closure syntax
+            Token::Function => Err(ParseError::new(
+                ParseErrorKind::Custom {
+                    message: "PHP 'function' keyword is not supported in RHP. Use 'fn($x) { ... }' or 'fn($x) => ...' for closures.".to_string(),
+                },
+                spanned.span,
+            )),
 
             // Match expression `match ($val) { 1 => 'one', default => 'other' }`
             Token::Match => {
@@ -1981,6 +1871,97 @@ impl<'s> CombinatorStream<'s> {
         }
 
         Ok(args)
+    }
+
+    /// Parse a `fn` closure or arrow function:
+    /// - `fn $x => expr` (single untyped parameter shorthand)
+    /// - `fn($x, $y) => expr` (arrow function)
+    /// - `fn($x, $y) { ... }` (block closure with lexical auto-capture)
+    fn parse_fn_closure(&mut self, is_static: bool, start_span: Span) -> Result<Expr<'s>, ParseError> {
+        if self.check_fn(|t| matches!(t, Token::Variable(_))) {
+            let (param, body) = self.with_function_scope("{closure}", |stream| {
+                let var = stream.expect_variable()?;
+                let param = Param {
+                    span: var.span,
+                    attributes: Vec::new(),
+                    visibility: None,
+                    is_readonly: false,
+                    type_hint: None,
+                    is_variadic: false,
+                    is_reference: false,
+                    name: var,
+                    default_value: None,
+                };
+                stream.expect(Token::DoubleArrow)?;
+                let body = stream.parse_expr(binding_power::LOWEST)?;
+                Ok((param, body))
+            })?;
+            let span = start_span.merge(body.span);
+            return Ok(Expr::new(
+                ExprKind::ArrowFunction {
+                    params: vec![param],
+                    return_type: None,
+                    body: Box::new(body),
+                },
+                span,
+            ));
+        }
+
+        enum FnBody<'a> {
+            Arrow(Expr<'a>),
+            Block(Vec<crate::ast::stmt::Stmt<'a>>, Span),
+        }
+
+        let (params, return_type, body) = self.with_function_scope("{closure}", |stream| {
+            let params = stream.parse_formal_parameters()?;
+            let return_type = if stream.matches(&Token::Colon) {
+                Some(stream.parse_type_hint()?)
+            } else {
+                None
+            };
+            let body = if stream.matches(&Token::DoubleArrow) {
+                FnBody::Arrow(stream.parse_expr(binding_power::LOWEST)?)
+            } else if stream.check(&Token::OpenBrace) {
+                let stmts = stream.parse_block_statements()?;
+                let end_span = stream.current_span();
+                FnBody::Block(stmts, end_span)
+            } else {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Expected '=>' or '{' after closure signature.".to_string(),
+                    },
+                    stream.current_span(),
+                ));
+            };
+            Ok((params, return_type, body))
+        })?;
+
+        match body {
+            FnBody::Arrow(expr) => {
+                let span = start_span.merge(expr.span);
+                Ok(Expr::new(
+                    ExprKind::ArrowFunction {
+                        params,
+                        return_type,
+                        body: Box::new(expr),
+                    },
+                    span,
+                ))
+            }
+            FnBody::Block(stmts, end_span) => {
+                let span = start_span.merge(end_span);
+                Ok(Expr::new(
+                    ExprKind::Closure {
+                        is_static,
+                        params,
+                        uses: Vec::new(),
+                        return_type,
+                        body: stmts,
+                    },
+                    span,
+                ))
+            }
+        }
     }
 
     /// Parse formal function or method parameter list `(...)`.

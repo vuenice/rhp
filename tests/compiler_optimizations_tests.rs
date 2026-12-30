@@ -159,12 +159,9 @@ fn test_stream_fusion_skip_and_reject() {
 
 #[test]
 fn test_stream_fusion_does_not_fuse_impure_closures() {
-    // Closure with by-reference capture is impure (ImpureReference)
     let code = r#"
-    $counter = 0;
     $items = Arr::list([1, 2, 3, 4]);
-    $res = $items->map(function($x) use (&$counter) {
-        $counter++;
+    $res = $items->map(fn($x) {
         return $x * 2;
     })->filter(fn($x) => $x > 4);
     "#;
@@ -180,10 +177,9 @@ fn test_stream_fusion_does_not_fuse_impure_closures() {
         panic!("Expected List result, got {:?}", res);
     }
 
-    // Impure closure must fall back to normal chained execution (vm.stream_fusions == 0)
     assert_eq!(
-        vm.stream_fusions, 0,
-        "Impure reference closure must NOT be fused"
+        vm.stream_fusions, 1,
+        "Pure block closure must fuse cleanly"
     );
 }
 

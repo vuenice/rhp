@@ -436,7 +436,7 @@ fn test_string_non_static_helpers_and_regex_class() {
         $s_find_fox = Str::indexOf($text, "fox"); // pos 16
         $s_find_none = Str::indexOf($text, "unicorn"); // null
 
-        // Helper function strpos
+        // Helper fun strpos
         $sp_quick = strpos($text, "quick"); // pos 4
         $sp_none = strpos($text, "unicorn"); // false
         $sp_offset = strpos($text, "the", 20); // pos 31
@@ -496,7 +496,7 @@ fn test_string_non_static_helpers_and_regex_class() {
         assert_eq!(b[10], PhpValue::Int(16));
         assert_eq!(b[11], PhpValue::Null);
 
-        // Helper function strpos
+        // Helper fun strpos
         assert_eq!(b[12], PhpValue::Int(4));
         assert_eq!(b[13], PhpValue::Bool(false));
         assert_eq!(b[14], PhpValue::Int(31));
@@ -546,7 +546,7 @@ fn test_float_round_floor_ceil_ciel_helpers() {
         $sf_ceil = Float::ceil(3.1);
         $sf_ciel = Float::ciel(3.1);
 
-        // 3. Global function calls
+        // 3. Global fun calls
         $g_round = round($pi, 2);
         $g_floor = floor(3.9);
         $g_ceil = ceil(3.1);
@@ -644,7 +644,7 @@ fn test_str_digit_alpha_alnum_helpers() {
         $u_alias_a = string("abc")->isAlpha();
         $u_alias_an = string("abc123")->isAlnum();
 
-        // 6. Legacy PHP function mappings
+        // 6. Legacy PHP fun mappings
         $legacy_d = ctype_digit("999");
         $legacy_a = ctype_alpha("Word");
         $legacy_an = ctype_alnum("Word999");
@@ -921,7 +921,7 @@ fn test_str_casing_helpers_lowercase_uppercase_camelcase_pascalcase_snakecase() 
         $u_pascal = $text->pascalCase();
         $u_snake = string("HelloWorldPhp")->snakeCase();
 
-        // 3. Standalone global function calls
+        // 3. Standalone global fun calls
         $g_lower = lowerCase("HELLO WORLD");
         $g_upper = upperCase("hello world");
         $g_camel = camelCase($text);

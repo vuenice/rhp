@@ -63,10 +63,10 @@ fn test_magic_class_and_enum() {
 $global_class = __CLASS__;
 
 class User {
-    public function getMyClass(): string {
+    public fun getMyClass(): string {
         return __CLASS__;
     }
-    public function getCaseInsensitive(): string {
+    public fun getCaseInsensitive(): string {
         return __class__;
     }
 }
@@ -75,7 +75,7 @@ enum Status {
     case Pending;
     case Active;
 
-    public function getEnumClass(): string {
+    public fun getEnumClass(): string {
         return __CLASS__;
     }
 }
@@ -106,17 +106,17 @@ fn test_magic_function() {
     let code = r#"
 $global_fn = __FUNCTION__;
 
-function computeTotal($x: int, $y: int): string {
+fun computeTotal($x: int, $y: int): string {
     return __FUNCTION__;
 }
 
 class Invoice {
-    public function generate(): string {
+    public fun generate(): string {
         return __FUNCTION__;
     }
 }
 
-$closure = function() {
+$closure = fn() {
     return __FUNCTION__;
 };
 
@@ -152,17 +152,17 @@ fn test_magic_method() {
     let code = r#"
 $global_method = __METHOD__;
 
-function standalone(): string {
+fun standalone(): string {
     return __METHOD__;
 }
 
 class Service {
-    public function handle(): string {
+    public fun handle(): string {
         return __METHOD__;
     }
 
-    public function withClosure(): string {
-        $cl = function() {
+    public fun withClosure(): string {
+        $cl = fn() {
             return __METHOD__;
         };
         return $cl();
@@ -203,12 +203,12 @@ $ns = __NAMESPACE__;
 $ns_ci = __namespace__;
 
 class Worker {
-    public function work(): string {
+    public fun work(): string {
         return __CLASS__ + " -> " + __METHOD__;
     }
 }
 
-function processTask(): string {
+fun processTask(): string {
     return __METHOD__;
 }
 
@@ -237,7 +237,7 @@ fn test_magic_trait() {
 $global_trait = __TRAIT__;
 
 trait Loggable {
-    public function getTrait(): string {
+    public fun getTrait(): string {
         return __TRAIT__;
     }
 }
@@ -257,7 +257,7 @@ return [$global_trait, __trait__];
 #[test]
 fn test_magic_constants_in_defaults_and_expressions() {
     let code = r#"
-function logEvent($msg: string, $line: int = __LINE__): string {
+fun logEvent($msg: string, $line: int = __LINE__): string {
     return $msg + " at line " + string($line);
 }
 

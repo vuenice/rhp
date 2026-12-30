@@ -88,7 +88,7 @@ version = "0.1.0"
 
     let code = r#"
 class User {
-    public function getRole(): string {
+    public fun getRole(): string {
         return "admin";
     }
 }
@@ -140,7 +140,7 @@ version = "0.1.0"
 namespace;
 
 class GlobalUser {
-    public function getRole(): string {
+    public fun getRole(): string {
         return "guest";
     }
 }
@@ -190,7 +190,7 @@ version = "0.1.0"
 namespace ~;
 
 class TildeUser {
-    public function getRole(): string {
+    public fun getRole(): string {
         return "superuser";
     }
 }
@@ -240,7 +240,7 @@ version = "0.1.0"
 namespace Custom\Explicit\Auth;
 
 class ExplicitUser {
-    public function getRole(): string {
+    public fun getRole(): string {
         return "explicit";
     }
 }
@@ -288,7 +288,7 @@ version = "0.1.0"
 
     let code = r#"
 class RootApp {
-    public function name(): string {
+    public fun name(): string {
         return "root";
     }
 }

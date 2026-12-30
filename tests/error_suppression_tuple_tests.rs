@@ -16,7 +16,7 @@ fn run_php(source: &str) -> PhpValue {
 #[test]
 fn test_at_operator_success_returns_result_and_null_err() {
     let code = r#"
-        function helperFun(): string {
+        fun helperFun(): string {
             return "hello world";
         }
 
@@ -42,7 +42,7 @@ fn test_at_operator_success_returns_result_and_null_err() {
 #[test]
 fn test_at_operator_failure_populates_err_and_null_result() {
     let code = r#"
-        function helperFun(): string {
+        fun helperFun(): string {
             throw new Exception("something went wrong", 42);
         }
 
@@ -73,7 +73,7 @@ fn test_at_operator_failure_populates_err_and_null_result() {
 fn test_at_operator_void_function_returns_null_result() {
     let code = r#"
         $counter = 0;
-        function helperVoid(): void {
+        fun helperVoid(): void {
             // side effect or no-op
         }
 
@@ -99,7 +99,7 @@ fn test_at_operator_void_function_returns_null_result() {
 #[test]
 fn test_at_operator_void_function_throwing_populates_err() {
     let code = r#"
-        function helperVoidThrows(): void {
+        fun helperVoidThrows(): void {
             throw new RuntimeException("void failed");
         }
 
@@ -149,7 +149,7 @@ fn test_at_operator_single_slot_destructuring_unlink() {
 #[test]
 fn test_at_operator_direct_tuple_assignment() {
     let code = r#"
-        function compute(): int {
+        fun compute(): int {
             return 100;
         }
 
@@ -175,13 +175,13 @@ fn test_at_operator_direct_tuple_assignment() {
 #[test]
 fn test_at_operator_deep_call_stack_exception_unwinding() {
     let code = r#"
-        function level3() {
+        fun level3() {
             throw new InvalidArgumentException("deep failure");
         }
-        function level2() {
+        fun level2() {
             level3();
         }
-        function level1() {
+        fun level1() {
             level2();
         }
 
@@ -209,10 +209,10 @@ fn test_at_operator_deep_call_stack_exception_unwinding() {
 #[test]
 fn test_at_operator_multiple_sequential_suppressions() {
     let code = r#"
-        function throwErr($msg: string) {
+        fun throwErr($msg: string) {
             throw new Exception($msg);
         }
-        function okVal($val: int): int {
+        fun okVal($val: int): int {
             return $val * 2;
         }
 
@@ -249,7 +249,7 @@ fn test_at_operator_multiple_sequential_suppressions() {
 fn test_at_operator_object_method_call() {
     let code = r#"
         class Worker {
-            public function process($shouldFail: bool): string {
+            public fun process($shouldFail: bool): string {
                 if ($shouldFail) {
                     throw new RuntimeException("worker failed");
                 }
@@ -285,11 +285,11 @@ fn test_at_operator_object_method_call() {
 #[test]
 fn test_at_operator_closure_invocation() {
     let code = r#"
-        $failClosure = function(): int {
+        $failClosure = fn(): int {
             throw new Exception("closure error");
         };
 
-        $passClosure = function($x: int): int {
+        $passClosure = fn($x: int): int {
             return $x + 10;
         };
 
@@ -320,11 +320,11 @@ fn test_at_operator_closure_invocation() {
 #[test]
 fn test_at_operator_nested_suppression() {
     let code = r#"
-        function throwsAlways(): string {
+        fun throwsAlways(): string {
             throw new Exception("inner error");
         }
 
-        $outer = function(): string {
+        $outer = fn(): string {
             [$innerRes, $innerErr] = @throwsAlways();
             if ($innerErr != null) {
                 return "recovered from: " + $innerErr->getMessage();
@@ -356,7 +356,7 @@ fn test_at_operator_type_system_tuple_inference() {
     use rhp::type_system::types::RhpType;
 
     let code = r#"
-        function computeNumber(): int {
+        fun computeNumber(): int {
             return 42;
         }
         $tuple = @computeNumber();
