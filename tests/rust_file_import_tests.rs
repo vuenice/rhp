@@ -127,7 +127,7 @@ fn test_import_package_log_facade() {
         Log::error("Database connection refused", ["retry_in" => 3]);
 
         $history = Log::history();
-        $count = Arr::list($history)->count();
+        $count = Arr::list($history).count();
         $firstLog = $history[0]["message"];
         $firstLevel = $history[0]["level"];
     "#;

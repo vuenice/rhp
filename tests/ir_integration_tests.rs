@@ -52,7 +52,7 @@ fn test_flat_copy_opcode_and_standalone_expr_compilation() {
 #[test]
 fn test_function_boundary_contracts_and_dynamic_body_register_allocation() {
     let source = r#"
-        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05): float {
+        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05) -> float {
             $subtotal = $quantity * $price;
             $tax = $subtotal * $taxRate;
             $total: float = $subtotal + $tax;
@@ -131,8 +131,8 @@ fn test_subtyped_collections_and_fluent_arrow_closures() {
     let source = r#"
         $factor = 2;
         $numbers = Arr::list([1, 2, 3, 4, 5])
-            ->map(fn($n) => $n * $factor)
-            ->filter(fn($n) => $n > 4);
+            .map(fn($n) => $n * $factor)
+            .filter(fn($n) => $n > 4);
 
         $dict = Arr::dict(['a' => 1, 'b' => 2]);
         $set = Arr::set([10, 20, 30]);
@@ -259,13 +259,13 @@ fn test_async_future_concurrent_core_destructuring_and_defer_hooks() {
     let source = r#"
         $id = 7;
         [$user, $posts] = Future::all([
-            fn() => DB::table('users')->find($id),
-            fn() => HTTP::get("https://api.example.com/posts?user={$id}")->json()
+            fn() => DB::table('users').find($id),
+            fn() => HTTP::get("https://api.example.com/posts?user={$id}").json()
         ]);
 
         $first = Future::any([
-            fn() => HTTP::get('https://primary.example.com')->body(),
-            fn() => HTTP::get('https://secondary.example.com')->body()
+            fn() => HTTP::get('https://primary.example.com').body(),
+            fn() => HTTP::get('https://secondary.example.com').body()
         ]);
 
         defer {
@@ -441,7 +441,7 @@ fn test_classes_constructor_promotion_enums_and_try_catch_exception_table() {
         }
 
         interface Payable {
-            public fun total(): float;
+            public fun total() -> float;
         }
 
         class Order implements Payable {
@@ -452,14 +452,14 @@ fn test_classes_constructor_promotion_enums_and_try_catch_exception_table() {
                 private $amount: float
             ) {}
 
-            public fun total(): float {
-                return $this->amount;
+            public fun total() -> float {
+                return $this.amount;
             }
         }
 
         try {
             $order = new Order(1, 99.95);
-            $t = $order?->total() ?? 0.0;
+            $t = $order?.total() ?? 0.0;
         } catch (RuntimeException $e) {
             Log::error('failed');
         } finally {
@@ -514,7 +514,7 @@ fn test_classes_constructor_promotion_enums_and_try_catch_exception_table() {
 
 #[test]
 fn test_source_span_mapping_and_disassembler() {
-    let source = r#"fun add($a: int, $b: int): int {
+    let source = r#"fun add($a: int, $b: int) -> int {
     return $a + $b;
 }
 $res = add(10, 20);

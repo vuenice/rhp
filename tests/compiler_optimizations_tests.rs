@@ -4,7 +4,7 @@ use rhp::{compile_source, PhpValue, VM};
 fn test_stream_fusion_pipeline_executes_and_increments_counter() {
     let code = r#"
     $nums = Arr::list([1, 2, 3, 4, 5]);
-    $res = $nums->map(fn($x) => $x * 2)->filter(fn($x) => $x > 4)->take(2);
+    $res = $nums.map(fn($x) => $x * 2).filter(fn($x) => $x > 4).take(2);
     "#;
     let module = compile_source(code).expect("Compile failed");
     let mut vm = VM::new(module, false);
@@ -27,7 +27,7 @@ fn test_stream_fusion_pipeline_executes_and_increments_counter() {
 fn test_fbip_inplace_sort_unique_buffer() {
     let code = r#"
     $nums = Arr::list([5, 2, 9, 1, 3]);
-    $nums = $nums->sort();
+    $nums = $nums.sort();
     "#;
     let module = compile_source(code).expect("Compile failed");
     let mut vm = VM::new(module, false);
@@ -61,7 +61,7 @@ fn test_fbip_shared_buffer_safety_cow() {
     let code = r#"
     $nums = Arr::list([5, 2, 9, 1, 3]);
     $alias = $nums; // creates second alias, ref_count is 2!
-    $sorted = $nums->sort();
+    $sorted = $nums.sort();
     "#;
     let module = compile_source(code).expect("Compile failed");
     let mut vm = VM::new(module, false);
@@ -114,7 +114,7 @@ fn test_stream_fusion_early_exit_short_circuits() {
     for ($i = 0; $i < 1000; $i++) {
         $big[] = $i;
     }
-    $res = $big->map(fn($x) => $x * 10)->filter(fn($x) => $x >= 100)->take(3);
+    $res = $big.map(fn($x) => $x * 10).filter(fn($x) => $x >= 100).take(3);
     "#;
     let module = compile_source(code).expect("Compile failed");
     let mut vm = VM::new(module, false);
@@ -136,7 +136,7 @@ fn test_stream_fusion_early_exit_short_circuits() {
 fn test_stream_fusion_skip_and_reject() {
     let code = r#"
     $items = Arr::list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-    $res = $items->reject(fn($x) => $x % 2 == 0)->skip(1)->take(3);
+    $res = $items.reject(fn($x) => $x % 2 == 0).skip(1).take(3);
     "#;
     let module = compile_source(code).expect("Compile failed");
     let mut vm = VM::new(module, false);
@@ -161,9 +161,9 @@ fn test_stream_fusion_skip_and_reject() {
 fn test_stream_fusion_does_not_fuse_impure_closures() {
     let code = r#"
     $items = Arr::list([1, 2, 3, 4]);
-    $res = $items->map(fn($x) {
+    $res = $items.map(fn($x) {
         return $x * 2;
-    })->filter(fn($x) => $x > 4);
+    }).filter(fn($x) => $x > 4);
     "#;
     let program = rhp::parse(code).expect("Parse failed");
     let module = rhp::lower_program(&program, None).expect("Lower failed");
@@ -187,7 +187,7 @@ fn test_stream_fusion_does_not_fuse_impure_closures() {
 fn test_fbip_natsort_inplace_unique_buffer() {
     let code = r#"
     $files = Arr::list(["img12.png", "img10.png", "img2.png", "img1.png"]);
-    $files = $files->natsort();
+    $files = $files.natsort();
     "#;
     let module = compile_source(code).expect("Compile failed");
     let mut vm = VM::new(module, false);

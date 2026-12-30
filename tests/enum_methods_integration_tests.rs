@@ -14,11 +14,11 @@ fn test_enum_from_string_backed() {
         }
 
         $request = new UserRequest('published');
-        $status = SiteStatus::from($request->status);
+        $status = SiteStatus::from($request.status);
 
         $isPublished = ($status == SiteStatus::Published);
-        $name = $status->name;
-        $val = $status->value;
+        $name = $status.name;
+        $val = $status.value;
 
         return [$status, $isPublished, $name, $val];
     "#;
@@ -48,7 +48,7 @@ fn test_enum_cases_unit_enum() {
 
         $names = [];
         foreach ($cases as $c) {
-            $names[] = $c->name;
+            $names[] = $c.name;
         }
 
         $isFirstFree = ($cases[0] == PlanType::Free);
@@ -88,7 +88,7 @@ fn test_enum_cases_backed_enum() {
         $first = $cases[0];
         $second = $cases[1];
 
-        return [count($cases), $first->name, $first->value, $second->name, $second->value];
+        return [count($cases), $first.name, $first.value, $second.name, $second.value];
     "#;
 
     let result = run_source(source).expect("SiteStatus::cases execution should succeed");
@@ -146,7 +146,7 @@ fn test_enum_from_value_error_caught() {
         try {
             SiteStatus::from('invalid_value');
         } catch (ValueError $e) {
-            $caught = $e->message;
+            $caught = $e.message;
         }
 
         return $caught;
@@ -176,13 +176,13 @@ fn test_enum_from_int_backed() {
         try {
             Priority::from(100);
         } catch (ValueError $e) {
-            $caught = $e->message;
+            $caught = $e.message;
         }
 
         return [
             $p == Priority::Medium,
-            $p->name,
-            $p->value,
+            $p.name,
+            $p.value,
             $tryValid == Priority::High,
             $tryInvalid == null,
             $caught
@@ -300,7 +300,7 @@ fn test_enum_methods_dynamic_class_variable() {
         $status = $className::from('draft');
         $maybe = $className::tryFrom('unknown');
 
-        return [count($cases), $status->name, $maybe == null];
+        return [count($cases), $status.name, $maybe == null];
     "#;
 
     let result = run_source(source).expect("Dynamic class variable enum call should succeed");

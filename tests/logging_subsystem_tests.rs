@@ -72,24 +72,24 @@ fn test_log_fake_in_userland_script() {
         $fake = Log::fake();
 
         Log::info("Booting kernel");
-        Log::channel("auth")->warn("Suspicious login attempt", ["ip" => "10.0.0.1"]);
+        Log::channel("auth").warn("Suspicious login attempt", ["ip" => "10.0.0.1"]);
         Log::error("Authentication failed");
 
-        $count = $fake->count();
-        $hasAuth = $fake->has("warn", "Suspicious login");
-        $hasMissing = $fake->has("debug", "Nonexistent");
-        $hasMessage = $fake->hasMessage("failed");
+        $count = $fake.count();
+        $hasAuth = $fake.has("warn", "Suspicious login");
+        $hasMissing = $fake.has("debug", "Nonexistent");
+        $hasMessage = $fake.hasMessage("failed");
 
-        $fake->assertLogged("info", "Booting kernel");
-        $fake->assertLogged("warn", "Suspicious login");
-        $fake->assertCount(3);
+        $fake.assertLogged("info", "Booting kernel");
+        $fake.assertLogged("warn", "Suspicious login");
+        $fake.assertCount(3);
 
-        $records = $fake->records();
+        $records = $fake.records();
         $firstMsg = $records[0]["message"];
         $secondChannel = $records[1]["channel"];
 
-        $fake->clear();
-        $countAfterClear = $fake->count();
+        $fake.clear();
+        $countAfterClear = $fake.count();
 
         Log::restore();
     "#;
@@ -193,14 +193,14 @@ fn test_swappable_channel_architecture() {
 
     let code = r#"
         $sec = Log::channel("security");
-        $sec->info("User authenticated", ["user_id" => 42]);
-        $sec->error("Invalid 2FA token", ["attempts" => 3]);
+        $sec.info("User authenticated", ["user_id" => 42]);
+        $sec.error("Invalid 2FA token", ["attempts" => 3]);
 
         $audit = Log::channel("audit");
-        $audit->notice("Table created", ["table" => "orders"]);
+        $audit.notice("Table created", ["table" => "orders"]);
 
-        $secChannelName = $sec->getChannel();
-        $auditChannelName = $audit->getChannel();
+        $secChannelName = $sec.getChannel();
+        $auditChannelName = $audit.getChannel();
     "#;
 
     let (vm, _) = run_source_with_vm(code).expect("Channel logging should succeed");
@@ -234,8 +234,8 @@ fn test_userland_custom_handler_class() {
     let code = r#"
         class MemoryLogger {
             public $captured: list = [];
-            public fun handle($record: dict): void {
-                $this->captured = Arr::list([...$this->captured, $record["message"]]);
+            public fun handle($record: dict) -> void {
+                $this.captured = Arr::list([...$this.captured, $record["message"]]);
             }
         }
 
@@ -245,9 +245,9 @@ fn test_userland_custom_handler_class() {
         Log::info("Transaction completed");
         Log::error("Service unreachable");
 
-        $count = Arr::list($logger->captured)->count();
-        $first = $logger->captured[0];
-        $second = $logger->captured[1];
+        $count = Arr::list($logger.captured).count();
+        $first = $logger.captured[0];
+        $second = $logger.captured[1];
 
         Log::restore();
     "#;
@@ -285,7 +285,7 @@ fn test_lazy_evaluation_level_filtering() {
         Log::warn("Warning logged");
         Log::error("Error logged");
 
-        $count = $fake->count();
+        $count = $fake.count();
     "#;
 
     let (vm, _) = run_source_with_vm(code).expect("Lazy evaluation test should succeed");

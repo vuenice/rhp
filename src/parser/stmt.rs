@@ -1098,8 +1098,15 @@ impl<'s> CombinatorStream<'s> {
             self.register_user_function(name.name);
             let (params, return_type, body) = self.with_function_scope(name.name, |stream| {
                 let params = stream.parse_formal_parameters()?;
-                let return_type = if stream.matches(&Token::Colon) {
+                let return_type = if stream.matches(&Token::Arrow) {
                     Some(stream.parse_type_hint()?)
+                } else if stream.check(&Token::Colon) {
+                    return Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: "Return type operator ':' has been replaced with '->'.".to_string(),
+                        },
+                        stream.current_span(),
+                    ));
                 } else {
                     None
                 };
@@ -1693,8 +1700,15 @@ impl<'s> CombinatorStream<'s> {
             let name = self.expect_ident()?;
             let (params, return_type, body) = self.with_function_scope(name.name, |stream| {
                 let params = stream.parse_formal_parameters()?;
-                let return_type = if stream.matches(&Token::Colon) {
+                let return_type = if stream.matches(&Token::Arrow) {
                     Some(stream.parse_type_hint()?)
+                } else if stream.check(&Token::Colon) {
+                    return Err(ParseError::new(
+                        ParseErrorKind::Custom {
+                            message: "Return type operator ':' has been replaced with '->'.".to_string(),
+                        },
+                        stream.current_span(),
+                    ));
                 } else {
                     None
                 };

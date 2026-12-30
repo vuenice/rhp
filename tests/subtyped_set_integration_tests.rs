@@ -56,20 +56,20 @@ fn test_set_uniqueness_and_duplicate_elimination() {
     let source = r#"
         // 1. Duplicate elimination on initial construction
         $set = Arr::set([10, 20, 20, 30, 10, 50, 50, 60]);
-        $initialCount = $set->count();
+        $initialCount = $set.count();
 
         // 2. Append duplicate via bracket push syntax
         $set[] = 20;
-        $countAfterPush = $set->count();
+        $countAfterPush = $set.count();
 
-        // 3. Append duplicate via ->add() method
-        $set->add(50);
-        $countAfterAddDuplicate = $set->count();
+        // 3. Append duplicate via.add() method
+        $set.add(50);
+        $countAfterAddDuplicate = $set.count();
 
         // 4. Add unique new elements
         $set[] = 40;
-        $set->add(70);
-        $finalCount = $set->count();
+        $set.add(70);
+        $finalCount = $set.count();
 
         return [$initialCount, $countAfterPush, $countAfterAddDuplicate, $finalCount];
     "#;
@@ -94,9 +94,9 @@ fn test_set_o1_membership_and_bracket_index() {
         $set = Arr::set(['alpha', 'beta', 'gamma']);
 
         // 1. Fluent membership checks via contains() and has()
-        $hasAlpha = $set->contains('alpha');
-        $hasBeta = $set->has('beta');
-        $hasDelta = $set->contains('delta');
+        $hasAlpha = $set.contains('alpha');
+        $hasBeta = $set.has('beta');
+        $hasDelta = $set.contains('delta');
 
         // 2. Bracket indexing membership check
         $idxAlpha = $set['alpha'];
@@ -104,7 +104,7 @@ fn test_set_o1_membership_and_bracket_index() {
 
         // 3. Bracket assignment inserts into the set
         $set['delta'] = true;
-        $hasDeltaAfter = $set->contains('delta');
+        $hasDeltaAfter = $set.contains('delta');
         $idxDeltaAfter = $set['delta'];
 
         return [
@@ -141,15 +141,15 @@ fn test_set_element_removal() {
         $set = Arr::set([1, 2, 3, 4, 5]);
 
         // remove() returns bool indicating whether the element was present
-        $removed3 = $set->remove(3);
-        $removed99 = $set->remove(99);
-        $count = $set->count();
-        $has3 = $set->contains(3);
+        $removed3 = $set.remove(3);
+        $removed99 = $set.remove(99);
+        $count = $set.count();
+        $has3 = $set.contains(3);
 
         // delete() alias
-        $deleted4 = $set->delete(4);
-        $countAfterDelete = $set->count();
-        $has4 = $set->contains(4);
+        $deleted4 = $set.delete(4);
+        $countAfterDelete = $set.count();
+        $has4 = $set.contains(4);
 
         return [$removed3, $removed99, $count, $has3, $deleted4, $countAfterDelete, $has4];
     "#;
@@ -177,35 +177,35 @@ fn test_set_algebra_diff_intersect_union() {
         $setA = Arr::set([1, 2, 3, 4]);
         $setB = Arr::set([3, 4, 5, 6]);
 
-        // 1. Difference: in A but not in B -> {1, 2}
-        $diff = $setA->diff($setB);
-        $diffCount = $diff->count();
-        $diffHas1 = $diff->contains(1);
-        $diffHas2 = $diff->contains(2);
-        $diffHas3 = $diff->contains(3);
+        // 1. Difference: in A but not in B.{1, 2}
+        $diff = $setA.diff($setB);
+        $diffCount = $diff.count();
+        $diffHas1 = $diff.contains(1);
+        $diffHas2 = $diff.contains(2);
+        $diffHas3 = $diff.contains(3);
 
-        // 2. Intersection: in both A and B -> {3, 4}
-        $intersect = $setA->intersect($setB);
-        $intersectCount = $intersect->count();
-        $intersectHas3 = $intersect->contains(3);
-        $intersectHas4 = $intersect->contains(4);
-        $intersectHas1 = $intersect->contains(1);
+        // 2. Intersection: in both A and B.{3, 4}
+        $intersect = $setA.intersect($setB);
+        $intersectCount = $intersect.count();
+        $intersectHas3 = $intersect.contains(3);
+        $intersectHas4 = $intersect.contains(4);
+        $intersectHas1 = $intersect.contains(1);
 
-        // 3. Union: in A or B -> {1, 2, 3, 4, 5, 6}
-        $union = $setA->union($setB);
-        $unionCount = $union->count();
-        $unionHas1 = $union->contains(1);
-        $unionHas6 = $union->contains(6);
+        // 3. Union: in A or B.{1, 2, 3, 4, 5, 6}
+        $union = $setA.union($setB);
+        $unionCount = $union.count();
+        $unionHas1 = $union.contains(1);
+        $unionHas6 = $union.contains(6);
 
         // 4. Cross-collection algebra with plain array
-        $diffWithArr = $setA->diff([2, 4]);
-        $diffWithArrCount = $diffWithArr->count();
-        $diffWithArrHas1 = $diffWithArr->contains(1);
-        $diffWithArrHas3 = $diffWithArr->contains(3);
+        $diffWithArr = $setA.diff([2, 4]);
+        $diffWithArrCount = $diffWithArr.count();
+        $diffWithArrHas1 = $diffWithArr.contains(1);
+        $diffWithArrHas3 = $diffWithArr.contains(3);
 
-        $unionWithArr = $setA->union([7, 8]);
-        $unionWithArrCount = $unionWithArr->count();
-        $unionWithArrHas7 = $unionWithArr->contains(7);
+        $unionWithArr = $setA.union([7, 8]);
+        $unionWithArrCount = $unionWithArr.count();
+        $unionWithArrHas7 = $unionWithArr.contains(7);
 
         return [
             $diffCount, $diffHas1, $diffHas2, $diffHas3,
@@ -251,31 +251,31 @@ fn test_set_fluent_higher_order_methods() {
 
     let source = r#"
         // 1. Map: transforms elements and enforces uniqueness in resulting set
-        $mapped = Arr::set([1, 2, 3, 4])->map(fn($n) => $n % 2);
-        $mappedCount = $mapped->count(); // only 0 and 1
-        $mappedHas0 = $mapped->contains(0);
-        $mappedHas1 = $mapped->contains(1);
+        $mapped = Arr::set([1, 2, 3, 4]).map(fn($n) => $n % 2);
+        $mappedCount = $mapped.count(); // only 0 and 1
+        $mappedHas0 = $mapped.contains(0);
+        $mappedHas1 = $mapped.contains(1);
 
         // 2. Filter: keeps elements matching predicate
-        $filtered = Arr::set([10, 15, 20, 25, 30])->filter(fn($n) => $n >= 20);
-        $filteredCount = $filtered->count();
-        $filteredHas10 = $filtered->contains(10);
-        $filteredHas20 = $filtered->contains(20);
+        $filtered = Arr::set([10, 15, 20, 25, 30]).filter(fn($n) => $n >= 20);
+        $filteredCount = $filtered.count();
+        $filteredHas10 = $filtered.contains(10);
+        $filteredHas20 = $filtered.contains(20);
 
         // 3. Reject: drops elements matching predicate
-        $rejected = Arr::set([10, 15, 20, 25, 30])->reject(fn($n) => $n >= 20);
-        $rejectedCount = $rejected->count();
-        $rejectedHas10 = $rejected->contains(10);
-        $rejectedHas15 = $rejected->contains(15);
-        $rejectedHas20 = $rejected->contains(20);
+        $rejected = Arr::set([10, 15, 20, 25, 30]).reject(fn($n) => $n >= 20);
+        $rejectedCount = $rejected.count();
+        $rejectedHas10 = $rejected.contains(10);
+        $rejectedHas15 = $rejected.contains(15);
+        $rejectedHas20 = $rejected.contains(20);
 
         // 4. Reduce: accumulates elements
-        $sum = Arr::set([1, 2, 3, 4])->reduce(fn($acc, $n) => $acc + $n, 0);
+        $sum = Arr::set([1, 2, 3, 4]).reduce(fn($acc, $n) => $acc + $n, 0);
 
         // 5. first() and isEmpty()
-        $first = Arr::set([42])->first();
-        $empty = Arr::set([])->isEmpty();
-        $notEmpty = Arr::set([1])->isNotEmpty();
+        $first = Arr::set([42]).first();
+        $empty = Arr::set([]).isEmpty();
+        $notEmpty = Arr::set([1]).isNotEmpty();
 
         return [
             $mappedCount, $mappedHas0, $mappedHas1,
@@ -346,11 +346,11 @@ fn test_set_type_boundary_contracts() {
 
     // 1. Strict `set $s` declaration and return type hint
     let valid_source = r#"
-        fun processSet($items: set): int {
-            return $items->count();
+        fun processSet($items: set) -> int {
+            return $items.count();
         }
 
-        fun buildUniqueSet(): set {
+        fun buildUniqueSet() -> set {
             return Arr::set(['x', 'y', 'z', 'x']);
         }
 
@@ -363,8 +363,8 @@ fn test_set_type_boundary_contracts() {
 
     // 2. Passing integer to fun expecting `set` must fail static or runtime type checks
     let invalid_param_source = r#"
-        fun requireSet($items: set): int {
-            return $items->count();
+        fun requireSet($items: set) -> int {
+            return $items.count();
         }
 
         requireSet(12345);
@@ -381,8 +381,8 @@ fn test_set_type_boundary_contracts() {
 
     // 3. Passing Dict to fun expecting `set` must fail
     let invalid_dict_param_source = r#"
-        fun requireSet($items: set): int {
-            return $items->count();
+        fun requireSet($items: set) -> int {
+            return $items.count();
         }
 
         requireSet(['a' => 1, 'b' => 2]);
@@ -404,11 +404,11 @@ fn test_set_permissive_parent_array_type_acceptance() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        fun countAnyCollection($items: array): int {
-            return $items->count();
+        fun countAnyCollection($items: array) -> int {
+            return $items.count();
         }
 
-        fun returnSetAsArray(): array {
+        fun returnSetAsArray() -> array {
             return Arr::set([10, 20, 30, 20]);
         }
 
@@ -460,11 +460,11 @@ fn test_arr_macro_registration_and_set_execution() {
 
     let source = r#"
         Arr::macro('countPlusTen', fn() {
-            return $this->count() + 10;
+            return $this.count() + 10;
         });
 
         $s = Arr::set([1, 2, 3]);
-        return $s->countPlusTen();
+        return $s.countPlusTen();
     "#;
 
     let res = run_source(source).expect("Macro execution on Set should succeed");
@@ -477,7 +477,7 @@ fn test_set_json_serialization() {
 
     let source = r#"
         $s = Arr::set([42]);
-        return $s->toJson();
+        return $s.toJson();
     "#;
 
     let res = run_source(source).expect("JSON serialization of Set should succeed");
@@ -525,7 +525,7 @@ fn test_set_strict_homogeneity() {
     // 4. Fluent add with mismatching type
     let source_fluent_add = r#"
         $s = Arr::set(["alpha", "beta"]);
-        $s->add(99);
+        $s.add(99);
     "#;
     let err = run_source(source_fluent_add).expect_err("Fluent add mismatch must fail");
     assert!(
@@ -537,9 +537,9 @@ fn test_set_strict_homogeneity() {
     // 5. Dynamic add establishing type on empty set
     let source_empty_dynamic = r#"
         $s = Arr::set();
-        $s->add(10);
-        $s->add(20);
-        return $s->count();
+        $s.add(10);
+        $s.add(20);
+        return $s.count();
     "#;
     let res = run_source(source_empty_dynamic).expect("Dynamic add on empty set must succeed");
     assert_eq!(res, PhpValue::Int(2));
@@ -547,8 +547,8 @@ fn test_set_strict_homogeneity() {
     // 6. Dynamic add mismatching established type
     let source_empty_mismatch = r#"
         $s = Arr::set();
-        $s->add(10);
-        $s->add("mismatch");
+        $s.add(10);
+        $s.add("mismatch");
     "#;
     let err = run_source(source_empty_mismatch).expect_err("Dynamic add mismatch on set must fail");
     assert!(

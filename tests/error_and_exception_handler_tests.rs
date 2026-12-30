@@ -77,7 +77,7 @@ fn test_set_error_handler_convert_to_error_exception() {
             trigger_error("Convert me to exception", E_USER_WARNING);
         } catch (ErrorException $e) {
             $caught = true;
-            $caught_msg = $e->getMessage();
+            $caught_msg = $e.getMessage();
         }
 
         return [
@@ -149,7 +149,7 @@ fn test_restore_error_handler_stack() {
 fn test_set_exception_handler_uncaught_capture() {
     let code = r#"
         set_exception_handler(fn($e) {
-            print("TopLevelCaught: " + $e->getMessage());
+            print("TopLevelCaught: " + $e.getMessage());
         });
 
         throw new RuntimeException("Crash payload");
@@ -169,11 +169,11 @@ fn test_set_exception_handler_uncaught_capture() {
 fn test_restore_exception_handler() {
     let code = r#"
         $handler1 = fn($e) {
-            print("Handler1: " + $e->getMessage());
+            print("Handler1: " + $e.getMessage());
         };
 
         $handler2 = fn($e) {
-            print("Handler2: " + $e->getMessage());
+            print("Handler2: " + $e.getMessage());
         };
 
         $p0 = set_exception_handler($handler1);

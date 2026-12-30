@@ -22,7 +22,7 @@ fn test_rhp_ws_facade_methods_in_script() {
         // Subscription checks
         Ws::subscribe(101, 'general');
         $channels = Ws::channels();
-        $hasGeneral = $channels->contains('general');
+        $hasGeneral = $channels.contains('general');
         Ws::unsubscribe(101, 'general');
 
         // Verify WebSocket alias works as well

@@ -140,7 +140,7 @@ fn remove_deletes_from_dict_and_hashmap() {
     let dict = run_source(
         r#"
         $dict = ['k' => 1, 'm' => 2];
-        $dict->remove('k');
+        $dict.remove('k');
         return $dict;
     "#,
     )
@@ -156,7 +156,7 @@ fn remove_deletes_from_dict_and_hashmap() {
     let map = run_source(
         r#"
         $map = [1 => 'a', 2 => 'b'];
-        $map->remove(1);
+        $map.remove(1);
         return $map;
     "#,
     )
@@ -172,7 +172,7 @@ fn remove_deletes_from_dict_and_hashmap() {
     let list = run_source(
         r#"
         $items = [10, 20, 30];
-        $items->remove(1);
+        $items.remove(1);
         return $items;
     "#,
     )
@@ -202,13 +202,13 @@ fn remove_argument_follows_the_collection() {
     let issues = rhp::run_typecheck(
         r#"
         $list = [10, 20];
-        $list->remove(0);
+        $list.remove(0);
         $dict = ['k' => 1];
-        $dict->remove('k');
+        $dict.remove('k');
         $set = Arr::set([1]);
-        $set->remove(1);
+        $set.remove(1);
         $map = [1 => 'a'];
-        $map->remove(1);
+        $map.remove(1);
     "#,
         "remove.rhp",
     );
@@ -221,15 +221,15 @@ fn remove_argument_follows_the_collection() {
     assert!(warnings.iter().all(|msg| msg.contains("slower than set and hashMap")));
     assert!(issues.iter().all(|issue| issue.level != rhp::IssueLevel::Error));
 
-    let bad_list = run_source("$list = [10, 20]; $list->remove('no');").expect_err("list key");
+    let bad_list = run_source("$list = [10, 20]; $list.remove('no');").expect_err("list key");
     assert!(bad_list.to_string().contains("list->remove"), "{bad_list}");
 
-    let bad_dict = run_source("$dict = ['k' => 1]; $dict->remove(1);").expect_err("dict key");
+    let bad_dict = run_source("$dict = ['k' => 1]; $dict.remove(1);").expect_err("dict key");
     assert!(bad_dict.to_string().contains("dict->remove"), "{bad_dict}");
 
-    let bad_set = run_source("$set = Arr::set([1]); $set->remove('no');").expect_err("set value");
+    let bad_set = run_source("$set = Arr::set([1]); $set.remove('no');").expect_err("set value");
     assert!(bad_set.to_string().contains("set->remove"), "{bad_set}");
 
-    let bad_tuple = run_source("$tuple = [1, 'a']; $tuple->remove(0);").expect_err("tuple");
+    let bad_tuple = run_source("$tuple = [1, 'a']; $tuple.remove(0);").expect_err("tuple");
     assert!(bad_tuple.to_string().contains("fixed length"), "{bad_tuple}");
 }

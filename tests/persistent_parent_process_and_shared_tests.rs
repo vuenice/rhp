@@ -13,11 +13,11 @@ fn test_shared_keyword_parsing_and_ast() {
             public static $driver: string = "pgsql";
             private $maxConnections: int = 50;
 
-            public fun getLimit(): int {
-                return $this->maxConnections;
+            public fun getLimit() -> int {
+                return $this.maxConnections;
             }
 
-            public static fun getDriver(): string {
+            public static fun getDriver() -> string {
                 return self::$driver;
             }
         }
@@ -40,7 +40,7 @@ fn test_shared_attribute_parsing_and_ast() {
     let src = r#"
         #[Shared]
         class CacheService {
-            public static fun ping(): string {
+            public static fun ping() -> string {
                 return "pong";
             }
         }
@@ -61,15 +61,15 @@ fn test_instance_methods_of_shared_class_allowed_everywhere() {
     // They are completely allowed to be called from non-shared classes!
     let src = r#"
         shared class Router {
-            public fun dispatch($path: string): string {
+            public fun dispatch($path: string) -> string {
                 return "route:" + $path;
             }
         }
 
         class HttpController {
-            public fun handle($router: Router): string {
+            public fun handle($router: Router) -> string {
                 // Instance method call on shared class is ALLOWED
-                return $router->dispatch("/home");
+                return $router.dispatch("/home");
             }
         }
     "#;
@@ -85,24 +85,24 @@ fn test_static_methods_of_shared_class_inside_non_shared_class() {
         shared class MetricsRegistry {
             public readonly static $counter: int = 100;
 
-            public static fun getCount(): int {
+            public static fun getCount() -> int {
                 return self::$counter;
             }
 
-            public fun nonStaticMethod(): string {
+            public fun nonStaticMethod() -> string {
                 return "secret-internal";
             }
         }
 
         class HttpRequestHandler {
-            public fun handle(): int {
-                // Non-shared class calling static method of shared class -> ALLOWED!
+            public fun handle() -> int {
+                // Non-shared class calling static method of shared class.ALLOWED!
                 return MetricsRegistry::getCount() + 5;
             }
         }
 
         $handler = new HttpRequestHandler();
-        $ans = $handler->handle();
+        $ans = $handler.handle();
     "#;
 
     let (vm, _) = run_source_with_vm(src)
@@ -115,13 +115,13 @@ fn test_shared_instantiation_forbidden_unconditionally_type_check() {
     // SharedInstantiationForbidden is unconditional: direct `new SharedClass()` is forbidden!
     let src = r#"
         shared class CoreKernel {
-            public fun tick(): int {
+            public fun tick() -> int {
                 return 1;
             }
         }
 
         class NormalClass {
-            public fun tryInstantiate(): CoreKernel {
+            public fun tryInstantiate() -> CoreKernel {
                 return new CoreKernel();
             }
         }
@@ -152,7 +152,7 @@ fn test_shared_instantiation_forbidden_unconditionally_runtime() {
     // Dynamic instantiation of shared class must fail at runtime!
     let src = r#"
         shared class CoreKernel {
-            public fun tick(): int {
+            public fun tick() -> int {
                 return 1;
             }
         }
@@ -351,7 +351,7 @@ fn test_parent_process_and_shared_isolation() {
         shared class GlobalCounter {
             public readonly static $base: int = 1000;
 
-            public static fun getBase(): int {
+            public static fun getBase() -> int {
                 return self::$base;
             }
         }
@@ -366,12 +366,12 @@ fn test_parent_process_and_shared_isolation() {
 
     let req1_code = r#"
         class RequestHandler1 {
-            public fun process(): int {
+            public fun process() -> int {
                 return GlobalCounter::getBase() + 42;
             }
         }
         $handler = new RequestHandler1();
-        return $handler->process();
+        return $handler.process();
     "#;
     let res1 = state
         .execute_request(req1_code)
@@ -380,12 +380,12 @@ fn test_parent_process_and_shared_isolation() {
 
     let req2_code = r#"
         class RequestHandler2 {
-            public fun process(): int {
+            public fun process() -> int {
                 return GlobalCounter::getBase() + 99;
             }
         }
         $handler = new RequestHandler2();
-        return $handler->process();
+        return $handler.process();
     "#;
     let res2 = state
         .execute_request(req2_code)
@@ -399,7 +399,7 @@ fn test_parent_process_concurrent_workers_reading_shared() {
         shared class SharedCache {
             public readonly static $hits: int = 500;
 
-            public static fun getHits(): int {
+            public static fun getHits() -> int {
                 return self::$hits;
             }
         }
@@ -414,12 +414,12 @@ fn test_parent_process_concurrent_workers_reading_shared() {
             let req_code = format!(
                 r#"
                 class WorkerTask_{} {{
-                    public fun compute($idx: int): int {{
+                    public fun compute($idx: int) -> int {{
                         return SharedCache::getHits() + $idx;
                     }}
                 }}
                 $worker = new WorkerTask_{}();
-                return $worker->compute({});
+                return $worker.compute({});
                 "#,
                 i, i, i
             );
@@ -441,11 +441,11 @@ fn test_parent_process_concurrent_workers_reading_shared() {
 fn test_worker_extending_shared_rejected_and_calling_instance_method_allowed() {
     let parent_code = r#"
         shared class SecureVault {
-            public fun decryptKey(): string {
+            public fun decryptKey() -> string {
                 return "secret-key-material";
             }
 
-            public static fun status(): string {
+            public static fun status() -> string {
                 return "ready";
             }
         }
@@ -482,8 +482,8 @@ fn test_worker_extending_shared_rejected_and_calling_instance_method_allowed() {
     // 2. Request with non-shared class calling instance method on shared class -> ALLOWED!
     let valid_request_code = r#"
         class GoodController {
-            public fun run($vault: SecureVault): string {
-                return $vault->decryptKey();
+            public fun run($vault: SecureVault) -> string {
+                return $vault.decryptKey();
             }
         }
     "#;
@@ -494,7 +494,7 @@ fn test_worker_extending_shared_rejected_and_calling_instance_method_allowed() {
 fn test_boot_phase_db_and_future_calls_forbidden() {
     // 1. Top-level DB::table call in boot phase must fail immediately
     let db_boot_code = r#"
-        $users = DB::table('users')->all();
+        $users = DB::table('users').all();
     "#;
     let err = ParentProcess::boot(db_boot_code)
         .expect_err("Calling DB::table in boot phase must fail");
@@ -532,16 +532,16 @@ fn test_shared_class_arc_rwlock_concurrency_and_zero_copy() {
             public readonly $version: int;
 
             public fun __construct($name: string, $ver: int) {
-                $this->appName = $name;
-                $this->version = $ver;
+                $this.appName = $name;
+                $this.version = $ver;
             }
 
-            public fun getAppName(): string {
-                return $this->appName;
+            public fun getAppName() -> string {
+                return $this.appName;
             }
 
-            public fun getVersion(): int {
-                return $this->version;
+            public fun getVersion() -> int {
+                return $this.version;
             }
         }
 
@@ -599,18 +599,18 @@ fn test_shared_class_arc_rwlock_concurrency_and_zero_copy() {
                     public readonly $appName: string = "";
                     public readonly $version: int = 0;
 
-                    public fun getAppName(): string {
-                        return $this->appName;
+                    public fun getAppName() -> string {
+                        return $this.appName;
                     }
 
-                    public fun getVersion(): int {
-                        return $this->version;
+                    public fun getVersion() -> int {
+                        return $this.version;
                     }
                 }
 
                 class RequestWorker {
-                    public fun describe($cfg: AppConfig, $id: string): string {
-                        return $cfg->getAppName() + "#" + string($cfg->getVersion()) + "@" + $id;
+                    public fun describe($cfg: AppConfig, $id: string) -> string {
+                        return $cfg.getAppName() + "#" + string($cfg.getVersion()) + "@" + $id;
                     }
                 }
             "##;

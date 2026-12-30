@@ -903,6 +903,7 @@ fn handle_run_migrate(sub_args: &[String]) {
     let mut php_version = 7;
     let mut comment_error_reporting = true;
     let mut init_manifest = true;
+    let mut syntax_change = false;
 
     let mut iter = sub_args.iter().peekable();
     while let Some(arg) = iter.next() {
@@ -928,7 +929,7 @@ fn handle_run_migrate(sub_args: &[String]) {
                     "  - Replaces $_GET[...] query lookups with Request::query(...)\n",
                     "  - Replaces $_POST[...] body lookups with Request::body(...)\n",
                     "  - Replaces strict comparison operators ('===' -> '==', '!==' -> '!=')\n",
-                    "  - Replaces '.' and '.=' string concatenation operators with '+' and '+='\n",
+                    "  - With --syntax-change (one-time): replaces '.'/'.=' concat with '+'/'+=' and '->'/'?->' member access with '.'/'?.'\n",
                     "  - Adds extra initialization lines when superglobals are used:\n",
                     "      $_GET = Request::query();\n",
                     "      $_POST = Request::body();\n",
@@ -947,6 +948,7 @@ fn handle_run_migrate(sub_args: &[String]) {
                     "  - Rewrites PHP named arguments `name: value` to `'name' => value` and keeps their written order\n\n",
                     "OPTIONS:\n",
                     "    PATH                         Target file or directory (default: current directory '.')\n",
+                    "    --syntax-change              Run one-time operator migration ('.'/'.=' -> '+'/'+=', '->'/'?->' -> '.'/'?.'); errors if already applied\n",
                     "    --file <PATH>, -f <PATH>     Target a single file to migrate (e.g. --file=\"path/to/file.php\")\n",
                     "    --php-version <8|7>          Source PHP version: '8' (rewrite named args only) or '7' (reorder params, swap calls, warn tricky calls)\n",
                     "    --write                      Write migrated changes directly to disk (default)\n",
@@ -1038,6 +1040,8 @@ fn handle_run_migrate(sub_args: &[String]) {
             comment_error_reporting = false;
         } else if arg == "--no-init" || arg == "--no-init-manifest" {
             init_manifest = false;
+        } else if arg == "--syntax-change" {
+            syntax_change = true;
         } else if !arg.starts_with('-') {
             if !is_file_flag {
                 target_path = arg.clone();
@@ -1079,6 +1083,7 @@ fn handle_run_migrate(sub_args: &[String]) {
         comment_error_reporting,
         init_manifest,
         stream: stream_format,
+        syntax_change,
     };
 
     match rhp::migrate::migrate_path(path, options) {

@@ -39,15 +39,15 @@ fn test_synchronous_by_default_linear_ergonomics() {
 
         // 2. Synchronous-by-default Database query builder
         $query = DB::table("posts");
-        $post = $query->find(42);
+        $post = $query.find(42);
 
         // 3. Synchronous-by-default HTTP call
         $response = HTTP::get("https://api.example.com/status");
 
         // 4. Pure linear evaluation: inspect results immediately
         $upperContent = Str::upper($content);
-        $postId = $post->id;
-        $httpStatus = $response->status;
+        $postId = $post.id;
+        $httpStatus = $response.status;
 
         return Arr::dict([
             'content' => $upperContent,
@@ -102,7 +102,7 @@ fn test_local_execution_fiber_lifecycle_and_telemetry() {
         $exists = File::exists("{}");
 
         // Step 3: Query DB table (I/O event #3)
-        $users = DB::table("users")->get();
+        $users = DB::table("users").get();
 
         // Step 4: Delete file (I/O event #4)
         File::delete("{}");
@@ -273,14 +273,14 @@ fn test_cooperative_fiber_scheduler_multitasking() {
 fn test_worker_pool_request_fibers_and_telemetry() {
     let parent_code = r#"
         class OrderService {
-            public static fun process($orderId: int): array {
+            public static fun process($orderId: int) -> array {
                 // Sequential standard helpers inside worker fiber
                 $table = DB::table("orders");
-                $record = $table->find($orderId);
+                $record = $table.find($orderId);
                 $resp = HTTP::get("https://shipping.internal/verify");
                 return Arr::dict([
                     "order_id" => $orderId,
-                    "status" => $resp->status,
+                    "status" => $resp.status,
                 ]);
             }
         }
@@ -384,7 +384,7 @@ fn test_fiber_fault_containment_and_error_state() {
 #[test]
 fn test_future_delayed_timer_fiber_yielding() {
     let source = r#"
-        $res = Future::delayed(10, fn() => "delayed_success")->wait();
+        $res = Future::delayed(10, fn() => "delayed_success").wait();
         return $res;
     "#;
 

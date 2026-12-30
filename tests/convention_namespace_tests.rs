@@ -88,7 +88,7 @@ version = "0.1.0"
 
     let code = r#"
 class User {
-    public fun getRole(): string {
+    public fun getRole() -> string {
         return "admin";
     }
 }
@@ -97,7 +97,7 @@ $u = new User();
 $ns = __NAMESPACE__;
 $cls = __CLASS__;
 $fqn = User::class;
-$role = $u->getRole();
+$role = $u.getRole();
 
 return [$ns, $cls, $fqn, $role];
 "#;
@@ -140,7 +140,7 @@ version = "0.1.0"
 namespace;
 
 class GlobalUser {
-    public fun getRole(): string {
+    public fun getRole() -> string {
         return "guest";
     }
 }
@@ -148,7 +148,7 @@ class GlobalUser {
 $u = new GlobalUser();
 $ns = __NAMESPACE__;
 $fqn = GlobalUser::class;
-$role = $u->getRole();
+$role = $u.getRole();
 
 return [$ns, $fqn, $role];
 "#;
@@ -190,7 +190,7 @@ version = "0.1.0"
 namespace ~;
 
 class TildeUser {
-    public fun getRole(): string {
+    public fun getRole() -> string {
         return "superuser";
     }
 }
@@ -198,7 +198,7 @@ class TildeUser {
 $u = new TildeUser();
 $ns = __NAMESPACE__;
 $fqn = TildeUser::class;
-$role = $u->getRole();
+$role = $u.getRole();
 
 return [$ns, $fqn, $role];
 "#;
@@ -240,7 +240,7 @@ version = "0.1.0"
 namespace Custom\Explicit\Auth;
 
 class ExplicitUser {
-    public fun getRole(): string {
+    public fun getRole() -> string {
         return "explicit";
     }
 }
@@ -248,7 +248,7 @@ class ExplicitUser {
 $u = new ExplicitUser();
 $ns = __NAMESPACE__;
 $fqn = ExplicitUser::class;
-$role = $u->getRole();
+$role = $u.getRole();
 
 return [$ns, $fqn, $role];
 "#;
@@ -288,7 +288,7 @@ version = "0.1.0"
 
     let code = r#"
 class RootApp {
-    public fun name(): string {
+    public fun name() -> string {
         return "root";
     }
 }
@@ -297,7 +297,7 @@ $app = new RootApp();
 $ns = __NAMESPACE__;
 $fqn = RootApp::class;
 
-return [$ns, $fqn, $app->name()];
+return [$ns, $fqn, $app.name()];
 "#;
 
     let file_path = temp_dir.join("index.rhp");

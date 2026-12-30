@@ -25,10 +25,10 @@ fn test_arr_check_static_and_instance() {
         $c_null = Arr::check(null);
 
         // Also test instance calls
-        $inst_list = $list->check();
-        $inst_dict = $dict->check();
-        $inst_set = $set->check();
-        $inst_map = $map->check();
+        $inst_list = $list.check();
+        $inst_dict = $dict.check();
+        $inst_set = $set.check();
+        $inst_map = $map.check();
 
         return [
             $c_arr, $c_list, $c_dict, $c_set, $c_map,
@@ -79,11 +79,11 @@ fn test_arr_length_static_and_unstatic() {
         $len_set = Arr::length($set);
         $len_map = Arr::length($map);
 
-        // Unstatic ->length()
-        $u_list = $list->length();
-        $u_dict = $dict->length();
-        $u_set = $set->length();
-        $u_map = $map->length();
+        // Unstatic.length()
+        $u_list = $list.length();
+        $u_dict = $dict.length();
+        $u_set = $set.length();
+        $u_map = $map.length();
 
         return [
             $len_arr, $len_list, $len_dict, $len_set, $len_map,
@@ -115,47 +115,47 @@ fn test_unstatic_subsets_map_filter_haskey_hasvalue_keys_values() {
     let code = r#"
         // 1. List
         $list = Arr::list([10, 20, 30]);
-        $l_mapped = $list->map(fn($n) => $n * 2);
-        $l_filtered = $list->filter(fn($n) => $n > 15);
-        $l_hasKey0 = $list->hasKey(0);
-        $l_hasKey5 = $list->hasKey(5);
-        $l_hasVal20 = $list->hasValue(20);
-        $l_hasVal99 = $list->hasValue(99);
-        $l_keys = $list->keys();
-        $l_vals = $list->values();
+        $l_mapped = $list.map(fn($n) => $n * 2);
+        $l_filtered = $list.filter(fn($n) => $n > 15);
+        $l_hasKey0 = $list.hasKey(0);
+        $l_hasKey5 = $list.hasKey(5);
+        $l_hasVal20 = $list.hasValue(20);
+        $l_hasVal99 = $list.hasValue(99);
+        $l_keys = $list.keys();
+        $l_vals = $list.values();
 
         // 2. Dict
         $dict = Arr::dict(['x' => 10, 'y' => 20, 'z' => 30]);
-        $d_mapped = $dict->map(fn($v) => $v * 3);
-        $d_filtered = $dict->filter(fn($v) => $v > 10);
-        $d_hasKeyX = $dict->hasKey('x');
-        $d_hasKeyW = $dict->hasKey('w');
-        $d_hasVal20 = $dict->hasValue(20);
-        $d_hasVal99 = $dict->hasValue(99);
-        $d_keys = $dict->keys();
-        $d_vals = $dict->values();
+        $d_mapped = $dict.map(fn($v) => $v * 3);
+        $d_filtered = $dict.filter(fn($v) => $v > 10);
+        $d_hasKeyX = $dict.hasKey('x');
+        $d_hasKeyW = $dict.hasKey('w');
+        $d_hasVal20 = $dict.hasValue(20);
+        $d_hasVal99 = $dict.hasValue(99);
+        $d_keys = $dict.keys();
+        $d_vals = $dict.values();
 
         // 3. Set
         $set = Arr::set(['apple', 'banana', 'cherry']);
-        $s_mapped = $set->map(fn($s) => Str::upperCase($s));
-        $s_filtered = $set->filter(fn($s) => $s != 'banana');
-        $s_hasKeyApple = $set->hasKey('apple');
-        $s_hasKeyOrange = $set->hasKey('orange');
-        $s_hasValCherry = $set->hasValue('cherry');
-        $s_hasValGrape = $set->hasValue('grape');
-        $s_keys = $set->keys();
-        $s_vals = $set->values();
+        $s_mapped = $set.map(fn($s) => Str::upperCase($s));
+        $s_filtered = $set.filter(fn($s) => $s != 'banana');
+        $s_hasKeyApple = $set.hasKey('apple');
+        $s_hasKeyOrange = $set.hasKey('orange');
+        $s_hasValCherry = $set.hasValue('cherry');
+        $s_hasValGrape = $set.hasValue('grape');
+        $s_keys = $set.keys();
+        $s_vals = $set.values();
 
         // 4. HashMap
         $map = Arr::hashMap(['name' => 'RHP', 'version' => '2']);
-        $m_mapped = $map->map(fn($v) => $v + '_ok');
-        $m_filtered = $map->filter(fn($v) => $v == '2');
-        $m_hasKeyName = $map->hasKey('name');
-        $m_hasKeyMissing = $map->hasKey('missing');
-        $m_hasVal2 = $map->hasValue('2');
-        $m_hasVal99 = $map->hasValue('99');
-        $m_keys = $map->keys();
-        $m_vals = $map->values();
+        $m_mapped = $map.map(fn($v) => $v + '_ok');
+        $m_filtered = $map.filter(fn($v) => $v == '2');
+        $m_hasKeyName = $map.hasKey('name');
+        $m_hasKeyMissing = $map.hasKey('missing');
+        $m_hasVal2 = $map.hasValue('2');
+        $m_hasVal99 = $map.hasValue('99');
+        $m_keys = $map.keys();
+        $m_vals = $map.values();
 
         return [
             $l_mapped, $l_filtered, $l_hasKey0, $l_hasKey5, $l_hasVal20, $l_hasVal99, $l_keys, $l_vals,
@@ -218,7 +218,7 @@ fn test_str_check_and_helpers_static_and_unstatic() {
         $c_arr = Str::check([1, 2]);
         $c_int = Str::check(100);
         $c_null = Str::check(null);
-        $u_check = $s1->check();
+        $u_check = $s1.check();
 
         // Str trim, ltrim, rtrim static
         $t_trim = Str::trim($s1);
@@ -234,12 +234,12 @@ fn test_str_check_and_helpers_static_and_unstatic() {
         $t_rep2 = Str::replace($s1, "World", "Universe");
 
         // Unstatic on string instance
-        $u_trim = $s1->trim();
-        $u_ltrim = $s1->ltrim();
-        $u_rtrim = $s1->rtrim();
-        $u_lower = string("RHP")->lowerCase();
-        $u_upper = string("rhp")->upperCase();
-        $u_replace = $s1->trim()->replace("World", "Galaxy");
+        $u_trim = $s1.trim();
+        $u_ltrim = $s1.ltrim();
+        $u_rtrim = $s1.rtrim();
+        $u_lower = string("RHP").lowerCase();
+        $u_upper = string("rhp").upperCase();
+        $u_replace = $s1.trim().replace("World", "Galaxy");
 
         return [
             $c_str, $c_arr, $c_int, $c_null, $u_check,
@@ -310,14 +310,14 @@ fn test_arr_check_subtypes() {
         $a_is_list = Arr::check($a, 'list');
 
         // Unstatic check with subtype
-        $u_l_list = $l->check('list');
-        $u_l_dict = $l->check('dict');
-        $u_d_dict = $d->check('dict');
-        $u_d_map = $d->check('map');
-        $u_s_set = $s->check('set');
-        $u_s_dict = $s->check('dict');
-        $u_m_map = $m->check('hashMap');
-        $u_m_set = $m->check('set');
+        $u_l_list = $l.check('list');
+        $u_l_dict = $l.check('dict');
+        $u_d_dict = $d.check('dict');
+        $u_d_map = $d.check('map');
+        $u_s_set = $s.check('set');
+        $u_s_dict = $s.check('dict');
+        $u_m_map = $m.check('hashMap');
+        $u_m_set = $m.check('set');
 
         return [
             $l_is_list, $l_is_dict,
@@ -377,7 +377,7 @@ fn test_str_check_encodings() {
         $sjis_as_u8 = Str::check($sjis_str, 'utf-8');
 
         // Unstatic string calls
-        $u_u8_as_u8 = $utf8_str->check('utf-8');
+        $u_u8_as_u8 = $utf8_str.check('utf-8');
         $u_sjis_as_jshift = Str::check($sjis_str, 'jshift');
         $u_sjis_as_u8 = Str::check($sjis_str, 'utf-8');
 
@@ -412,25 +412,25 @@ fn test_string_non_static_helpers_and_regex_class() {
         $text = "The quick brown fox jumps over the lazy dog";
 
         // 1. ->contains(substring)
-        $inc_fox = $text->contains("fox");
-        $inc_cat = $text->contains("cat");
+        $inc_fox = $text.contains("fox");
+        $inc_cat = $text.contains("cat");
 
         // 2. ->startsWith(substring)
-        $sw_the = $text->startsWith("The");
-        $sw_quick = $text->startsWith("quick");
+        $sw_the = $text.startsWith("The");
+        $sw_quick = $text.startsWith("quick");
 
         // 3. ->endsWith(substring)
-        $ew_dog = $text->endsWith("dog");
-        $ew_cat = $text->endsWith("cat");
+        $ew_dog = $text.endsWith("dog");
+        $ew_cat = $text.endsWith("cat");
 
         // 4. ->indexOf(substring)
-        $idx_quick = $text->indexOf("quick"); // pos 4
-        $idx_fox = $text->indexOf("fox");     // pos 16
-        $idx_none = $text->indexOf("unicorn"); // null
+        $idx_quick = $text.indexOf("quick"); // pos 4
+        $idx_fox = $text.indexOf("fox");     // pos 16
+        $idx_none = $text.indexOf("unicorn"); // null
 
         // Multi-byte character find test
         $utf8_text = "Hello 🌍 World!";
-        $idx_world = $utf8_text->indexOf("World"); // char position 8
+        $idx_world = $utf8_text.indexOf("World"); // char position 8
 
         // Static Str::indexOf
         $s_find_fox = Str::indexOf($text, "fox"); // pos 16
@@ -442,11 +442,11 @@ fn test_string_non_static_helpers_and_regex_class() {
         $sp_offset = strpos($text, "the", 20); // pos 31
 
         // 5. ->testRegex(regex)
-        $rx_match1 = $text->testRegex("/^The quick/i");
-        $rx_match2 = $text->testRegex("/^fox/");
-        $rx_match3 = $text->testRegex('/\\blazy\\b/');
-        $rx_match4 = string("user@example.com")->testRegex('/^[\\w\\.\\-]+@[\\w\\-]+\\.[a-zA-Z]{2,}$/');
-        $rx_match5 = string("invalid-email")->testRegex('/^[\\w\\.\\-]+@[\\w\\-]+\\.[a-zA-Z]{2,}$/');
+        $rx_match1 = $text.testRegex("/^The quick/i");
+        $rx_match2 = $text.testRegex("/^fox/");
+        $rx_match3 = $text.testRegex('/\\blazy\\b/');
+        $rx_match4 = string("user@example.com").testRegex('/^[\\w\\.\\-]+@[\\w\\-]+\\.[a-zA-Z]{2,}$/');
+        $rx_match5 = string("invalid-email").testRegex('/^[\\w\\.\\-]+@[\\w\\-]+\\.[a-zA-Z]{2,}$/');
 
         // 6. Regex::isValid($pattern)
         $v1 = Regex::isValid('/^[0-9]+$/');
@@ -533,12 +533,12 @@ fn test_float_round_floor_ceil_ciel_helpers() {
         $neg = -3.2;
 
         // 1. Fluent unstatic calls on float
-        $r1 = $pi->round(2);
-        $r2 = $num1->round();
-        $f1 = $num1->floor();
-        $f2 = $neg->floor();
-        $c1 = $num2->ceil();
-        $c2 = $num2->ciel(); // user-specified alias
+        $r1 = $pi.round(2);
+        $r2 = $num1.round();
+        $f1 = $num1.floor();
+        $f2 = $neg.floor();
+        $c1 = $num2.ceil();
+        $c2 = $num2.ciel(); // user-specified alias
 
         // 2. Static Float facade calls
         $sf_round = Float::round($pi, 2);
@@ -553,10 +553,10 @@ fn test_float_round_floor_ceil_ciel_helpers() {
         $g_ciel = ciel(3.1);
 
         // 4. The same helpers on a float() constructor
-        $w_round = $pi->round(2);
-        $w_floor = float(3.9)->floor();
-        $w_ceil = float(3.1)->ceil();
-        $w_ciel = float(3.1)->ciel();
+        $w_round = $pi.round(2);
+        $w_floor = float(3.9).floor();
+        $w_ceil = float(3.1).ceil();
+        $w_ciel = float(3.1).ciel();
 
         return [
             $r1, $r2, $f1, $f2, $c1, $c2,
@@ -629,20 +629,20 @@ fn test_str_digit_alpha_alnum_helpers() {
         $an8 = Str::alnum([1, 2]);
 
         // 4. Instance fluent methods
-        $u_d1 = string("98765")->digit();
-        $u_d2 = string("987a")->digit();
-        $u_a1 = string("QuickBrownFox")->alpha();
-        $u_a2 = string("Quick 123")->alpha();
-        $u_an1 = string("AlphaNum99")->alnum();
-        $u_an2 = string("Not_Alnum!")->alnum();
+        $u_d1 = string("98765").digit();
+        $u_d2 = string("987a").digit();
+        $u_a1 = string("QuickBrownFox").alpha();
+        $u_a2 = string("Quick 123").alpha();
+        $u_an1 = string("AlphaNum99").alnum();
+        $u_an2 = string("Not_Alnum!").alnum();
 
         // 5. Aliases
         $alias_d = Str::isDigit("123");
         $alias_a = Str::isAlpha("abc");
         $alias_an = Str::isAlnum("abc123");
-        $u_alias_d = string("123")->isDigit();
-        $u_alias_a = string("abc")->isAlpha();
-        $u_alias_an = string("abc123")->isAlnum();
+        $u_alias_d = string("123").isDigit();
+        $u_alias_a = string("abc").isAlpha();
+        $u_alias_an = string("abc123").isAlnum();
 
         // 6. Legacy PHP fun mappings
         $legacy_d = ctype_digit("999");
@@ -751,11 +751,11 @@ fn test_str_binary_and_case_comparison_helpers() {
         $nci4 = Str::strncasecmp("ABC\0ONE", "abc\0two", 5);
 
         // 5. Fluent instance method calls
-        $u_c1 = string("hello")->strcmp("hello");
-        $u_c2 = string("hello")->strcmp("HELLO");
-        $u_ci1 = string("hello")->strcasecmp("HELLO");
-        $u_nc1 = string("prefix_A")->strncmp("prefix_B", 6);
-        $u_nci1 = string("PREFIX_A")->strncasecmp("prefix_B", 6);
+        $u_c1 = string("hello").strcmp("hello");
+        $u_c2 = string("hello").strcmp("HELLO");
+        $u_ci1 = string("hello").strcasecmp("HELLO");
+        $u_nc1 = string("prefix_A").strncmp("prefix_B", 6);
+        $u_nci1 = string("PREFIX_A").strncasecmp("prefix_B", 6);
 
         // 6. Aliases
         $alias_cmp = Str::cmp("abc", "abc");
@@ -915,11 +915,11 @@ fn test_str_casing_helpers_lowercase_uppercase_camelcase_pascalcase_snakecase() 
         $s_snake = Str::snakeCase("helloWorldPhp");
 
         // 2. Fluent instance method calls
-        $u_lower = string("HELLO WORLD")->lowerCase();
-        $u_upper = string("hello world")->upperCase();
-        $u_camel = $text->camelCase();
-        $u_pascal = $text->pascalCase();
-        $u_snake = string("HelloWorldPhp")->snakeCase();
+        $u_lower = string("HELLO WORLD").lowerCase();
+        $u_upper = string("hello world").upperCase();
+        $u_camel = $text.camelCase();
+        $u_pascal = $text.pascalCase();
+        $u_snake = string("HelloWorldPhp").snakeCase();
 
         // 3. Standalone global fun calls
         $g_lower = lowerCase("HELLO WORLD");
@@ -978,18 +978,18 @@ fn test_from_syntax_arrow_operator_chaining() {
 
     let code = r#"
         // Arr::from returning native types, allowing arrow operator methods
-        $joined_list = Arr::from([1, 2, 3])->join();
-        $joined_custom = Arr::from(['x', 'y', 'z'])->join('-');
-        $joined_dict = Arr::from(['a' => 10, 'b' => 20])->join(',');
+        $joined_list = Arr::from([1, 2, 3]).join();
+        $joined_custom = Arr::from(['x', 'y', 'z']).join('-');
+        $joined_dict = Arr::from(['a' => 10, 'b' => 20]).join(',');
 
         // Str::from returning native string, allowing arrow operator methods
         $str = Str::from('str');
-        $str_split = $str->split();
-        $str_direct_split = Str::from('str')->split();
-        $str_split_delim = Str::from('a,b,c')->split(',');
+        $str_split = $str.split();
+        $str_direct_split = Str::from('str').split();
+        $str_split_delim = Str::from('a,b,c').split(',');
         $str_from_int = Str::from(123);
         $str_from_float = Str::from(45.67);
-        $cast_split = string(123)->split();
+        $cast_split = string(123).split();
 
         return [
             $joined_list,
@@ -1046,14 +1046,14 @@ fn test_explode_and_implode_sugar_syntax() {
         $str = "hello,world,rhp";
         $arr = ["apple", "banana", "cherry"];
 
-        // explode is sugar syntax for list $arr = $str->split()
-        $parts_arrow = $str->split(',');
-        $parts_explode_method = $str->explode(',');
+        // explode is sugar syntax for list $arr = $str.split()
+        $parts_arrow = $str.split(',');
+        $parts_explode_method = $str.explode(',');
         $parts_explode_fn = explode(',', $str);
 
-        // implode is sugar syntax for string $str = $arr->join()
-        $joined_arrow = $arr->join(',');
-        $joined_implode_method = $arr->implode(',');
+        // implode is sugar syntax for string $str = $arr.join()
+        $joined_arrow = $arr.join(',');
+        $joined_implode_method = $arr.implode(',');
         $joined_implode_fn = implode(',', $arr);
 
         return [

@@ -224,10 +224,10 @@ fn test_file_rmdir_and_path_glob_workflow() {
 #[test]
 fn test_usleep_and_sleep() {
     let code = r#"
-        $start = Time::now()->getTimestampMs();
+        $start = Time::now().getTimestampMs();
         usleep(5000); // 5ms
         Sys::usleep(5000); // 5ms
-        $diff = Time::now()->getTimestampMs() - $start;
+        $diff = Time::now().getTimestampMs() - $start;
 
         return [
             $diff >= 8

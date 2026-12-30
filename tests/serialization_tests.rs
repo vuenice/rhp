@@ -45,15 +45,15 @@ fn serialize_constructor_envelope_and_roundtrip() {
                 private $amount: float
             ) {}
 
-            public fun total(): float {
-                return $this->amount;
+            public fun total() -> float {
+                return $this.amount;
             }
         }
 
         $order = new Order(42, 99.5);
         $payload = serialize($order);
         $again = unserialize($payload);
-        return [$payload, $again->id, $again->total()];
+        return [$payload, $again.id, $again.total()];
     "#;
     let value = run_source(source).expect("object roundtrip");
     assert_eq!(
@@ -80,7 +80,7 @@ fn missing_keys_use_defaults_and_unknown_keys_are_ignored() {
         $old = '{"__class":"Job","__data":{"name":"ssl","retry":false,"extra":1}}';
         $job = unserialize($old);
         $newer = unserialize('{"__class":"Job","__data":{"name":"ssl","priority":"high","extra":9}}');
-        return [$job->name, $job->retry, $job->priority, $newer->retry, $newer->priority];
+        return [$job.name, $job.retry, $job.priority, $newer.retry, $newer.priority];
     "#;
     let value = run_source(source).expect("schema evolution");
     assert_eq!(
@@ -108,7 +108,7 @@ fn casts_scalars_to_constructor_types() {
 
         $raw = '{"__class":"Sample","__data":{"n":"12","label":7,"ok":1}}';
         $sample = unserialize($raw);
-        return [$sample->n, $sample->label, $sample->ok];
+        return [$sample.n, $sample.label, $sample.ok];
     "#;
     let value = run_source(source).expect("scalar cast");
     assert_eq!(
@@ -144,7 +144,7 @@ fn date_tag_roundtrip() {
         $job = new Reminder(Time::parse("2026-11-22T08:56:00Z"));
         $payload = serialize($job);
         $again = unserialize($payload);
-        return [$payload, $again->at->timestamp];
+        return [$payload, $again.at.timestamp];
     "#;
     let value = run_source(source).expect("date roundtrip");
     match value {
@@ -167,11 +167,11 @@ fn model_serialize_hook_and_find_or_fail() {
         class Site {
             public fun __construct(public $id: int, public $name: string) {}
 
-            public fun __serialize(): mixed {
-                return ["_m" => "Site", "id" => $this->id, "connection" => "mysql"];
+            public fun __serialize() -> mixed {
+                return ["_m" => "Site", "id" => $this.id, "connection" => "mysql"];
             }
 
-            public static fun findOrFail($id: int): Site {
+            public static fun findOrFail($id: int) -> Site {
                 return new Site($id, "db");
             }
         }
@@ -186,7 +186,7 @@ fn model_serialize_hook_and_find_or_fail() {
         $job = new CheckSslStatus(new Site(1042, "live"), false);
         $payload = serialize($job);
         $again = unserialize($payload);
-        return [$payload, $again->site->id, $again->site->name, $again->isRetry];
+        return [$payload, $again.site.id, $again.site.name, $again.isRetry];
     "#;
     let value = run_source(source).expect("model hook");
     assert_eq!(
@@ -208,12 +208,12 @@ fn model_unserialize_hook_when_find_or_fail_is_absent() {
         class Note {
             public $id: int = 0;
 
-            public fun __serialize(): mixed {
+            public fun __serialize() -> mixed {
                 return ["_m" => "Note", "id" => 7];
             }
 
-            public fun __unserialize($data: dict): void {
-                $this->id = $data["id"];
+            public fun __unserialize($data: dict) -> void {
+                $this.id = $data["id"];
             }
         }
 
@@ -222,7 +222,7 @@ fn model_unserialize_hook_when_find_or_fail_is_absent() {
         }
 
         $wrap = unserialize(serialize(new Wrap(new Note())));
-        return $wrap->note->id;
+        return $wrap.note.id;
     "#;
     let value = run_source(source).expect("unserialize hook");
     assert_eq!(value, PhpValue::Int(7));
@@ -233,13 +233,13 @@ fn model_collection_calls_where_in_get() {
     let source = r#"
         class IdQuery {
             public fun __construct(public $ids: list) {}
-            public fun get(): list {
-                return $this->ids;
+            public fun get() -> list {
+                return $this.ids;
             }
         }
 
         class Site {
-            public static fun whereIn($column: string, $ids: list): IdQuery {
+            public static fun whereIn($column: string, $ids: list) -> IdQuery {
                 return new IdQuery($ids);
             }
         }
@@ -249,7 +249,7 @@ fn model_collection_calls_where_in_get() {
         }
 
         $bag = unserialize('{"__class":"Bag","__data":{"sites":{"_m_coll":"Site","ids":[1,2]}}}');
-        return $bag->sites;
+        return $bag.sites;
     "#;
     let value = run_source(source).expect("model collection");
     assert_eq!(
@@ -274,7 +274,7 @@ fn injected_service_is_omitted_and_optional_service_stays_default() {
 
         $payload = serialize(new Job("ssl", new Logger("disk")));
         $again = unserialize($payload);
-        return [$payload, $again->label];
+        return [$payload, $again.label];
     "#;
     let value = run_source(source).expect("service omitted");
     assert_eq!(
@@ -301,7 +301,7 @@ fn nested_objects_lists_and_namespace() {
 
         $line = new Line(new Point(1, 2), [new Point(3, 4)]);
         $again = unserialize(serialize($line));
-        return [$again->start->x, $again->start->y, $again->points[0]->y];
+        return [$again.start.x, $again.start.y, $again.points[0].y];
     "#;
     let value = run_source(source).expect("nested objects");
     assert_eq!(
@@ -331,7 +331,7 @@ fn closure_resource_cycle_and_bad_payload_are_rejected() {
         class Box {
             public fun __construct(public $fn: mixed) {}
         }
-        return serialize(new Box(fn(): int => 1));
+        return serialize(new Box(fn() -> int => 1));
         "#,
     )
     .expect_err("closure");
@@ -343,7 +343,7 @@ fn closure_resource_cycle_and_bad_payload_are_rejected() {
             public $next: mixed = null;
         }
         $a = new Node();
-        $a->next = $a;
+        $a.next = $a;
         return serialize($a);
         "#,
     )
@@ -381,7 +381,7 @@ fn enum_roundtrip() {
         }
 
         $ticket = unserialize(serialize(new Ticket(OrderStatus::Paid)));
-        return [$ticket->status->name, $ticket->status->value];
+        return [$ticket.status.name, $ticket.status.value];
     "#;
     let value = run_source(source).expect("enum roundtrip");
     assert_eq!(

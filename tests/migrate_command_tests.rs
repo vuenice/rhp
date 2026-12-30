@@ -98,7 +98,16 @@ fn test_migrate_server_vars_used() {
         "$host = $_SERVER['HTTP_HOST'];\n",
         "echo $method . ' ' . $ip . ' ' . $host;\n"
     );
-    let res = migrate_source(input, "test.php");
+    let sc_res = migrate_source_with_options(
+        input,
+        "test.php",
+        MigrateOptions {
+            syntax_change: true,
+            ..Default::default()
+        },
+    );
+    assert_eq!(sc_res.dot_concat_count, 4);
+    let res = migrate_source(&sc_res.migrated_content, "test.php");
     assert!(res.modified);
     assert_eq!(
         res.added_lines,
@@ -112,7 +121,6 @@ fn test_migrate_server_vars_used() {
     assert!(res.migrated_content.contains("$_SERVER['REMOTE_ADDR'] = Request::ip();"));
     assert!(res.migrated_content.contains("$_SERVER['HTTP_HOST'] = Request::host();"));
     assert!(res.migrated_content.contains("print($method + ' ' + $ip + ' ' + $host);\n"));
-    assert_eq!(res.dot_concat_count, 4);
 }
 
 #[test]
@@ -354,6 +362,15 @@ fn test_cli_migrate_execution() {
     );
     fs::write(&file_path, content).unwrap();
 
+    // 0. Run one-time `rhp migrate --syntax-change` first
+    let sc_output = Command::new(env!("CARGO_BIN_EXE_rhp"))
+        .arg("migrate")
+        .arg(&temp_dir)
+        .arg("--syntax-change")
+        .output()
+        .expect("failed to run rhp migrate --syntax-change");
+    assert!(sc_output.status.success(), "stderr: {}", String::from_utf8_lossy(&sc_output.stderr));
+
     // 1. Dry run / check mode with `rhp migrate --check`
     let check_output = Command::new(env!("CARGO_BIN_EXE_rhp"))
         .arg("migrate")
@@ -368,8 +385,8 @@ fn test_cli_migrate_execution() {
     assert!(check_stdout.contains("$_GET = Request::query();"));
     assert!(check_stdout.contains("1 $_GET[...] access(es) replaced with Request::query(...)"));
 
-    // Verify file on disk was not modified yet
-    assert_eq!(fs::read_to_string(&file_path).unwrap(), content);
+    // Verify file on disk still has `<?php` (was not migrated by --check)
+    assert!(fs::read_to_string(&file_path).unwrap().contains("<?php"));
 
     // 2. Perform actual migration with `rhp migrate`
     let migrate_output = Command::new(env!("CARGO_BIN_EXE_rhp"))
@@ -412,7 +429,7 @@ fn test_migrate_dot_concatenation_basic() {
         "$tight = $a.$b;\n",
         "$mixed = $a. $b . $c;\n"
     );
-    let res = migrate_source(input, "test.php");
+    let res = migrate_source_with_options(input, "test.php", MigrateOptions { syntax_change: true, ..Default::default() });
     assert!(res.modified);
     assert_eq!(res.dot_concat_count, 6);
     assert!(res.migrated_content.contains("$str = 'hello ' + 'world';"));
@@ -430,7 +447,7 @@ fn test_migrate_dot_assign_operator() {
         "$str .= $extra;\n",
         "$tight.=$b;\n"
     );
-    let res = migrate_source(input, "test.php");
+    let res = migrate_source_with_options(input, "test.php", MigrateOptions { syntax_change: true, ..Default::default() });
     assert!(res.modified);
     assert_eq!(res.dot_concat_count, 3);
     assert!(res.migrated_content.contains("$str += ' more';"));
@@ -448,7 +465,7 @@ fn test_migrate_preserves_floats() {
         "$rate = 10.5;\n",
         "$concat_float = 'pi: ' . 3.14;\n"
     );
-    let res = migrate_source(input, "test.php");
+    let res = migrate_source_with_options(input, "test.php", MigrateOptions { syntax_change: true, ..Default::default() });
     assert!(res.modified);
     // Only the dot in 'pi: ' . 3.14 should be replaced; the float literals must not be touched
     assert_eq!(res.dot_concat_count, 1);
@@ -469,9 +486,10 @@ fn test_migrate_preserves_ellipsis_and_range() {
         "$range = 1..10;\n",
         "$str = 'arg: ' . $args[0];\n"
     );
-    let res = migrate_source(input, "test.php");
-    assert!(res.modified);
-    assert_eq!(res.dot_concat_count, 1);
+    let sc_res = migrate_source_with_options(input, "test.php", MigrateOptions { syntax_change: true, ..Default::default() });
+    assert!(sc_res.modified);
+    assert_eq!(sc_res.dot_concat_count, 1);
+    let res = migrate_source(&sc_res.migrated_content, "test.php");
     assert!(res.migrated_content.contains("fun variadic(...$args)"));
     assert!(res.migrated_content.contains("return [...$args];"));
     assert!(res.migrated_content.contains("$range = 1..10;"));
@@ -490,7 +508,7 @@ fn test_migrate_preserves_dots_in_strings_and_comments() {
         "$sql = \"SELECT users.id, users.name FROM users\";\n",
         "$res = $file . ' from ' . $host;\n"
     );
-    let res = migrate_source(input, "test.php");
+    let res = migrate_source_with_options(input, "test.php", MigrateOptions { syntax_change: true, ..Default::default() });
     assert!(res.modified);
     assert_eq!(res.dot_concat_count, 2);
     assert!(res.migrated_content.contains("// A comment with a dot. And more dots..."));
@@ -510,10 +528,11 @@ fn test_migrate_multiline_dot_concatenation() {
         "    . \"WHERE active = 1 \"\n",
         "    . \"ORDER BY id DESC\";\n"
     );
-    let res = migrate_source(input, "test.php");
-    assert!(res.modified);
+    let sc_res = migrate_source_with_options(input, "test.php", MigrateOptions { syntax_change: true, ..Default::default() });
+    assert!(sc_res.modified);
+    assert_eq!(sc_res.dot_concat_count, 2);
+    let res = migrate_source(&sc_res.migrated_content, "test.php");
     assert!(res.php_tag_removed);
-    assert_eq!(res.dot_concat_count, 2);
     let expected = concat!(
         "$query = \"SELECT * FROM users \"\n",
         "    + \"WHERE active = 1 \"\n",
@@ -667,9 +686,9 @@ fn test_migrate_curl_basic_get_option_a() {
     assert!(res.migrated_content.contains("// curl_setopt($ch, CURLOPT_URL, \"https://api.example.com/items\");"));
     assert!(res.migrated_content.contains("// $res = curl_exec($ch);"));
     assert!(res.migrated_content.contains("// curl_close($ch);"));
-    // Option A generates $response and $res = $response->body()
+    // Option A generates $response and $res = $response.body()
     assert!(res.migrated_content.contains("$response = Http::get(\"https://api.example.com/items\");"));
-    assert!(res.migrated_content.contains("$res = $response->body();"));
+    assert!(res.migrated_content.contains("$res = $response.body();"));
     assert!(res.migrated_content.contains("print($res);"));
 }
 
@@ -691,8 +710,8 @@ fn test_migrate_curl_option_b_json_decode() {
     assert!(res.migrated_content.contains("// $ch = curl_init();"));
     assert!(res.migrated_content.contains("// $res = curl_exec($ch);"));
     assert!(res.migrated_content.contains("// $data = Json::decode($res);"));
-    // Option B rewrites directly to ->json()
-    assert!(res.migrated_content.contains("$data = Http::timeout(10)->get(\"https://api.example.com/users\")->json();"));
+    // Option B rewrites directly to .json()
+    assert!(res.migrated_content.contains("$data = Http::timeout(10).get(\"https://api.example.com/users\").json();"));
 }
 
 #[test]
@@ -710,7 +729,7 @@ fn test_migrate_curl_unassigned_future_async() {
     // Commented old code
     assert!(res.migrated_content.contains("// $ch = curl_init(\"https://api.example.com/webhook\");"));
     assert!(res.migrated_content.contains("// curl_exec($ch);"));
-    // Output not saved to variable -> wraps in Future::async(...)
+    // Output not saved to variable . wraps in Future::async(...)
     assert!(res.migrated_content.contains("Future::async(fn() => Http::post(\"https://api.example.com/webhook\", \"event=ping\"));"));
 }
 
@@ -767,8 +786,8 @@ fn test_migrate_curl_with_status_code() {
     assert!(res.modified);
     assert_eq!(res.curl_migrated_count, 1);
     assert!(res.migrated_content.contains("$response = Http::get(\"https://api.example.com/health\");"));
-    assert!(res.migrated_content.contains("$raw = $response->body();"));
-    assert!(res.migrated_content.contains("$status = $response->status();"));
+    assert!(res.migrated_content.contains("$raw = $response.body();"));
+    assert!(res.migrated_content.contains("$status = $response.status();"));
 }
 
 #[test]
@@ -786,8 +805,8 @@ fn test_migrate_curl_setopt_array() {
     let res = migrate_source(input, "data.php");
     assert!(res.modified);
     assert_eq!(res.curl_migrated_count, 1);
-    assert!(res.migrated_content.contains("$response = Http::timeout(20)->get(\"https://api.example.com/data\");"));
-    assert!(res.migrated_content.contains("$res = $response->body();"));
+    assert!(res.migrated_content.contains("$response = Http::timeout(20).get(\"https://api.example.com/data\");"));
+    assert!(res.migrated_content.contains("$res = $response.body();"));
 }
 
 #[test]
@@ -920,10 +939,11 @@ fn test_migrate_heredoc_dot_concatenation_preserved_inside() {
         "SQL;\n",
         "$extra = \"hello\" . \"world\";\n"
     );
-    let res = migrate_source(input, "query_dots.php");
-    assert!(res.modified);
+    let sc_res = migrate_source_with_options(input, "query_dots.php", MigrateOptions { syntax_change: true, ..Default::default() });
+    assert!(sc_res.modified);
+    assert_eq!(sc_res.dot_concat_count, 1);
+    let res = migrate_source(&sc_res.migrated_content, "query_dots.php");
     assert_eq!(res.heredoc_count, 1);
-    assert_eq!(res.dot_concat_count, 1);
     assert!(res.migrated_content.contains("SELECT users.id, profiles.name"));
     assert!(res.migrated_content.contains("\"hello\" + \"world\""));
 }
@@ -1010,7 +1030,7 @@ fn test_migrate_multiple_declares_removal() {
     assert_eq!(res.declare_count, 3);
     let expected = concat!(
         "\n",
-        "fun add($a: int, $b: int): int {\n",
+        "fun add($a: int, $b: int) -> int {\n",
         "    return $a + $b;\n",
         "}\n"
     );
@@ -2256,7 +2276,7 @@ fn test_migrate_binary_strings_updates_function_arguments() {
         "$data = \"\\x89PNG\\r\\n\\x1a\\n\";\n",
         "handleRawPayload($data, \"avatar.png\");\n",
         "$proc = new ImageProcessor();\n",
-        "$proc->process(\"\\xFF\\xD8\\xFF\\xE0\", \"jpeg\");\n"
+        "$proc.process(\"\\xFF\\xD8\\xFF\\xE0\", \"jpeg\");\n"
     );
 
     let res = migrate_source(input, "test.php");
@@ -2369,11 +2389,11 @@ fn test_migrate_named_arguments_class_methods_and_constructors() {
         "    public function __construct(public string $host, public string $port = '3306', public string $user = 'root', public string $database = 'main') {\n",
         "    }\n",
         "    public function query(string $sql, string $timeout = '30', bool $fetchAssoc = true): string {\n",
-        "        return $this->host + ':' + $this->port + '|' + $sql + '|' + $timeout + '|' + ($fetchAssoc ? 'assoc' : 'list');\n",
+        "        return $this.host + ':' + $this.port + '|' + $sql + '|' + $timeout + '|' + ($fetchAssoc ? 'assoc' : 'list');\n",
         "    }\n",
         "}\n",
         "$svc = new Service(database: 'ecommerce', host: 'db.local');\n",
-        "$res = $svc->query(sql: 'SELECT 1', fetchAssoc: false);\n"
+        "$res = $svc.query(sql: 'SELECT 1', fetchAssoc: false);\n"
     );
     let res = migrate_source(input, "test.php");
     assert!(res.modified);
@@ -2384,7 +2404,7 @@ fn test_migrate_named_arguments_class_methods_and_constructors() {
         res.migrated_content
     );
     assert!(
-        res.migrated_content.contains("$res = $svc->query('sql' => 'SELECT 1', 'fetchAssoc' => false);"),
+        res.migrated_content.contains("$res = $svc.query('sql' => 'SELECT 1', 'fetchAssoc' => false);"),
         "Method call should keep named arguments: got:\n{}",
         res.migrated_content
     );
@@ -2540,7 +2560,7 @@ fn test_migrate_fixes_function_parameter_order_and_named_arguments() {
     assert!(res.named_arg_count >= 1);
     assert!(res.param_order_count >= 1);
     assert!(
-        res.migrated_content.contains("fun badSignature($req: int, $opt: int = 10): int"),
+        res.migrated_content.contains("fun badSignature($req: int, $opt: int = 10) -> int"),
         "Function definition parameters must have required before optional: got:\n{}",
         res.migrated_content
     );
@@ -2638,7 +2658,7 @@ fn test_migrate_preserves_prefix_nullable_everywhere_except_ternary_and_strings(
     );
     let res = migrate_source(input, "nullable.php");
     let migrated = &res.migrated_content;
-    assert!(migrated.contains("fun find($id: ?int, &$score: ?int, $user: ?\\App\\User): ?User"));
+    assert!(migrated.contains("fun find($id: ?int, &$score: ?int, $user: ?\\App\\User) -> ?User"));
     assert!(migrated.contains("$flag ? int($id) : 0;"));
     assert!(migrated.contains("posts?user=1"));
     assert!(migrated.contains("public $name: ?string = null;"));
@@ -2742,10 +2762,10 @@ fn test_migrate_removes_explicit_void_return_types() {
     assert!(res.migrated_content.contains("fun ping() {"), "{}", res.migrated_content);
     assert!(res.migrated_content.contains("fun titled() {"), "{}", res.migrated_content);
     assert!(res.migrated_content.contains("fun packed() {"), "{}", res.migrated_content);
-    assert!(res.migrated_content.contains("fun keep(): int"), "{}", res.migrated_content);
+    assert!(res.migrated_content.contains("fun keep() -> int"), "{}", res.migrated_content);
     assert!(res.migrated_content.contains("fn() {}"), "{}", res.migrated_content);
     assert!(res.migrated_content.contains("fn() => 1"), "{}", res.migrated_content);
-    assert!(!res.migrated_content.to_ascii_lowercase().contains(": void"), "{}", res.migrated_content);
+    assert!(!res.migrated_content.to_ascii_lowercase().contains("-> void"), "{}", res.migrated_content);
 }
 
 #[test]
@@ -3225,7 +3245,7 @@ fn test_project_wide_cross_file_signature_and_call_migration() {
     let content_a = fs::read_to_string(temp_dir.join("calc.rhp")).unwrap();
     assert!(!file_a.exists(), "Old calc.php should have been removed");
     // In Stage 1: signature parameter types transformed and order normalized ($price before $discount)
-    assert!(content_a.contains("fun computeTotal($price: int, $discount: int = 0): int"));
+    assert!(content_a.contains("fun computeTotal($price: int, $discount: int = 0) -> int"));
 
     let content_b = fs::read_to_string(temp_dir.join("main.rhp")).unwrap();
     assert!(!file_b.exists(), "Old main.php should have been removed");
@@ -3472,6 +3492,15 @@ fn test_cli_migrate_stream_multi_file_and_dependency_order() {
         ),
     )
     .unwrap();
+
+    // Run rhp migrate --syntax-change first
+    let sc_output = Command::new(env!("CARGO_BIN_EXE_rhp"))
+        .arg("migrate")
+        .arg(&temp_dir)
+        .arg("--syntax-change")
+        .output()
+        .expect("failed to run rhp migrate --syntax-change");
+    assert!(sc_output.status.success(), "stderr: {}", String::from_utf8_lossy(&sc_output.stderr));
 
     // Run rhp migrate --stream
     let output = Command::new(env!("CARGO_BIN_EXE_rhp"))
@@ -4300,7 +4329,7 @@ fn test_migrate_dot_concatenation_with_angle_brackets_in_comments() {
         "        'Application/var/',\n",
         "    ]);\n"
     );
-    let res = migrate_source(input, ".php-cs-fixer.dist.php");
+    let res = migrate_source_with_options(input, ".php-cs-fixer.dist.php", MigrateOptions { syntax_change: true, ..Default::default() });
     assert_eq!(res.dot_concat_count, 2, "content:\n{}", res.migrated_content);
     assert!(
         res.migrated_content.contains("__DIR__ + '/src',"),

@@ -6,19 +6,19 @@ fn test_closure_automatic_this_prop_and_method_access() {
         class Calculator {
             public $base: int = 100;
 
-            public fun getAdder(): callable {
-                return fn($x: int): int {
-                    return $this->base + $this->computeOffset($x);
+            public fun getAdder() -> callable {
+                return fn($x: int) -> int {
+                    return $this.base + $this.computeOffset($x);
                 };
             }
 
-            public fun computeOffset($x: int): int {
+            public fun computeOffset($x: int) -> int {
                 return $x * 2;
             }
         }
 
         $calc = new Calculator();
-        $adder = $calc->getAdder();
+        $adder = $calc.getAdder();
         $result = $adder(25);
     "#;
 
@@ -35,20 +35,20 @@ fn test_closure_callbacks_with_list_map() {
         class ItemFormatter {
             private $prefix: string = "item_";
 
-            public fun formatAll($items: List): List {
-                return $items->map(fn($item: string): string {
-                    return $this->formatSingle($item);
+            public fun formatAll($items: List) -> List {
+                return $items.map(fn($item: string) -> string {
+                    return $this.formatSingle($item);
                 });
             }
 
-            private fun formatSingle($val: string): string {
-                return $this->prefix + $val;
+            private fun formatSingle($val: string) -> string {
+                return $this.prefix + $val;
             }
         }
 
         $formatter = new ItemFormatter();
         $list = Arr::list(["first", "second", "third"]);
-        $formatted = $formatter->formatAll($list);
+        $formatted = $formatter.formatAll($list);
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("List map with closure callback should succeed");
@@ -68,19 +68,19 @@ fn test_closure_mutates_this_property() {
         class Counter {
             public $count: int = 0;
 
-            public fun getIncrementer(): callable {
-                return fn(): int {
-                    $this->count = $this->count + 1;
-                    return $this->count;
+            public fun getIncrementer() -> callable {
+                return fn() -> int {
+                    $this.count = $this.count + 1;
+                    return $this.count;
                 };
             }
         }
 
         $c = new Counter();
-        $inc = $c->getIncrementer();
+        $inc = $c.getIncrementer();
         $r1 = $inc();
         $r2 = $inc();
-        $finalCount = $c->count;
+        $finalCount = $c.count;
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Closure mutating $this property should succeed");
@@ -95,15 +95,15 @@ fn test_closure_with_explicit_use_and_lexical_this() {
         class Multiplier {
             private $multiplier: int = 3;
 
-            public fun makeOperation($bonus: int): callable {
-                return fn($x: int): int {
-                    return ($x * $this->multiplier) + $bonus;
+            public fun makeOperation($bonus: int) -> callable {
+                return fn($x: int) -> int {
+                    return ($x * $this.multiplier) + $bonus;
                 };
             }
         }
 
         $m = new Multiplier();
-        $op = $m->makeOperation(50);
+        $op = $m.makeOperation(50);
         $res = $op(10);
     "#;
 
@@ -120,17 +120,17 @@ fn test_nested_non_static_closures_capture_this_transitively() {
         class Greeter {
             public $greeting: string = "Welcome";
 
-            public fun createPipeline(): callable {
-                return fn($title: string): callable {
-                    return fn($name: string): string {
-                        return $this->greeting + ", " + $title + " " + $name + "!";
+            public fun createPipeline() -> callable {
+                return fn($title: string) -> callable {
+                    return fn($name: string) -> string {
+                        return $this.greeting + ", " + $title + " " + $name + "!";
                     };
                 };
             }
         }
 
         $g = new Greeter();
-        $pipeline = $g->createPipeline();
+        $pipeline = $g.createPipeline();
         $titled = $pipeline("Dr.");
         $message = $titled("Watson");
     "#;
@@ -148,15 +148,15 @@ fn test_arrow_function_enclosing_closure_captures_this() {
         class Dispatcher {
             public $tag: int = 999;
 
-            public fun getGenerator(): callable {
-                return fn() => fn(): int {
-                    return $this->tag;
+            public fun getGenerator() -> callable {
+                return fn() => fn() -> int {
+                    return $this.tag;
                 };
             }
         }
 
         $d = new Dispatcher();
-        $arrow = $d->getGenerator();
+        $arrow = $d.getGenerator();
         $closure = $arrow();
         $val = $closure();
     "#;
@@ -171,15 +171,15 @@ fn test_static_closure_inside_method_does_not_capture_this() {
         class StrictClass {
             public $value: int = 42;
 
-            public fun getStaticFn(): callable {
-                return static fn($x: int): int {
+            public fun getStaticFn() -> callable {
+                return static fn($x: int) -> int {
                     return $x * 10;
                 };
             }
         }
 
         $obj = new StrictClass();
-        $fn = $obj->getStaticFn();
+        $fn = $obj.getStaticFn();
         $res = $fn(7);
     "#;
 
@@ -191,9 +191,9 @@ fn test_static_closure_inside_method_does_not_capture_this() {
 fn test_closure_in_static_method_cannot_access_this() {
     let source = r#"
         class StaticContainer {
-            public static fun factory(): callable {
-                return fn(): int {
-                    return $this->foo;
+            public static fun factory() -> callable {
+                return fn() -> int {
+                    return $this.foo;
                 };
             }
         }

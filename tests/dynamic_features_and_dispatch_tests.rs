@@ -6,14 +6,14 @@ fn test_instance_object_hook_call_forwarding() {
         class EloquentModel {
             public $table: string = 'users';
 
-            public fun __call($name: string, $args: array): string {
+            public fun __call($name: string, $args: array) -> string {
                 return "dynamic_call:" + $name + ":" + implode(",", $args);
             }
         }
 
         $user = new EloquentModel();
-        $res1 = $user->scopeActive('admin', 'verified');
-        $res2 = $user->whereStatus(1, 2, 3);
+        $res1 = $user.scopeActive('admin', 'verified');
+        $res2 = $user.whereStatus(1, 2, 3);
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution must succeed");
@@ -72,12 +72,12 @@ fn test_di_container_app_make_and_bind() {
 
         // Test 1: Direct app(Foo::class) resolution
         $instA = app(ServiceA::class);
-        $valA = $instA->val;
+        $valA = $instA.val;
 
-        // Test 2: app()->make(Foo::class) resolution
+        // Test 2: app().make(Foo::class) resolution
         $app = app();
-        $instB = $app->make(ServiceB::class);
-        $valB = $instB->val;
+        $instB = $app.make(ServiceB::class);
+        $valB = $instB.val;
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution must succeed");
@@ -90,17 +90,17 @@ fn test_di_container_app_make_and_bind() {
 fn test_class_hierarchy_analysis_and_devirtualization_detection() {
     let source = r#"
         class BaseEntity {
-            public fun save(): string {
+            public fun save() -> string {
                 return "base_saved";
             }
 
-            public fun customHook(): string {
+            public fun customHook() -> string {
                 return "base_hook";
             }
         }
 
         class SubEntityA extends BaseEntity {
-            public fun customHook(): string {
+            public fun customHook() -> string {
                 return "sub_a_hook";
             }
         }
@@ -129,23 +129,23 @@ fn test_class_hierarchy_analysis_and_devirtualization_detection() {
 fn test_polymorphic_method_dispatch_runtime() {
     let source = r#"
         abstract class Animal {
-            public abstract fun speak(): string;
+            public abstract fun speak() -> string;
         }
 
         class Dog extends Animal {
-            public fun speak(): string {
+            public fun speak() -> string {
                 return "Woof";
             }
         }
 
         class Cat extends Animal {
-            public fun speak(): string {
+            public fun speak() -> string {
                 return "Meow";
             }
         }
 
-        fun makeItSpeak($a: Animal): string {
-            return $a->speak();
+        fun makeItSpeak($a: Animal) -> string {
+            return $a.speak();
         }
 
         $dog = new Dog();
@@ -168,40 +168,40 @@ fn test_dynamic_method_and_property_with_curly_braces() {
             public $status: string = 'initial';
             public $count: int = 10;
 
-            public fun calculate($a: int, $b: int): int {
+            public fun calculate($a: int, $b: int) -> int {
                 return $a * $b;
             }
 
-            public fun getSecret(): string {
+            public fun getSecret() -> string {
                 return "secret_value";
             }
 
-            public fun __call($name: string, $args: array): string {
+            public fun __call($name: string, $args: array) -> string {
                 return "fallback:" + $name + ":" + implode("-", $args);
             }
         }
 
         $svc = new ServiceHandler();
 
-        // 1. Dynamic method call with variable in braces: $obj->{$method}(...)
+        // 1. Dynamic method call with variable in braces: $obj.{$method}(...)
         $method1 = 'calculate';
-        $res1 = $svc->{$method1}(6, 7);
+        $res1 = $svc.{$method1}(6, 7);
 
-        // 2. Dynamic method call with expression inside braces: $obj->{'get' + 'Secret'}()
-        $res2 = $svc->{'get' + 'Secret'}();
+        // 2. Dynamic method call with expression inside braces: $obj.{'get' + 'Secret'}()
+        $res2 = $svc.{'get' + 'Secret'}();
 
         // 3. Dynamic method call forwarding to __call
         $unknown = 'whereUser';
-        $res3 = $svc->{$unknown}('active', 'verified');
+        $res3 = $svc.{$unknown}('active', 'verified');
 
-        // 4. Dynamic property read: $obj->{$prop}
+        // 4. Dynamic property read: $obj.{$prop}
         $prop_name = 'status';
-        $prop_val = $svc->{$prop_name};
+        $prop_val = $svc.{$prop_name};
 
-        // 5. Dynamic property write: $obj->{$prop} = 42
+        // 5. Dynamic property write: $obj.{$prop} = 42
         $count_prop = 'count';
-        $svc->{$count_prop} = 42;
-        $new_count = $svc->count;
+        $svc.{$count_prop} = 42;
+        $new_count = $svc.count;
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution must succeed");
@@ -227,13 +227,13 @@ fn test_final_method_non_overriding_and_devirtualization() {
     // 1. Attempting to override a final method must fail compilation
     let invalid_override_source = r#"
         class ParentClass {
-            final public fun saveRecord(): string {
+            final public fun saveRecord() -> string {
                 return "saved";
             }
         }
 
         class ChildClass extends ParentClass {
-            public fun saveRecord(): string {
+            public fun saveRecord() -> string {
                 return "hacked";
             }
         }
@@ -248,34 +248,34 @@ fn test_final_method_non_overriding_and_devirtualization() {
     // 2. Final methods and methods in final classes are safely devirtualized and callable directly
     let valid_final_source = r#"
         class Model {
-            final public fun save(): string {
+            final public fun save() -> string {
                 return "model_saved";
             }
 
-            final public fun update($status: string): string {
+            final public fun update($status: string) -> string {
                 return "updated_to_" + $status;
             }
         }
 
         class UserModel extends Model {
-            public fun profile(): string {
+            public fun profile() -> string {
                 // Call final method on $this
-                return $this->save();
+                return $this.save();
             }
         }
 
         final class FinalService {
-            public fun execute(): int {
+            public fun execute() -> int {
                 return 12345;
             }
         }
 
         $user = new UserModel();
-        $saved = $user->profile();
-        $updated = $user->update("active");
+        $saved = $user.profile();
+        $updated = $user.update("active");
 
         $fin = new FinalService();
-        $val = $fin->execute();
+        $val = $fin.execute();
     "#;
 
     let (vm, _module) = run_source_with_vm(valid_final_source).expect("Execution must succeed");

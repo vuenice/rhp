@@ -179,7 +179,7 @@ fn test_autoloader_generation_and_execution() {
 namespace Acme\Greeting;
 
 class Greeter {
-    public static fun sayHello(): string {
+    public static fun sayHello() -> string {
         return "Hello from Acme Greeting!";
     }
 }
@@ -249,7 +249,7 @@ fn test_end_to_end_add_install_update_remove_workflow() {
 namespace Calc\Operations;
 
 class Calculator {
-    public static fun multiply($a: int, $b: int): int {
+    public static fun multiply($a: int, $b: int) -> int {
         return $a * $b;
     }
 }
@@ -265,7 +265,7 @@ class Calculator {
 namespace Local\Formatter;
 
 class Format {
-    public static fun wrap($s: string): string {
+    public static fun wrap($s: string) -> string {
         return "[" + $s + "]";
     }
 }
@@ -316,10 +316,10 @@ class Format {
 namespace Calc\Operations;
 
 class Calculator {
-    public static fun multiply($a: int, $b: int): int {
+    public static fun multiply($a: int, $b: int) -> int {
         return $a * $b;
     }
-    public static fun add($a: int, $b: int): int {
+    public static fun add($a: int, $b: int) -> int {
         return $a + $b;
     }
 }

@@ -277,17 +277,17 @@ fn test_uploaded_file_methods_and_file_from_request() {
         }}
 
         // 2. Read metadata and MIME detection
-        $origName = $uploaded->clientName();
-        $mime = $uploaded->mimeType();
-        $clientMime = $uploaded->clientMimeType();
-        $ext = $uploaded->extension();
-        $guessExt = $uploaded->guessExtension();
-        $size = $uploaded->size();
-        $isValid = $uploaded->isValid();
+        $origName = $uploaded.clientName();
+        $mime = $uploaded.mimeType();
+        $clientMime = $uploaded.clientMimeType();
+        $ext = $uploaded.extension();
+        $guessExt = $uploaded.guessExtension();
+        $size = $uploaded.size();
+        $isValid = $uploaded.isValid();
 
         // 3. Move/store to destination directory
         $destDir = "{}";
-        $newPath = $uploaded->move($destDir, "avatar_saved.png");
+        $newPath = $uploaded.move($destDir, "avatar_saved.png");
         $newExists = File::exists($newPath);
         $newMime = File::mimeType($newPath);
 
@@ -346,10 +346,10 @@ fn test_afile_mime_type_async() {
         $extFut = AFile::extension("{}");
         $typeFut = AFile::type("{}");
 
-        $mime = $mimeFut->wait();
-        $guess = $guessFut->wait();
-        $ext = $extFut->wait();
-        $type = $typeFut->wait();
+        $mime = $mimeFut.wait();
+        $guess = $guessFut.wait();
+        $ext = $extFut.wait();
+        $type = $typeFut.wait();
 
         return [
             $mime,

@@ -85,30 +85,30 @@ fn test_list_fluent_higher_order_methods() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        // 1. Chained map -> filter -> slice
+        // 1. Chained map.filter.slice
         $pipeline = Arr::list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10])
-            ->filter(fn($n) => $n % 2 == 0)
-            ->map(fn($n) => $n * 10)
-            ->slice(1, 3); // takes [40, 60, 80]
+            .filter(fn($n) => $n % 2 == 0)
+            .map(fn($n) => $n * 10)
+            .slice(1, 3); // takes [40, 60, 80]
 
-        // 2. Reject -> reduce
+        // 2. Reject.reduce
         $reduced = Arr::list([1, 2, 3, 4, 5, 6])
-            ->reject(fn($n) => $n % 2 == 0) // [1, 3, 5]
-            ->reduce(fn($acc, $n) => $acc + $n, 0); // 9
+            .reject(fn($n) => $n % 2 == 0) // [1, 3, 5]
+            .reduce(fn($acc, $n) => $acc + $n, 0); // 9
 
         // 3. Find, first, and last
-        $found = Arr::list([10, 25, 40, 55])->find(fn($n) => $n > 30); // 40
-        $firstItem = Arr::list(['first', 'middle', 'last'])->first();
-        $lastItem = Arr::list(['first', 'middle', 'last'])->last();
+        $found = Arr::list([10, 25, 40, 55]).find(fn($n) => $n > 30); // 40
+        $firstItem = Arr::list(['first', 'middle', 'last']).first();
+        $lastItem = Arr::list(['first', 'middle', 'last']).last();
 
         // 4. Take and Skip
-        $taken = Arr::list([10, 20, 30, 40, 50])->take(3); // [10, 20, 30]
-        $skipped = Arr::list([10, 20, 30, 40, 50])->skip(2); // [30, 40, 50]
+        $taken = Arr::list([10, 20, 30, 40, 50]).take(3); // [10, 20, 30]
+        $skipped = Arr::list([10, 20, 30, 40, 50]).skip(2); // [30, 40, 50]
 
         // 5. Unique, Reverse, Sort
-        $uniques = Arr::list([1, 2, 2, 3, 1, 4, 3])->unique(); // [1, 2, 3, 4]
-        $reversed = Arr::list([1, 2, 3])->reverse(); // [3, 2, 1]
-        $sorted = Arr::list([5, 1, 4, 2, 3])->sort(); // [1, 2, 3, 4, 5]
+        $uniques = Arr::list([1, 2, 2, 3, 1, 4, 3]).unique(); // [1, 2, 3, 4]
+        $reversed = Arr::list([1, 2, 3]).reverse(); // [3, 2, 1]
+        $sorted = Arr::list([5, 1, 4, 2, 3]).sort(); // [1, 2, 3, 4, 5]
 
         return [
             $pipeline,
@@ -148,22 +148,22 @@ fn test_list_math_search_and_chunk_helpers() {
 
     let source = r#"
         $nums = Arr::list([5, 15, 25, 35, 45]);
-        $sum = $nums->sum();
-        $avg = $nums->avg();
-        $min = $nums->min();
-        $max = $nums->max();
-        $count = $nums->count();
-        $isEmpty = $nums->isEmpty();
-        $isNotEmpty = $nums->isNotEmpty();
-        $hasVal = $nums->contains(25);
-        $missingVal = $nums->contains(999);
+        $sum = $nums.sum();
+        $avg = $nums.avg();
+        $min = $nums.min();
+        $max = $nums.max();
+        $count = $nums.count();
+        $isEmpty = $nums.isEmpty();
+        $isNotEmpty = $nums.isNotEmpty();
+        $hasVal = $nums.contains(25);
+        $missingVal = $nums.contains(999);
 
         // Chunks and Flatten
-        $chunked = Arr::list([1, 2, 3, 4, 5, 6, 7])->chunk(3);
-        $flattened = Arr::list([[1], [2, 3], [4, 5]])->flatten();
+        $chunked = Arr::list([1, 2, 3, 4, 5, 6, 7]).chunk(3);
+        $flattened = Arr::list([[1], [2, 3], [4, 5]]).flatten();
 
         // Concat
-        $merged = Arr::list([1, 2])->concat([3, 4], [5]);
+        $merged = Arr::list([1, 2]).concat([3, 4], [5]);
 
         return Arr::dict([
             'sum' => $sum,
@@ -302,17 +302,17 @@ fn test_arr_macro_registration_and_list_execution() {
     // $csv = Arr::list([1, 2, 3])->toCsv();
     let source = r#"
         Arr::macro('toCsv', fn($delimiter = ',') {
-            return implode($delimiter, $this->all());
+            return implode($delimiter, $this.all());
         });
 
-        $csvDefault = Arr::list([1, 2, 3])->toCsv();
-        $csvPipe = Arr::list(['red', 'green', 'blue'])->toCsv('|');
+        $csvDefault = Arr::list([1, 2, 3]).toCsv();
+        $csvPipe = Arr::list(['red', 'green', 'blue']).toCsv('|');
 
         Arr::macro('sumDoubled', fn() {
-            return $this->map(fn($x) => $x * 2)->sum();
+            return $this.map(fn($x) => $x * 2).sum();
         });
 
-        $doubledSum = Arr::list([10, 20, 30])->sumDoubled();
+        $doubledSum = Arr::list([10, 20, 30]).sumDoubled();
 
         return Arr::dict([
             'csv_default' => $csvDefault,
@@ -389,8 +389,8 @@ fn test_list_type_boundary_contracts() {
 
     // 1. Function boundary contract with `List` parameter and return type
     let source = r#"
-        fun doubleElements($items: List): List {
-            return $items->map(fn($x) => $x * 2);
+        fun doubleElements($items: List) -> List {
+            return $items.map(fn($x) => $x * 2);
         }
 
         $input = Arr::list([5, 10, 15]);
@@ -410,8 +410,8 @@ fn test_list_type_boundary_contracts() {
 
     // 2. Static type boundary contract rejection at compile-time
     let source_compile_invalid = r#"
-        fun requireList($items: List): int {
-            return $items->count();
+        fun requireList($items: List) -> int {
+            return $items.count();
         }
 
         requireList('not a list');
@@ -426,8 +426,8 @@ fn test_list_type_boundary_contracts() {
 
     // 3. Dynamic runtime boundary contract rejection with AssertType
     let source_runtime_invalid = r#"
-        fun requireListDynamic($items: List): int {
-            return $items->count();
+        fun requireListDynamic($items: List) -> int {
+            return $items.count();
         }
 
         $x = Json::decode('"not a list"');
@@ -463,7 +463,7 @@ fn test_user_requested_lowercase_list_and_dict_syntax() {
 
     // 2. Verifying mutations and operations on locally scoped list and dict:
     let source_returns = r#"
-        fun process_items_and_return($my_arr: list, $my_dict: dict): list {
+        fun process_items_and_return($my_arr: list, $my_dict: dict) -> list {
             $my_new_scoped_arr: list = [];
             $my_new_scoped_dict: dict = [];
 
@@ -510,9 +510,9 @@ fn test_array_immutable_helper_methods_and_explicit_reassignment() {
     // 1. Calling array helper methods on standard array never mutates original array in place
     let source_direct = r#"
         $my_array = [3, 1, 2];
-        $sorted = $my_array->sort();
+        $sorted = $my_array.sort();
         $original_preserved = $my_array;
-        $my_array = $my_array->sort();
+        $my_array = $my_array.sort();
         return [$sorted, $original_preserved, $my_array];
     "#;
 
@@ -529,9 +529,9 @@ fn test_array_immutable_helper_methods_and_explicit_reassignment() {
     // 2. Calling Arr::list($my_array)->sort() returns a brand-new instance and preserves $my_array
     let source_facade = r#"
         $my_array = [50, 10, 40, 20];
-        $sorted = Arr::list($my_array)->sort();
+        $sorted = Arr::list($my_array).sort();
         $original_preserved = $my_array;
-        $my_array = Arr::list($my_array)->sort();
+        $my_array = Arr::list($my_array).sort();
         return [$sorted, $original_preserved, $my_array];
     "#;
 
@@ -680,7 +680,7 @@ fn test_list_allows_mixed_elements() {
 
     let source_fluent_push = r#"
         $list = Arr::list(["a", "b"]);
-        $list->push(123);
+        $list.push(123);
         return $list[2];
     "#;
     let res = run_source(source_fluent_push).expect("fluent push");

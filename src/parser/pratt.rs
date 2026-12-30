@@ -89,11 +89,19 @@ impl<'s> CombinatorStream<'s> {
                 continue;
             }
 
-            // Explicitly reject removed '.' and '.=' concatenation operators
-            if matches!(next_tok.token, Token::Dot) {
+            // Explicitly reject removed '->' and '?->' member-access operators
+            if matches!(next_tok.token, Token::Arrow) {
                 return Err(ParseError::new(
                     ParseErrorKind::Custom {
-                        message: "The '.' concatenation operator has been removed. Use '+' for string concatenation.".to_string(),
+                        message: "The '->' operator has been replaced. Use '.' for member access.".to_string(),
+                    },
+                    next_tok.span,
+                ));
+            }
+            if matches!(next_tok.token, Token::NullsafeArrow) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "The '?->' operator has been replaced. Use '?.' for nullsafe member access.".to_string(),
                     },
                     next_tok.span,
                 ));
@@ -1433,10 +1441,10 @@ impl<'s> CombinatorStream<'s> {
                 }
             }
 
-            // Member access `left->member`, dynamic `left->{expr}`, or nullsafe `left?->...`
-            Token::Arrow | Token::NullsafeArrow => {
+            // Member access `left.member`, dynamic `left.{expr}`, or nullsafe `left?.member`
+            Token::Dot | Token::NullsafeDot => {
                 reject_literal_method_receiver(&left)?;
-                let is_nullsafe = matches!(op_tok.token, Token::NullsafeArrow);
+                let is_nullsafe = matches!(op_tok.token, Token::NullsafeDot);
 
                 if self.check(&Token::OpenBrace) {
                     self.advance(); // consume '{'
@@ -1914,8 +1922,15 @@ impl<'s> CombinatorStream<'s> {
 
         let (params, return_type, body) = self.with_function_scope("{closure}", |stream| {
             let params = stream.parse_formal_parameters()?;
-            let return_type = if stream.matches(&Token::Colon) {
+            let return_type = if stream.matches(&Token::Arrow) {
                 Some(stream.parse_type_hint()?)
+            } else if stream.check(&Token::Colon) {
+                return Err(ParseError::new(
+                    ParseErrorKind::Custom {
+                        message: "Return type operator ':' has been replaced with '->'.".to_string(),
+                    },
+                    stream.current_span(),
+                ));
             } else {
                 None
             };
@@ -2175,7 +2190,7 @@ impl<'s> CombinatorStream<'s> {
     }
 }
 
-/// `->` and `?->` are not allowed on a direct literal, a grouped literal, or `array()`.
+/// `.` and `?.` are not allowed on a direct literal, a grouped literal, or `array()`.
 fn reject_literal_method_receiver(expr: &Expr<'_>) -> Result<(), ParseError> {
     let mut current = expr;
     while let ExprKind::Grouping(inner) = &current.kind {
@@ -2185,15 +2200,15 @@ fn reject_literal_method_receiver(expr: &Expr<'_>) -> Result<(), ParseError> {
     let (receiver, hint): (&str, &str) = match &current.kind {
         ExprKind::Literal(Literal::String { .. } | Literal::InterpolatedString { .. }) => (
             "a string literal",
-            "Use string() or byte(), for example string(\"hello\")->trim().",
+            "Use string() or byte(), for example string(\"hello\").trim().",
         ),
         ExprKind::Literal(Literal::Bytes { .. }) => (
             "a bytes literal",
-            "Use byte(), for example byte(\"hello\")->len().",
+            "Use byte(), for example byte(\"hello\").len().",
         ),
         ExprKind::Literal(Literal::Int { .. } | Literal::Float { .. }) => (
             "a numeric literal",
-            "Use int() or float(), for example int(42)->abs().",
+            "Use int() or float(), for example int(42).abs().",
         ),
         ExprKind::Literal(_) => (
             "a literal",
@@ -2201,7 +2216,7 @@ fn reject_literal_method_receiver(expr: &Expr<'_>) -> Result<(), ParseError> {
         ),
         ExprKind::Array(_) => (
             "an array literal",
-            "Use list(), dict(), set(), or hashMap(), for example list([1, 2, 3])->map(...).",
+            "Use list(), dict(), set(), or hashMap(), for example list([1, 2, 3]).map(...).",
         ),
         ExprKind::Call { callee, .. } if is_array_constructor(callee) => (
             "array()",
@@ -2239,7 +2254,7 @@ fn postfix_binding_power(token: &Token<'_>) -> Option<u8> {
 fn infix_binding_power(token: &Token<'_>) -> Option<(u8, u8)> {
     match token {
         // High precedence accessors
-        Token::OpenParen | Token::OpenBracket | Token::Arrow | Token::NullsafeArrow | Token::DoubleColon | Token::Bang => {
+        Token::OpenParen | Token::OpenBracket | Token::Dot | Token::NullsafeDot | Token::DoubleColon | Token::Bang => {
             Some((binding_power::CALL_MEMBER_INDEX, binding_power::CALL_MEMBER_INDEX + 1))
         }
 

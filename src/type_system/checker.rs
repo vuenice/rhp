@@ -7055,7 +7055,7 @@ impl TypeChecker {
                 if captures_this {
                     return Err(TypeError::new(
                         TypeErrorKind::CyclicClosureCaptureForbidden {
-                            target: format!("$this->{}", property.name),
+                            target: format!("$this.{}", property.name),
                         },
                         span,
                     ));
@@ -7925,7 +7925,7 @@ mod struct_tests {
 
         #param $rows: list<UserRow>
         #returns int
-        fun countRows($rows: list): int {
+        fun countRows($rows: list) -> int {
             return count($rows);
         }
 
@@ -7942,11 +7942,11 @@ mod struct_tests {
             'age' => 25,
             'tags' => [],
         ];
-        $name = $u->name;
-        $u3 = $u->with('age' => 31);
+        $name = $u.name;
+        $u3 = $u.with('age' => 31);
         $same = ($u == $u3);
-        $d = $u->toDict();
-        $j = $u->toJson();
+        $d = $u.toDict();
+        $j = $u.toJson();
         $from_d = UserRow::fromDict($d);
         $from_j = UserRow::fromJson($j);
         $n = countRows([$u, $u2]);
@@ -7979,7 +7979,7 @@ mod struct_tests {
     fn rejects_unknown_field_indexing_mutation_dict_coercion_and_methods() {
         let base = "struct User { id: int, name: string }\n$u = User { id: 1, name: 'A' };\n";
 
-        let err_field = check_src(&format!("{base}$x = $u->foo;"))
+        let err_field = check_src(&format!("{base}$x = $u.foo;"))
             .expect_err("should reject unknown field access");
         assert!(err_field.to_string().contains("Unknown field 'foo'"));
 
@@ -7987,16 +7987,16 @@ mod struct_tests {
             .expect_err("should reject [] indexing on struct");
         assert!(err_index.to_string().contains("Cannot index struct 'User' with '[]'"));
 
-        let err_mut = check_src(&format!("{base}$u->id = 2;"))
+        let err_mut = check_src(&format!("{base}$u.id = 2;"))
             .expect_err("should reject direct mutation");
         assert!(err_mut.to_string().contains("Cannot mutate field 'id' on immutable struct 'User'"));
 
-        let err_method = check_src(&format!("{base}$u->save();"))
+        let err_method = check_src(&format!("{base}$u.save();"))
             .expect_err("should reject arbitrary method call");
         assert!(err_method.to_string().contains("struct 'User' cannot have behavior, use class"));
 
         let err_dict = check_src(&format!(
-            "{base}fun takeDict($d: dict): void {{}}\ntakeDict($u);"
+            "{base}fun takeDict($d: dict) -> void {{}}\ntakeDict($u);"
         ))
         .expect_err("should reject passing struct where dict expected");
         assert!(err_dict.to_string().contains("User"));
@@ -8029,22 +8029,22 @@ mod nested_decl_tests {
         let src = r#"
         if (true) {
             trait GreetTrait {
-                public fun greet($name: string): string {
+                public fun greet($name: string) -> string {
                     return "hi " + $name;
                 }
             }
             interface GreeterInterface {
-                public fun greet($name: string): string;
+                public fun greet($name: string) -> string;
             }
             class Greeter implements GreeterInterface {
                 use GreetTrait;
             }
-            fun makeGreeter(): Greeter {
+            fun makeGreeter() -> Greeter {
                 return new Greeter();
             }
         }
         $g = makeGreeter();
-        $msg = $g->greet("world");
+        $msg = $g.greet("world");
         "#;
         check_src(src).expect("nested declarations in if block should type check without panic");
     }
@@ -8054,13 +8054,13 @@ mod nested_decl_tests {
         let src = r#"
         if (true) {
             trait CondTrait {
-                public fun firstMethod(): string {
+                public fun firstMethod() -> string {
                     return "first";
                 }
             }
         } else {
             trait CondTrait {
-                public fun secondMethod(): int {
+                public fun secondMethod() -> int {
                     return 42;
                 }
             }
@@ -8074,14 +8074,14 @@ mod nested_decl_tests {
         let src = r#"
         namespace Alpha {
             trait SharedTrait {
-                public fun alphaOnly(): string {
+                public fun alphaOnly() -> string {
                     return "a";
                 }
             }
         }
         namespace Beta {
             trait SharedTrait {
-                public fun betaOnly(): int {
+                public fun betaOnly() -> int {
                     return 1;
                 }
             }
@@ -8095,22 +8095,22 @@ mod nested_decl_tests {
         let src = r#"
         if (true) {
             class CondClass {
-                public fun one(): int { return 1; }
+                public fun one() -> int { return 1; }
             }
             enum CondEnum: string {
                 case A = "a";
-                public fun labelA(): string { return "A"; }
+                public fun labelA() -> string { return "A"; }
             }
-            fun condFn(): int { return 1; }
+            fun condFn() -> int { return 1; }
         } else {
             class CondClass {
-                public fun two(): string { return "two"; }
+                public fun two() -> string { return "two"; }
             }
             enum CondEnum: string {
                 case B = "b";
-                public fun labelB(): string { return "B"; }
+                public fun labelB() -> string { return "B"; }
             }
-            fun condFn(): int { return 2; }
+            fun condFn() -> int { return 2; }
         }
         "#;
         check_src(src).expect("conditional class/enum/fun declarations should not panic");

@@ -110,7 +110,7 @@ fn test_string_concatenation_strictness() {
         msg_bs
     );
 
-    // 5. Dot concatenation operator is removed and produces compile error
+    // 5. Dot concatenation is not supported; `.` is member access expecting an identifier
     let code_dot = r#"
         $a = "hello ";
         $b = "world";
@@ -119,7 +119,7 @@ fn test_string_concatenation_strictness() {
     let err_dot = run_source(code_dot).expect_err("Dot concat should fail");
     let msg_dot = format!("{:?}", err_dot);
     assert!(
-        msg_dot.contains("The '.' concatenation operator has been removed. Use '+' for string concatenation."),
+        msg_dot.contains("expected: \"identifier\""),
         "got: {}",
         msg_dot
     );
@@ -131,7 +131,7 @@ fn test_constructors_str_utf8_and_str_bytes() {
     let code = r#"
         $b = byte("valid text");
         $u = Str::utf8($b);
-        return [$u, $u->len()];
+        return [$u, $u.len()];
     "#;
     let res = run_source(code).expect("Str::utf8 should convert valid bytes");
     if let PhpValue::Array(arr) | PhpValue::List(arr) = res {
@@ -181,7 +181,7 @@ fn test_constructors_str_utf8_and_str_bytes() {
 fn test_type_hints_string_and_bytes() {
     // 1. fun foo($s: string) accepts Utf8
     let code_ok = r#"
-        fun takeString($s: string): string {
+        fun takeString($s: string) -> string {
             return $s;
         }
         return takeString("hello");
@@ -191,7 +191,7 @@ fn test_type_hints_string_and_bytes() {
 
     // 2. fun foo($s: string) rejects Bytes
     let code_reject_bytes = r#"
-        fun takeString($s: string): string {
+        fun takeString($s: string) -> string {
             return $s;
         }
         return takeString(byte("hello"));
@@ -206,8 +206,8 @@ fn test_type_hints_string_and_bytes() {
 
     // 3. fun bar($b: bytes) accepts Bytes
     let code_bytes_ok = r#"
-        fun takeBytes($b: bytes): int {
-            return $b->len();
+        fun takeBytes($b: bytes) -> int {
+            return $b.len();
         }
         return takeBytes(byte("foobar"));
     "#;
@@ -216,8 +216,8 @@ fn test_type_hints_string_and_bytes() {
 
     // 4. fun bar($b: bytes) rejects string variable
     let code_reject_string = r#"
-        fun takeBytes($b: bytes): int {
-            return $b->len();
+        fun takeBytes($b: bytes) -> int {
+            return $b.len();
         }
         $s: string = "foobar";
         return takeBytes($s);
@@ -236,10 +236,10 @@ fn test_bytes_minimal_api_and_unsupported_method_rejection() {
     // 1. $b->len() and $b->slice() (JS String.slice: end is exclusive)
     let code_api = r#"
         $b = byte("abcdefghij");
-        $len = $b->len();
-        $slice1 = $b->slice(2, 6);
-        $slice2 = $b->slice(-4);
-        return [$len, $slice1->decode(), $slice2->decode()];
+        $len = $b.len();
+        $slice1 = $b.slice(2, 6);
+        $slice2 = $b.slice(-4);
+        return [$len, $slice1.decode(), $slice2.decode()];
     "#;
     let res = run_source(code_api).expect("bytes len and slice should work");
     if let PhpValue::Array(arr) | PhpValue::List(arr) = res {
@@ -254,7 +254,7 @@ fn test_bytes_minimal_api_and_unsupported_method_rejection() {
     // 2. $b->decode('UTF-8')
     let code_decode = r#"
         $b = byte("Hello, World!");
-        $s = $b->decode();
+        $s = $b.decode();
         return $s;
     "#;
     let res_dec = run_source(code_decode).expect("decode should work");
@@ -264,7 +264,7 @@ fn test_bytes_minimal_api_and_unsupported_method_rejection() {
     // 3. $b->decode on invalid UTF-8 throws InvalidEncodingException
     let code_decode_fail = r#"
         $b = byte("\xFF\xFE\xFD");
-        return $b->decode();
+        return $b.decode();
     "#;
     let err_dec = run_source(code_decode_fail).expect_err("strict decode should fail");
     let err_dec_str = format!("{:?}", err_dec);
@@ -277,7 +277,7 @@ fn test_bytes_minimal_api_and_unsupported_method_rejection() {
     // 4. Calling unsupported string method on Bytes throws TypeError with exact message
     let code_unsupported = r#"
         $b = byte("hello");
-        return $b->trim();
+        return $b.trim();
     "#;
     let err_unsupported = run_source(code_unsupported).expect_err("trim on bytes should fail");
     let err_msg = format!("{:?}", err_unsupported);
@@ -289,7 +289,7 @@ fn test_bytes_minimal_api_and_unsupported_method_rejection() {
 
     let code_unsupported2 = r#"
         $b = byte("hello");
-        return $b->slug();
+        return $b.slug();
     "#;
     let err_unsupported2 = run_source(code_unsupported2).expect_err("slug on bytes should fail");
     let err_msg2 = format!("{:?}", err_unsupported2);
@@ -305,24 +305,24 @@ fn test_multibyte_functions_and_ascii_fast_path() {
     let code = r#"
         // 1. ASCII string: O(1) fast paths
         $ascii = "abcdef";
-        $len1 = $ascii->len();
-        $mblen1 = $ascii->length();
-        $grap1 = $ascii->graphemeLen();
-        $sub1 = $ascii->substr(1, 3);
-        $sub_neg = $ascii->substr(-4, 2);
+        $len1 = $ascii.len();
+        $mblen1 = $ascii.length();
+        $grap1 = $ascii.graphemeLen();
+        $sub1 = $ascii.substr(1, 3);
+        $sub_neg = $ascii.substr(-4, 2);
 
         // 2. Multibyte string: UTF-8 characters
         $mb = "héllo 世界 😀";
-        $len2 = $mb->len();              // byte count: 1 + 2 + 3 + 1 + 3 + 3 + 1 + 4 = 18
-        $mblen2 = $mb->length();         // char count: 10
-        $grap2 = $mb->graphemeLen();     // grapheme count: 10
-        $sub2 = $mb->substr(6, 2);       // "世界"
-        $sub3 = $mb->substr(-1);         // "😀"
+        $len2 = $mb.len();              // byte count: 1 + 2 + 3 + 1 + 3 + 3 + 1 + 4 = 18
+        $mblen2 = $mb.length();         // char count: 10
+        $grap2 = $mb.graphemeLen();     // grapheme count: 10
+        $sub2 = $mb.substr(6, 2);       // "世界"
+        $sub3 = $mb.substr(-1);         // "😀"
 
         // 3. Combining character grapheme
         $combining = "e\u{0301}";         // 'é' as combining character
-        $comb_mb = $combining->length();  // 2 code points
-        $comb_grap = $combining->graphemeLen(); // 1 grapheme cluster
+        $comb_mb = $combining.length();  // 2 code points
+        $comb_grap = $combining.graphemeLen(); // 1 grapheme cluster
 
         return [
             $len1, $mblen1, $grap1, $sub1, $sub_neg,
@@ -360,15 +360,15 @@ fn test_encoding_conversions_roundtrip_and_unmappable() {
         // 1. Convert UTF-8 to Shift-JIS bytes
         $sjis = Str::convertEncoding($text, 'Shift-JIS', 'UTF-8');
         // 2. Convert Shift-JIS back to UTF-8 string via decode
-        $decoded = $sjis->decode('Shift-JIS');
+        $decoded = $sjis.decode('Shift-JIS');
 
         // 3. Convert UTF-8 to UTF-16LE bytes
         $u16 = Str::convertEncoding($text, 'UTF-16LE', 'UTF-8');
-        $u16_back = $u16->decode('UTF-16LE');
+        $u16_back = $u16.decode('UTF-16LE');
 
         // 4. Convert UTF-8 to UTF-32LE bytes
         $u32 = Str::convertEncoding($text, 'UTF-32LE', 'UTF-8');
-        $u32_back = $u32->decode('UTF-32LE');
+        $u32_back = $u32.decode('UTF-32LE');
 
         return [$decoded, $u16_back, $u32_back];
     "#;
@@ -401,7 +401,7 @@ fn test_encoding_conversions_roundtrip_and_unmappable() {
     let code_skip = r#"
         $emoji = "Hello 😀 World";
         $bytes = Str::convertEncoding($emoji, 'Shift-JIS', 'UTF-8', 'skip');
-        return $bytes->decode('Shift-JIS');
+        return $bytes.decode('Shift-JIS');
     "#;
     let res_skip = run_source(code_skip).expect("skip should drop unmappable chars");
     assert_eq!(res_skip.to_php_string(), "Hello  World");
@@ -483,7 +483,7 @@ fn test_file_io_strict_lossy_and_bytes() {
     let code_bytes = format!(
         r#"
             $b = File::readBytes('{}');
-            return [$b->len(), $b];
+            return [$b.len(), $b];
         "#,
         file_path_str
     );
@@ -525,7 +525,7 @@ fn test_contextual_target_typing_bytes_and_string() {
     // 1. Variable type hint `byte` with b-prefixed double quotes
     let code_byte_var = r#"
         $header: byte = byte("GET / HTTP/1.1\r\nHost: example.com\r\n\r\n");
-        return $header->len();
+        return $header.len();
     "#;
     let res = run_source(code_byte_var).expect("byte variable with b-prefixed double quotes should work");
     assert_eq!(res, PhpValue::Int(37));
@@ -533,7 +533,7 @@ fn test_contextual_target_typing_bytes_and_string() {
     // 2. Binary magic bytes in `byte` variable with b-prefixed double quotes
     let code_magic = r#"
         $magic: byte = byte("\x89PNG\r\n\x1a\n");
-        return $magic->len();
+        return $magic.len();
     "#;
     let res = run_source(code_magic).expect("byte variable with binary hex escapes should work");
     assert_eq!(res, PhpValue::Int(8));
@@ -541,15 +541,15 @@ fn test_contextual_target_typing_bytes_and_string() {
     // 3. Single-quoted b-prefixed literal typed to byte
     let code_single = r#"
         $greeting: byte = byte('hello world');
-        return $greeting->len();
+        return $greeting.len();
     "#;
     let res = run_source(code_single).expect("single-quoted byte should work");
     assert_eq!(res, PhpValue::Int(11));
 
     // 4. Function parameter with b-prefixed literal
     let code_fn_param = r#"
-        fun sendPayload($data: byte): int {
-            return $data->len();
+        fun sendPayload($data: byte) -> int {
+            return $data.len();
         }
         return sendPayload(byte("PING \x00\x01\r\n"));
     "#;
@@ -559,7 +559,7 @@ fn test_contextual_target_typing_bytes_and_string() {
     // 5. Explicit functional conversion byte(...)
     let code_fn_cast = r#"
         $payload = byte("\x89PNG\r\n");
-        return $payload->len();
+        return $payload.len();
     "#;
     let res = run_source(code_fn_cast).expect("byte(...) cast should work");
     assert_eq!(res, PhpValue::Int(6));
@@ -567,7 +567,7 @@ fn test_contextual_target_typing_bytes_and_string() {
     // 6. Explicit functional conversion bytes(...)
     let code_fn_cast_bytes = r#"
         $payload = bytes("\x89PNG\r\n");
-        return $payload->len();
+        return $payload.len();
     "#;
     let res = run_source(code_fn_cast_bytes).expect("bytes(...) cast should work");
     assert_eq!(res, PhpValue::Int(6));
@@ -599,7 +599,7 @@ fn test_contextual_target_typing_bytes_and_string() {
     // 9. Valid string variable works as expected
     let code_string_ok = r#"
         $s: string = "Hello \u{1F600} world!";
-        return $s->length();
+        return $s.length();
     "#;
     let res = run_source(code_string_ok).expect("valid string should succeed");
     assert_eq!(res, PhpValue::Int(14)); // 14 characters
@@ -607,8 +607,8 @@ fn test_contextual_target_typing_bytes_and_string() {
     // 10. Slice and byte indexing on byte values
     let code_slice = r#"
         $data: byte = byte("\x01\x02\x03\x04\x05");
-        $sub: byte = $data->slice(1, 3);
-        return $sub->len();
+        $sub: byte = $data.slice(1, 3);
+        return $sub.len();
     "#;
     let res = run_source(code_slice).expect("byte slice should succeed");
     assert_eq!(res, PhpValue::Int(2));
@@ -621,21 +621,21 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
         $s: string = "The quick brown fox";
         $b: byte = byte("The quick brown fox");
 
-        $s_slice1 = $s->slice(4, 9);
-        $s_slice2 = $s->slice(10);
-        $s_slice3 = $s->slice(-3);
+        $s_slice1 = $s.slice(4, 9);
+        $s_slice2 = $s.slice(10);
+        $s_slice3 = $s.slice(-3);
 
-        $b_slice1 = $b->slice(4, 9)->decode();
-        $b_slice2 = $b->slice(10)->decode();
-        $b_slice3 = $b->slice(-3)->decode();
+        $b_slice1 = $b.slice(4, 9).decode();
+        $b_slice2 = $b.slice(10).decode();
+        $b_slice3 = $b.slice(-3).decode();
 
-        $s_sub1 = $s->substr(4, 5);
-        $s_sub2 = $s->substr(10);
-        $s_sub3 = $s->substr(-3);
+        $s_sub1 = $s.substr(4, 5);
+        $s_sub2 = $s.substr(10);
+        $s_sub3 = $s.substr(-3);
 
-        $b_sub1 = $b->substr(4, 5)->decode();
-        $b_sub2 = $b->substr(10)->decode();
-        $b_sub3 = $b->substr(-3)->decode();
+        $b_sub1 = $b.substr(4, 5).decode();
+        $b_sub2 = $b.substr(10).decode();
+        $b_sub3 = $b.substr(-3).decode();
 
         $static_sub1 = Str::substr("The quick brown fox", 4, 5);
         $static_sub2 = Str::substr("The quick brown fox", 10);
@@ -680,8 +680,8 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
         $s = "The quick brown fox";
         $b = byte("The quick brown fox");
         return [
-            $s->take(3), $s->takeLast(3), $s->take(-1),
-            $b->take(3)->decode(), $b->takeLast(3)->decode(), $b->take(0)->len()
+            $s.take(3), $s.takeLast(3), $s.take(-1),
+            $b.take(3).decode(), $b.takeLast(3).decode(), $b.take(0).len()
         ];
     "#;
     let res_take = run_source(code_take).expect("take should work");
@@ -700,15 +700,15 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
         $s = "hello world hello";
         $b = byte("hello world hello");
         return [
-            $s->indexOf("hello"),
-            $s->indexOf("hello", 1),
-            $s->indexOf("missing"),
-            $s->lastIndexOf("hello"),
-            $s->lastIndexOf("hello", 11),
-            $s->lastIndexOf("missing"),
-            $b->indexOf("hello"),
-            $b->lastIndexOf("hello"),
-            $b->indexOf("missing"),
+            $s.indexOf("hello"),
+            $s.indexOf("hello", 1),
+            $s.indexOf("missing"),
+            $s.lastIndexOf("hello"),
+            $s.lastIndexOf("hello", 11),
+            $s.lastIndexOf("missing"),
+            $b.indexOf("hello"),
+            $b.lastIndexOf("hello"),
+            $b.indexOf("missing"),
         ];
     "#;
     let res_index = run_source(code_index).expect("index search should work");
@@ -728,9 +728,9 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
     // 4. toHex and toBase64 on \xFF\xFE (comparing fluent and Binary facade)
     let code_hex_b64 = r#"
         $b = byte("\xFF\xFE");
-        $h1 = $b->toHex();
+        $h1 = $b.toHex();
         $h2 = Binary::toHex($b);
-        $b64 = $b->toBase64();
+        $b64 = $b.toBase64();
         return [$h1, $h2, $b64];
     "#;
     let res_hex = run_source(code_hex_b64).expect("toHex and toBase64 should work");
@@ -744,16 +744,16 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
     // 5. toString() fallibility, toStringLossy(), and isValidUtf8() on \xFF\xFE
     let code_tostring_fail = r#"
         $b = byte("\xFF\xFE");
-        return $b->toString();
+        return $b.toString();
     "#;
     let err_ts = run_source(code_tostring_fail).expect_err("toString on invalid UTF-8 should fail");
     assert!(format!("{:?}", err_ts).contains("InvalidEncodingException"));
 
     let code_tostring_lossy = r#"
         $b = byte("\xFF\xFE");
-        $lossy = $b->toStringLossy();
-        $valid = $b->isValidUtf8();
-        $valid_str = string("hello")->isValidUtf8();
+        $lossy = $b.toStringLossy();
+        $valid = $b.isValidUtf8();
+        $valid_str = string("hello").isValidUtf8();
         return [$lossy, $valid, $valid_str];
     "#;
     let res_lossy = run_source(code_tostring_lossy).expect("lossy conversion should work");
@@ -767,7 +767,7 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
     // 6. metaData() dict
     let code_meta = r#"
         $b = byte("hello");
-        $m = $b->metaData();
+        $m = $b.metaData();
         return [$m['length'], $m['byteLength'], $m['encoding'], $m['validUtf8'], $m['bom']];
     "#;
     let res_meta = run_source(code_meta).expect("metaData should work");
@@ -786,8 +786,8 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
     // "世界" in Shift-JIS is 0x90, 0xA2, 0x8A, 0x45
     let code_sjis = r#"
         $sjis = byte("hello \x90\xA2\x8A\x45");
-        $upper = $sjis->upperCase();
-        return [$sjis->metaData()['encoding'], $upper->toHex()];
+        $upper = $sjis.upperCase();
+        return [$sjis.metaData()['encoding'], $upper.toHex()];
     "#;
     let res_sjis = run_source(code_sjis).expect("Shift-JIS upperCase should work");
     if let PhpValue::Array(arr) | PhpValue::List(arr) = res_sjis {
@@ -800,7 +800,7 @@ fn test_byte_fluent_helpers_and_shared_text_api() {
     // 8. trim still rejected on byte
     let code_trim_byte = r#"
         $b = byte("  hello  ");
-        return $b->trim();
+        return $b.trim();
     "#;
     let err_trim = run_source(code_trim_byte).expect_err("trim on byte must fail");
     assert!(format!("{:?}", err_trim).contains("Method trim() is not supported on bytes. Call ->decode() first to get a string."));

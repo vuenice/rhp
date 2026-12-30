@@ -787,7 +787,7 @@ impl fmt::Display for OpCode {
                 arg_count,
                 is_nullsafe,
             } => {
-                let arrow = if *is_nullsafe { "?->" } else { "->" };
+                let arrow = if *is_nullsafe { "?." } else { "." };
                 write!(
                     f,
                     "METHOD_CALL     {}, {}{}{}, args={}",
@@ -801,7 +801,7 @@ impl fmt::Display for OpCode {
                 arg_count,
                 is_nullsafe,
             } => {
-                let arrow = if *is_nullsafe { "?->" } else { "->" };
+                let arrow = if *is_nullsafe { "?." } else { "." };
                 write!(
                     f,
                     "METHOD_CALL_DIR {}, {}{}{}, args={}",
@@ -815,7 +815,7 @@ impl fmt::Display for OpCode {
                 arg_count,
                 is_nullsafe,
             } => {
-                let arrow = if *is_nullsafe { "?->{" } else { "->{" };
+                let arrow = if *is_nullsafe { "?.{" } else { ".{" };
                 write!(
                     f,
                     "METHOD_CALL_DYN {}, {}{}{}}}, args={}",
@@ -919,7 +919,7 @@ impl fmt::Display for OpCode {
                 slot,
                 is_nullsafe,
             } => {
-                let arrow = if *is_nullsafe { "?->" } else { "->" };
+                let arrow = if *is_nullsafe { "?." } else { "." };
                 write!(f, "GET_STRUCT_SLOT {}, {}{}slot[{}]", dst, object, arrow, slot)
             }
             OpCode::StructWith {

@@ -322,12 +322,12 @@ impl<'a> DiagnosticBuilder<'a> {
         match &err.kind {
             TypeErrorKind::MissingReturnType { .. } => {
                 suggestions.push(DiagnosticSuggestion {
-                    message: "add an explicit return type annotation (e.g. ': void' or ': mixed')".to_string(),
+                    message: "add an explicit return type annotation (e.g. '-> mixed' or omit for void)".to_string(),
                     applicability: Applicability::HasPlaceholders,
                     edits: vec![DiagnosticEdit {
                         start: EditPosition::with_byte(span.end.line, span.end.col, span.end.byte),
                         end: EditPosition::with_byte(span.end.line, span.end.col, span.end.byte),
-                        replacement: ": mixed".to_string(),
+                        replacement: " -> mixed".to_string(),
                     }],
                 });
             }

@@ -159,8 +159,8 @@ fn test_ternary_and_elvis_expressions() {
 fn test_spec_arr_facade_method_chaining() {
     let source = r#"
         $numbers = Arr::list([1, 2, 3, 4, 5])
-            ->map(fn($n) => $n * 2)
-            ->filter(fn($n) => $n > 4);
+            .map(fn($n) => $n * 2)
+            .filter(fn($n) => $n > 4);
     "#;
     let program = parse(source).expect("Failed to parse Arr facade chaining");
     assert_eq!(program.statements.len(), 1);
@@ -213,8 +213,8 @@ fn test_spec_arr_facade_method_chaining() {
 fn test_spec_fluent_numeric_apis_and_facades() {
     let source = r#"
         $id = Int::i64(9223372036854775807);
-        $price = Float::f64(99.99)->toDecimal(2);
-        Int::i64()->random()->add()->subtract();
+        $price = Float::f64(99.99).toDecimal(2);
+        Int::i64().random().add().subtract();
     "#;
     let program = parse(source).expect("Failed to parse numeric facades");
     assert_eq!(program.statements.len(), 3);
@@ -297,13 +297,13 @@ fn test_spec_static_facade_instantiation_forbidden() {
 fn test_spec_async_concurrent_core_and_destructuring() {
     let source = r#"
         [$user, $posts] = Future::all([
-            fn() => DB::table('users')->find($id),
-            fn() => HTTP::get("https://api.example.com/posts?user={$id}")->json()
+            fn() => DB::table('users').find($id),
+            fn() => HTTP::get("https://api.example.com/posts?user={$id}").json()
         ]);
 
         $fastestResponse = Future::any([
-            fn() => HTTP::get('https://primary-mirror.com/data')->json(),
-            fn() => HTTP::get('https://secondary-mirror.com/data')->json()
+            fn() => HTTP::get('https://primary-mirror.com/data').json(),
+            fn() => HTTP::get('https://secondary-mirror.com/data').json()
         ]);
 
         $delayedResult = Future::delayed(500, fn() => 'Execution resumed after 500ms');
@@ -352,7 +352,7 @@ fn test_spec_async_concurrent_core_and_destructuring() {
 #[test]
 fn test_spec_surface_level_gradual_typing_and_function_signatures() {
     let source = r#"
-        fun calculateTotal($quantity: int, $unitPrice: float, $currency: string): float {
+        fun calculateTotal($quantity: int, $unitPrice: float, $currency: string) -> float {
             $subtotal = $quantity * $unitPrice;
             $tax = $subtotal * 0.18;
             return $subtotal + $tax;
@@ -438,10 +438,10 @@ fn test_rejection_of_prefix_typed_declarations() {
 #[test]
 fn test_advanced_type_hints_nullable_union_intersection() {
     let source = r#"
-        fun find($id: ?int): ?User {}
-        fun process($val: int|float): string|bool {}
-        fun handle($items: Countable&ArrayAccess): void {}
-        fun refParam(&$id: ?int): void {}
+        fun find($id: ?int) -> ?User {}
+        fun process($val: int|float) -> string|bool {}
+        fun handle($items: Countable&ArrayAccess) -> void {}
+        fun refParam(&$id: ?int) -> void {}
         $local: ?int = null;
     "#;
     let program = parse(source).expect("Failed to parse advanced type hints");
@@ -496,19 +496,19 @@ fn test_advanced_type_hints_nullable_union_intersection() {
 
 #[test]
 fn test_postfix_nullable_and_nullable_union_are_rejected() {
-    let prefix = parse("fun find(?int $id): void {}").expect_err("prefix ?int $id");
+    let prefix = parse("fun find(?int $id) -> void {}").expect_err("prefix ?int $id");
     assert!(prefix.to_string().contains("Prefix type syntax '?int $id' is not supported"));
 
-    let postfix_colon = parse("fun find($id: int?): void {}").expect_err("postfix int?");
+    let postfix_colon = parse("fun find($id: int?) -> void {}").expect_err("postfix int?");
     assert!(postfix_colon.to_string().contains("Postfix nullable syntax 'int?' is not supported"));
 
-    let union_prefix = parse("fun find($id: ?int|string): void {}").expect_err("?int|string");
+    let union_prefix = parse("fun find($id: ?int|string) -> void {}").expect_err("?int|string");
     assert!(union_prefix.to_string().contains("cannot be combined with '|'"));
 
-    let union_member = parse("fun find($id: string|?int): void {}").expect_err("string|?int");
+    let union_member = parse("fun find($id: string|?int) -> void {}").expect_err("string|?int");
     assert!(union_member.to_string().contains("cannot be combined with '|'"));
 
-    let intersection = parse("fun find($id: ?Countable&Iterator): void {}").expect_err("?Countable&Iterator");
+    let intersection = parse("fun find($id: ?Countable&Iterator) -> void {}").expect_err("?Countable&Iterator");
     assert!(intersection.to_string().contains("cannot be combined with '&'"));
 }
 
@@ -643,12 +643,12 @@ fn test_object_oriented_classes_attributes_and_interfaces() {
             public static $instances: int = 0;
 
             public fun __construct($apiKey: string) {
-                $this->apiKey = $apiKey;
+                $this.apiKey = $apiKey;
                 self::$instances++;
             }
 
             #[Authorize('admin')]
-            public fun process($orderId: int): bool {
+            public fun process($orderId: int) -> bool {
                 return true;
             }
         }
@@ -746,7 +746,7 @@ fn test_match_expression() {
 
 #[test]
 fn test_exact_source_span_tracking_and_diagnostics() {
-    let source = "fun test(): void {\n    $invalidVar = 42;\n}";
+    let source = "fun test() -> void {\n    $invalidVar = 42;\n}";
     let mut sm = SourceMap::new();
     let file_id = sm.add_file("test.rhp", source);
 
@@ -775,7 +775,7 @@ fn test_exact_source_span_tracking_and_diagnostics() {
 #[test]
 fn test_ast_visitor_traversal() {
     let source = r#"
-        fun calculate($x: int, $y: int): int {
+        fun calculate($x: int, $y: int) -> int {
             return $x + $y;
         }
         $total = calculate($a, $b) + 10;
@@ -827,14 +827,14 @@ fn test_ast_visitor_traversal() {
 #[test]
 fn test_keyword_as_method_and_property_name_resolution() {
     let source = r#"
-        $obj->match();
-        $obj->default();
-        $obj->from();
-        $obj->for();
-        $obj->class;
-        $obj->new();
-        $obj->static();
-        $obj->clone();
+        $obj.match();
+        $obj.default();
+        $obj.from();
+        $obj.for();
+        $obj.class;
+        $obj.new();
+        $obj.static();
+        $obj.clone();
         Glob::getClass($obj);
         Glob::match($pattern, $subject);
     "#;
@@ -845,7 +845,7 @@ fn test_keyword_as_method_and_property_name_resolution() {
 #[test]
 fn test_invalid_capitalized_and_legacy_type_aliases_rejected() {
     for invalid_type in ["String", "Boolean", "Integer", "boolean", "integer"] {
-        let code = format!("fun test({} $x): void {{}}", invalid_type);
+        let code = format!("fun test({} $x) -> void {{}}", invalid_type);
         let err = parse(&code).expect_err(&format!("Expected type error for {}", invalid_type));
         assert!(
             err.to_string().contains("primitive types must be strictly lowercase"),
@@ -915,11 +915,11 @@ fn test_spec_runtime_macro_registration_and_fluent_usage() {
         // Define a custom macro on the Arr facade
         Arr::macro('toCsv', fn($delimiter = ',') {
             // Custom logic accessing the underlying collection
-            return implode($delimiter, $this->all());
+            return implode($delimiter, $this.all());
         });
 
         // Usage anywhere in your application
-        $csv = Arr::list([1, 2, 3])->toCsv();
+        $csv = Arr::list([1, 2, 3]).toCsv();
     "#;
 
     let program = parse(source).expect("Failed to parse Arr::macro registration and fluent usage");
@@ -1021,19 +1021,19 @@ fn test_spec_global_helpers_reserved_intrinsics_and_custom_helper_lowering() {
     assert!(!is_reserved_intrinsic("my_custom_function"));
 
     let source = r#"
-        fun calculateTax($amount: float): float {
+        fun calculateTax($amount: float) -> float {
             return $amount * 0.18;
         }
 
-        // Reserved intrinsics -> Sys::env(), Debug::print(), Debug::dd()
+        // Reserved intrinsics.Sys::env(), Debug::print(), Debug::dd()
         $appEnv = env('APP_ENV', 'production');
         print("Booting application...");
         dd($appEnv, 123);
 
-        // Declared user function -> preserved as standard ExprKind::Call
+        // Declared user function.preserved as standard ExprKind::Call
         $tax = calculateTax(100.0);
 
-        // Unrecognized global helper -> rewritten to Glob::customHelper('my_custom_function', $arg1, $arg2)
+        // Unrecognized global helper.rewritten to Glob::customHelper('my_custom_function', $arg1, $arg2)
         $res = my_custom_function($appEnv, $tax);
     "#;
 
@@ -1303,7 +1303,7 @@ fn test_scalar_and_collection_type_hint_casing_rules() {
     // Strictly lowercase primitives: int, string, float, bool
     // Collections: list, dict, set, hashmap (both lowercase native and capitalized supported)
     let valid_source = r#"
-        fun processItems($id: int, $name: string, $items: list, $meta: dict): list {
+        fun processItems($id: int, $name: string, $items: list, $meta: dict) -> list {
             $scoped_list: list = [];
             $scoped_dict: dict = [];
             return $items;
@@ -1322,14 +1322,14 @@ fn test_scalar_and_collection_type_hint_casing_rules() {
 
     // 2. Reject capitalized primitives
     for invalid_prim in ["String", "Integer", "Boolean", "Float"] {
-        let code = format!("fun bad($x: {}): void {{}}", invalid_prim);
+        let code = format!("fun bad($x: {}) -> void {{}}", invalid_prim);
         let err = parse(&code).expect_err(&format!("Expected rejection for {}", invalid_prim));
         assert!(err.to_string().contains("primitive types must be strictly lowercase"));
     }
 
     // 3. Accept lowercase collections (list, dict, set, hashmap)
     for col in ["list", "dict", "set", "hashmap"] {
-        let code = format!("fun process($arr: {}): void {{ $local: {} = []; }}", col, col);
+        let code = format!("fun process($arr: {}) -> void {{ $local: {} = []; }}", col, col);
         let program = parse(&code).expect(&format!("Lowercase collection {} must parse", col));
         if let StmtKind::FunctionDecl(ref f) = program.statements[0].kind {
             assert_eq!(f.params[0].type_hint.as_ref().unwrap().simple_name(), Some(col));
@@ -1378,7 +1378,7 @@ fn test_dynamic_include_and_require_forbidden() {
 
 #[test]
 fn test_typed_constructors_chain_and_literals_do_not() {
-    let slug = parse_expr(r#"string(" Hello world  ")->trim()->slug()"#).expect("string() chain");
+    let slug = parse_expr(r#"string(" Hello world  ").trim().slug()"#).expect("string() chain");
     match &slug.kind {
         ExprKind::MethodCall { method, object, .. } => {
             assert_eq!(method.name, "slug");
@@ -1396,7 +1396,7 @@ fn test_typed_constructors_chain_and_literals_do_not() {
         _ => panic!("expected slug()"),
     }
 
-    let bytes = parse_expr(r#"byte(" Hello world  ")->len()"#).expect("byte() chain");
+    let bytes = parse_expr(r#"byte(" Hello world  ").len()"#).expect("byte() chain");
     match &bytes.kind {
         ExprKind::MethodCall { object, .. } => {
             assert!(matches!(object.kind, ExprKind::Cast { kind: CastType::Bytes, .. }));
@@ -1404,7 +1404,7 @@ fn test_typed_constructors_chain_and_literals_do_not() {
         _ => panic!("expected method on byte()"),
     }
 
-    let abs = parse_expr("int(42)->abs()").expect("int() chain");
+    let abs = parse_expr("int(42).abs()").expect("int() chain");
     match &abs.kind {
         ExprKind::MethodCall { method, object, .. } => {
             assert_eq!(method.name, "abs");
@@ -1414,11 +1414,11 @@ fn test_typed_constructors_chain_and_literals_do_not() {
     }
 
     for (source, method_name) in [
-        ("list([1, 2, 3])->map(fn($n) => $n * 2)", "list"),
-        ("set([1, 2, 3])->map(fn($n) => $n)", "set"),
-        ("dict([])->add(\"name\", \"yogesh\")", "dict"),
-        ("hashMap([])->set($key, $value)", "hashMap"),
-        ("hashmap([])->set($key, $value)", "hashMap"),
+        ("list([1, 2, 3]).map(fn($n) => $n * 2)", "list"),
+        ("set([1, 2, 3]).map(fn($n) => $n)", "set"),
+        ("dict([]).add(\"name\", \"yogesh\")", "dict"),
+        ("hashMap([]).set($key, $value)", "hashMap"),
+        ("hashmap([]).set($key, $value)", "hashMap"),
     ] {
         let expr = parse_expr(source).unwrap_or_else(|e| panic!("{source} failed: {e}"));
         match &expr.kind {
@@ -1433,7 +1433,7 @@ fn test_typed_constructors_chain_and_literals_do_not() {
         }
     }
 
-    let variable = parse_expr(r#"$title->trim()->slug()"#).expect("variable chain");
+    let variable = parse_expr(r#"$title.trim().slug()"#).expect("variable chain");
     match &variable.kind {
         ExprKind::MethodCall { object, .. } => match &object.kind {
             ExprKind::MethodCall { object, .. } => {
@@ -1444,7 +1444,7 @@ fn test_typed_constructors_chain_and_literals_do_not() {
         _ => panic!("expected slug()"),
     }
 
-    let facade = parse_expr("Arr::list([1, 2, 3])->map(fn($n) => $n)").expect("Arr::list chain");
+    let facade = parse_expr("Arr::list([1, 2, 3]).map(fn($n) => $n)").expect("Arr::list chain");
     match &facade.kind {
         ExprKind::MethodCall { object, .. } => match &object.kind {
             ExprKind::StaticCall { method, .. } => assert_eq!(method.name, "list"),
@@ -1471,14 +1471,14 @@ fn test_typed_constructors_chain_and_literals_do_not() {
     }
 
     let rejected = [
-        r#"" Hello world "->trim()"#,
-        r#"("hello")->trim()"#,
-        r#""hello"?->trim()"#,
-        "42->abs()",
-        "[1, 2, 3]->map(fn($n) => $n)",
-        r#"["name" => "yogesh"]->add("name", "yogesh")"#,
-        "true->ok()",
-        "(42)->abs()",
+        r#"" Hello world ".trim()"#,
+        r#"("hello").trim()"#,
+        r#""hello"?.trim()"#,
+        "42.abs()",
+        "[1, 2, 3].map(fn($n) => $n)",
+        r#"["name" => "yogesh"].add("name", "yogesh")"#,
+        "true.ok()",
+        "(42).abs()",
     ];
     for source in rejected {
         let err = parse_expr(source).expect_err(source);

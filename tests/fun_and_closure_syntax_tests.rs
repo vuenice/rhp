@@ -5,7 +5,7 @@ use rhp::{run_source_with_vm, PhpValue};
 #[test]
 fn test_fun_declarations_and_class_methods() {
     let source = r#"
-        fun add($a: int, $b: int): int {
+        fun add($a: int, $b: int) -> int {
             return $a + $b;
         }
 
@@ -13,20 +13,20 @@ fn test_fun_declarations_and_class_methods() {
             private $factor: int;
 
             public fun __construct($factor: int) {
-                $this->factor = $factor;
+                $this.factor = $factor;
             }
 
-            public fun apply($x: int): int {
-                return $this->double($x) * $this->factor;
+            public fun apply($x: int) -> int {
+                return $this.double($x) * $this.factor;
             }
 
-            private fun double($v: int): int {
+            private fun double($v: int) -> int {
                 return $v * 2;
             }
         }
 
         $m = new Multiplier(3);
-        $res = add(4, $m->apply(5));
+        $res = add(4, $m.apply(5));
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution should succeed");
@@ -37,7 +37,7 @@ fn test_fun_declarations_and_class_methods() {
 fn test_fn_block_closure_and_auto_capture() {
     let source = r#"
         $offset = 7;
-        $calc = fn($x: int): int {
+        $calc = fn($x: int) -> int {
             $doubled = $x * 2;
             return $doubled + $offset;
         };
@@ -107,14 +107,14 @@ fn test_migrate_replaces_function_with_fun_and_fn_and_strips_use() {
     let php_src = r#"<?php
 use function App\Helpers\formatDate;
 
-function greet(string $name): string {
+function greet(string $name) -> string {
     return "Hi " . $name;
 }
 
 class Service {
-    public function run(int $x): int {
+    public function run(int $x) -> int {
         $factor = 2;
-        $cb = function(int $n) use ($factor): int {
+        $cb = function(int $n) use ($factor) -> int {
             return $n * $factor;
         };
         return $cb($x);
@@ -122,13 +122,21 @@ class Service {
 }
 "#;
 
-    let res = migrate_source(php_src, "service.php");
+    let sc_res = rhp::migrate::migrate_source_with_options(
+        php_src,
+        "service.php",
+        rhp::migrate::MigrateOptions {
+            syntax_change: true,
+            ..Default::default()
+        },
+    );
+    let res = migrate_source(&sc_res.migrated_content, "service.php");
     assert!(res.modified);
     assert!(res.function_keyword_count >= 4);
     assert!(res.migrated_content.contains("use fun App\\Helpers\\formatDate;"));
     assert!(res.migrated_content.contains("fun greet("));
     assert!(res.migrated_content.contains("public fun run("));
-    assert!(res.migrated_content.contains("fn($n: int): int {"));
+    assert!(res.migrated_content.contains("fn($n: int) -> int {"));
     assert!(!res.migrated_content.contains("use ($factor)"));
     assert!(!res.migrated_content.contains("function"));
 

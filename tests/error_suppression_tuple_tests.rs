@@ -16,7 +16,7 @@ fn run_php(source: &str) -> PhpValue {
 #[test]
 fn test_at_operator_success_returns_result_and_null_err() {
     let code = r#"
-        fun helperFun(): string {
+        fun helperFun() -> string {
             return "hello world";
         }
 
@@ -42,7 +42,7 @@ fn test_at_operator_success_returns_result_and_null_err() {
 #[test]
 fn test_at_operator_failure_populates_err_and_null_result() {
     let code = r#"
-        fun helperFun(): string {
+        fun helperFun() -> string {
             throw new Exception("something went wrong", 42);
         }
 
@@ -51,8 +51,8 @@ fn test_at_operator_failure_populates_err_and_null_result() {
         return [
             'result_is_null' => $result == null,
             'err_is_exception' => $err instanceof Exception,
-            'err_message' => $err != null ? $err->getMessage() : "",
-            'err_code' => $err != null ? $err->getCode() : 0,
+            'err_message' => $err != null ? $err.getMessage() : "",
+            'err_code' => $err != null ? $err.getCode() : 0,
         ];
     "#;
 
@@ -73,7 +73,7 @@ fn test_at_operator_failure_populates_err_and_null_result() {
 fn test_at_operator_void_function_returns_null_result() {
     let code = r#"
         $counter = 0;
-        fun helperVoid(): void {
+        fun helperVoid() -> void {
             // side effect or no-op
         }
 
@@ -99,7 +99,7 @@ fn test_at_operator_void_function_returns_null_result() {
 #[test]
 fn test_at_operator_void_function_throwing_populates_err() {
     let code = r#"
-        fun helperVoidThrows(): void {
+        fun helperVoidThrows() -> void {
             throw new RuntimeException("void failed");
         }
 
@@ -108,7 +108,7 @@ fn test_at_operator_void_function_throwing_populates_err() {
         return [
             'result_is_null' => $result == null,
             'err_is_runtime_exception' => $err instanceof RuntimeException,
-            'err_message' => $err != null ? $err->getMessage() : "",
+            'err_message' => $err != null ? $err.getMessage() : "",
         ];
     "#;
 
@@ -149,7 +149,7 @@ fn test_at_operator_single_slot_destructuring_unlink() {
 #[test]
 fn test_at_operator_direct_tuple_assignment() {
     let code = r#"
-        fun compute(): int {
+        fun compute() -> int {
             return 100;
         }
 
@@ -190,7 +190,7 @@ fn test_at_operator_deep_call_stack_exception_unwinding() {
         return [
             'result_is_null' => $result == null,
             'err_class' => $err != null ? get_class($err) : "",
-            'err_message' => $err != null ? $err->getMessage() : "",
+            'err_message' => $err != null ? $err.getMessage() : "",
         ];
     "#;
 
@@ -212,7 +212,7 @@ fn test_at_operator_multiple_sequential_suppressions() {
         fun throwErr($msg: string) {
             throw new Exception($msg);
         }
-        fun okVal($val: int): int {
+        fun okVal($val: int) -> int {
             return $val * 2;
         }
 
@@ -222,11 +222,11 @@ fn test_at_operator_multiple_sequential_suppressions() {
 
         return [
             'r1' => $r1,
-            'e1_msg' => $e1 != null ? $e1->getMessage() : "",
+            'e1_msg' => $e1 != null ? $e1.getMessage() : "",
             'r2' => $r2,
             'e2_null' => $e2 == null,
             'r3' => $r3,
-            'e3_msg' => $e3 != null ? $e3->getMessage() : "",
+            'e3_msg' => $e3 != null ? $e3.getMessage() : "",
         ];
     "#;
 
@@ -249,7 +249,7 @@ fn test_at_operator_multiple_sequential_suppressions() {
 fn test_at_operator_object_method_call() {
     let code = r#"
         class Worker {
-            public fun process($shouldFail: bool): string {
+            public fun process($shouldFail: bool) -> string {
                 if ($shouldFail) {
                     throw new RuntimeException("worker failed");
                 }
@@ -258,14 +258,14 @@ fn test_at_operator_object_method_call() {
         }
 
         $w = new Worker();
-        [$res1, $err1] = @$w->process(false);
-        [$res2, $err2] = @$w->process(true);
+        [$res1, $err1] = @$w.process(false);
+        [$res2, $err2] = @$w.process(true);
 
         return [
             'res1' => $res1,
             'err1_null' => $err1 == null,
             'res2_null' => $res2 == null,
-            'err2_msg' => $err2 != null ? $err2->getMessage() : "",
+            'err2_msg' => $err2 != null ? $err2.getMessage() : "",
         ];
     "#;
 
@@ -285,11 +285,11 @@ fn test_at_operator_object_method_call() {
 #[test]
 fn test_at_operator_closure_invocation() {
     let code = r#"
-        $failClosure = fn(): int {
+        $failClosure = fn() -> int {
             throw new Exception("closure error");
         };
 
-        $passClosure = fn($x: int): int {
+        $passClosure = fn($x: int) -> int {
             return $x + 10;
         };
 
@@ -298,7 +298,7 @@ fn test_at_operator_closure_invocation() {
 
         return [
             'resFail' => $resFail,
-            'errFail_msg' => $errFail != null ? $errFail->getMessage() : "",
+            'errFail_msg' => $errFail != null ? $errFail.getMessage() : "",
             'resPass' => $resPass,
             'errPass_null' => $errPass == null,
         ];
@@ -320,14 +320,14 @@ fn test_at_operator_closure_invocation() {
 #[test]
 fn test_at_operator_nested_suppression() {
     let code = r#"
-        fun throwsAlways(): string {
+        fun throwsAlways() -> string {
             throw new Exception("inner error");
         }
 
-        $outer = fn(): string {
+        $outer = fn() -> string {
             [$innerRes, $innerErr] = @throwsAlways();
             if ($innerErr != null) {
-                return "recovered from: " + $innerErr->getMessage();
+                return "recovered from: " + $innerErr.getMessage();
             }
             return "unexpected";
         };
@@ -356,7 +356,7 @@ fn test_at_operator_type_system_tuple_inference() {
     use rhp::type_system::types::RhpType;
 
     let code = r#"
-        fun computeNumber(): int {
+        fun computeNumber() -> int {
             return 42;
         }
         $tuple = @computeNumber();

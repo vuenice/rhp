@@ -63,10 +63,10 @@ fn test_magic_class_and_enum() {
 $global_class = __CLASS__;
 
 class User {
-    public fun getMyClass(): string {
+    public fun getMyClass() -> string {
         return __CLASS__;
     }
-    public fun getCaseInsensitive(): string {
+    public fun getCaseInsensitive() -> string {
         return __class__;
     }
 }
@@ -75,17 +75,17 @@ enum Status {
     case Pending;
     case Active;
 
-    public fun getEnumClass(): string {
+    public fun getEnumClass() -> string {
         return __CLASS__;
     }
 }
 
 $u = new User();
-$user_class = $u->getMyClass();
-$user_ci = $u->getCaseInsensitive();
+$user_class = $u.getMyClass();
+$user_ci = $u.getCaseInsensitive();
 
 $s = Status::Active;
-$enum_class = $s->getEnumClass();
+$enum_class = $s.getEnumClass();
 
 return [$global_class, $user_class, $user_ci, $enum_class];
 "#;
@@ -106,12 +106,12 @@ fn test_magic_function() {
     let code = r#"
 $global_fn = __FUNCTION__;
 
-fun computeTotal($x: int, $y: int): string {
+fun computeTotal($x: int, $y: int) -> string {
     return __FUNCTION__;
 }
 
 class Invoice {
-    public fun generate(): string {
+    public fun generate() -> string {
         return __FUNCTION__;
     }
 }
@@ -127,7 +127,7 @@ $inv = new Invoice();
 return [
     $global_fn,
     computeTotal(1, 2),
-    $inv->generate(),
+    $inv.generate(),
     $closure(),
     $arrow(),
     __function__
@@ -152,16 +152,16 @@ fn test_magic_method() {
     let code = r#"
 $global_method = __METHOD__;
 
-fun standalone(): string {
+fun standalone() -> string {
     return __METHOD__;
 }
 
 class Service {
-    public fun handle(): string {
+    public fun handle() -> string {
         return __METHOD__;
     }
 
-    public fun withClosure(): string {
+    public fun withClosure() -> string {
         $cl = fn() {
             return __METHOD__;
         };
@@ -174,8 +174,8 @@ $svc = new Service();
 return [
     $global_method,
     standalone(),
-    $svc->handle(),
-    $svc->withClosure(),
+    $svc.handle(),
+    $svc.withClosure(),
     __method__
 ];
 "#;
@@ -203,17 +203,17 @@ $ns = __NAMESPACE__;
 $ns_ci = __namespace__;
 
 class Worker {
-    public fun work(): string {
+    public fun work() -> string {
         return __CLASS__ + " -> " + __METHOD__;
     }
 }
 
-fun processTask(): string {
+fun processTask() -> string {
     return __METHOD__;
 }
 
 $w = new Worker();
-return [$global_ns, $ns, $ns_ci, $w->work(), processTask()];
+return [$global_ns, $ns, $ns_ci, $w.work(), processTask()];
 "#;
     let res = run_source(code).expect("execution should succeed");
     if let PhpValue::Array(arr) | PhpValue::List(arr) = res {
@@ -237,7 +237,7 @@ fn test_magic_trait() {
 $global_trait = __TRAIT__;
 
 trait Loggable {
-    public fun getTrait(): string {
+    public fun getTrait() -> string {
         return __TRAIT__;
     }
 }
@@ -257,7 +257,7 @@ return [$global_trait, __trait__];
 #[test]
 fn test_magic_constants_in_defaults_and_expressions() {
     let code = r#"
-fun logEvent($msg: string, $line: int = __LINE__): string {
+fun logEvent($msg: string, $line: int = __LINE__) -> string {
     return $msg + " at line " + string($line);
 }
 
@@ -268,7 +268,7 @@ class Record {
 $rec = new Record();
 $ev = logEvent("Something happened");
 
-return [$ev, $rec->created_line];
+return [$ev, $rec.created_line];
 "#;
     let res = run_source(code).expect("execution should succeed");
     if let PhpValue::Array(arr) | PhpValue::List(arr) = res {

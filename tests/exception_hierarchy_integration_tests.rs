@@ -32,16 +32,16 @@ fn test_exception_instantiation_site_captured_not_thrown() {
         }
 
         $ex = createException();
-        $line_at_create = $ex->getLine();
-        $file_at_create = $ex->getFile();
+        $line_at_create = $ex.getLine();
+        $file_at_create = $ex.getFile();
 
         $caught_line = 0;
         $caught_file = "";
         try {
             throwLater($ex);
         } catch (Exception $e) {
-            $caught_line = $e->getLine();
-            $caught_file = $e->getFile();
+            $caught_line = $e.getLine();
+            $caught_file = $e.getFile();
         }
 
         return [
@@ -73,17 +73,17 @@ fn test_exception_previous_chaining() {
         $e2 = new RuntimeException("second middle error", 102, $e1);
         $e3 = new Exception("third top error", 103, $e2);
 
-        $prev_of_e1 = $e1->getPrevious();
-        $prev_of_e2 = $e2->getPrevious();
-        $prev_of_e3 = $e3->getPrevious();
+        $prev_of_e1 = $e1.getPrevious();
+        $prev_of_e2 = $e2.getPrevious();
+        $prev_of_e3 = $e3.getPrevious();
 
         return [
             'e1_prev_is_null' => $prev_of_e1 == null,
-            'e2_prev_msg' => $prev_of_e2->getMessage(),
-            'e2_prev_code' => $prev_of_e2->getCode(),
-            'e3_prev_msg' => $prev_of_e3->getMessage(),
-            'e3_prev_code' => $prev_of_e3->getCode(),
-            'e3_grandparent_msg' => $prev_of_e3->getPrevious()->getMessage(),
+            'e2_prev_msg' => $prev_of_e2.getMessage(),
+            'e2_prev_code' => $prev_of_e2.getCode(),
+            'e3_prev_msg' => $prev_of_e3.getMessage(),
+            'e3_prev_code' => $prev_of_e3.getCode(),
+            'e3_grandparent_msg' => $prev_of_e3.getPrevious().getMessage(),
         ];
     "#;
 
@@ -120,8 +120,8 @@ fn test_lazy_get_trace_caller_frames() {
         }
 
         $e = trigger();
-        $trace = $e->getTrace();
-        $str = $e->getTraceAsString();
+        $trace = $e.getTrace();
+        $str = $e.getTraceAsString();
 
         return [
             'trace_count' => count($trace),
@@ -158,14 +158,14 @@ fn test_zend_exception_ignore_args_behavior() {
         // 1. By default, exception_ignore_args is enabled (zend.exception_ignore_args = 1)
         $ini_default = ini_get("zend.exception_ignore_args");
         $e1 = helperWithSecrets("admin", "sk-secret-12345");
-        $trace1 = $e1->getTrace();
+        $trace1 = $e1.getTrace();
         $has_args_default = array_key_exists('args', $trace1[0]);
 
         // 2. Change ini_set to disable ignore_args (0)
         ini_set("zend.exception_ignore_args", "0");
         $ini_changed = ini_get("zend.exception_ignore_args");
         $e2 = helperWithSecrets("alice", "sk-live-67890");
-        $trace2 = $e2->getTrace();
+        $trace2 = $e2.getTrace();
         $has_args_disabled = array_key_exists('args', $trace2[0]);
         $captured_user = $has_args_disabled ? $trace2[0]['args'][0] : "";
 
@@ -311,11 +311,11 @@ fn test_error_exception_severity_and_custom_file_line() {
         );
 
         return [
-            'message' => $e->getMessage(),
-            'code' => $e->getCode(),
-            'severity' => $e->getSeverity(),
-            'file' => $e->getFile(),
-            'line' => $e->getLine(),
+            'message' => $e.getMessage(),
+            'code' => $e.getCode(),
+            'severity' => $e.getSeverity(),
+            'file' => $e.getFile(),
+            'line' => $e.getLine(),
         ];
     "#;
 
@@ -341,7 +341,7 @@ fn test_custom_user_exception_class_hierarchy_and_constructor() {
 
             public fun __construct($message, $code = 0, $meta = "default") {
                 parent::__construct($message, $code);
-                $this->customMeta = $meta;
+                $this.customMeta = $meta;
             }
         }
 
@@ -359,13 +359,13 @@ fn test_custom_user_exception_class_hierarchy_and_constructor() {
         }
 
         return [
-            'message' => $ex->getMessage(),
-            'code' => $ex->getCode(),
-            'meta' => $ex->customMeta,
+            'message' => $ex.getMessage(),
+            'code' => $ex.getCode(),
+            'meta' => $ex.customMeta,
             'caught' => $caught,
             'caught_as_throwable' => $caught_as_throwable,
-            'file' => $ex->getFile(),
-            'line' => $ex->getLine(),
+            'file' => $ex.getFile(),
+            'line' => $ex.getLine(),
         ];
     "#;
 
@@ -394,8 +394,8 @@ fn test_custom_user_exception_without_custom_constructor() {
         $e = new SimpleUserException("simple failure", 99);
 
         return [
-            'message' => $e->getMessage(),
-            'code' => $e->getCode(),
+            'message' => $e.getMessage(),
+            'code' => $e.getCode(),
             'is_instance_of_exception' => $e instanceof Exception,
             'is_instance_of_throwable' => $e instanceof Throwable,
         ];
@@ -419,7 +419,7 @@ fn test_tostring_and_string_cast_representation() {
     let code = r#"
         $e = new Exception("formatted output error", 123);
         $as_str = string($e);
-        $to_str = $e->__toString();
+        $to_str = $e.__toString();
 
         return [
             'matches' => $as_str == $to_str,
@@ -450,34 +450,34 @@ fn test_source_root_cause_and_chain_primary_and_alias_methods() {
         $e3 = new Exception("top error", 3, $e2);
 
         // 1. source() is primary, getPrevious() is alias
-        $src = $e3->source();
-        $prev = $e3->getPrevious();
-        $src_matches_prev = ($src->getMessage() == $prev->getMessage());
+        $src = $e3.source();
+        $prev = $e3.getPrevious();
+        $src_matches_prev = ($src.getMessage() == $prev.getMessage());
 
         // 2. rootCause() is primary, getRootCause() is alias
-        $root = $e3->rootCause();
-        $get_root = $e3->getRootCause();
-        $root_matches_get_root = ($root->getMessage() == $get_root->getMessage());
-        $root_is_e1 = ($root->getMessage() == "root cause error" && $root->getCode() == 1);
+        $root = $e3.rootCause();
+        $get_root = $e3.getRootCause();
+        $root_matches_get_root = ($root.getMessage() == $get_root.getMessage());
+        $root_is_e1 = ($root.getMessage() == "root cause error" && $root.getCode() == 1);
 
         // Standalone exception with no previous: rootCause() is itself
-        $e1_root = $e1->rootCause();
-        $e1_root_is_self = ($e1_root->getMessage() == "root cause error");
+        $e1_root = $e1.rootCause();
+        $e1_root_is_self = ($e1_root.getMessage() == "root cause error");
 
         // 3. chain() is primary, getChain() is alias
-        $chain_list = $e3->chain();
-        $get_chain_list = $e3->getChain();
+        $chain_list = $e3.chain();
+        $get_chain_list = $e3.getChain();
         $chain_count = count($chain_list);
         $get_chain_count = count($get_chain_list);
 
         $messages = [];
         foreach ($chain_list as $err) {
-            $messages[] = $err->getMessage();
+            $messages[] = $err.getMessage();
         }
 
         return [
             'src_matches_prev' => $src_matches_prev,
-            'src_msg' => $src->getMessage(),
+            'src_msg' => $src.getMessage(),
             'root_matches_get_root' => $root_matches_get_root,
             'root_is_e1' => $root_is_e1,
             'e1_root_is_self' => $e1_root_is_self,

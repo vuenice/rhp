@@ -7,11 +7,11 @@ fn test_foreach_custom_iterator_aggregate() {
             private $members: array;
 
             public fun __construct($members: array) {
-                $this->members = $members;
+                $this.members = $members;
             }
 
-            public fun getIterator(): Traversable {
-                return new ArrayIterator($this->members);
+            public fun getIterator() -> Traversable {
+                return new ArrayIterator($this.members);
             }
         }
 
@@ -43,29 +43,29 @@ fn test_foreach_custom_iterator_step_by_step() {
             private $curr: int;
 
             public fun __construct($start: int, $end: int) {
-                $this->start = $start;
-                $this->end = $end;
-                $this->curr = $start;
+                $this.start = $start;
+                $this.end = $end;
+                $this.curr = $start;
             }
 
-            public fun rewind(): void {
-                $this->curr = $this->start;
+            public fun rewind() -> void {
+                $this.curr = $this.start;
             }
 
-            public fun valid(): bool {
-                return $this->curr <= $this->end;
+            public fun valid() -> bool {
+                return $this.curr <= $this.end;
             }
 
-            public fun current(): mixed {
-                return $this->curr * 10;
+            public fun current() -> mixed {
+                return $this.curr * 10;
             }
 
-            public fun key(): mixed {
-                return $this->curr - $this->start;
+            public fun key() -> mixed {
+                return $this.curr - $this.start;
             }
 
-            public fun next(): void {
-                $this->curr += 1;
+            public fun next() -> void {
+                $this.curr += 1;
             }
         }
 
@@ -139,20 +139,20 @@ fn test_foreach_nested_loops_and_matrices() {
         class MatrixRow implements IteratorAggregate {
             private $cells: array;
             public fun __construct($cells: array) {
-                $this->cells = $cells;
+                $this.cells = $cells;
             }
-            public fun getIterator(): Traversable {
-                return new ArrayIterator($this->cells);
+            public fun getIterator() -> Traversable {
+                return new ArrayIterator($this.cells);
             }
         }
 
         class MatrixGrid implements IteratorAggregate {
             private $rows: array;
             public fun __construct($rows: array) {
-                $this->rows = $rows;
+                $this.rows = $rows;
             }
-            public fun getIterator(): Traversable {
-                return new ArrayIterator($this->rows);
+            public fun getIterator() -> Traversable {
+                return new ArrayIterator($this.rows);
             }
         }
 
@@ -181,10 +181,10 @@ fn test_foreach_break_and_continue_on_object() {
         class NumberBox implements IteratorAggregate {
             private $numbers: array;
             public fun __construct($nums: array) {
-                $this->numbers = $nums;
+                $this.numbers = $nums;
             }
-            public fun getIterator(): Traversable {
-                return new ArrayIterator($this->numbers);
+            public fun getIterator() -> Traversable {
+                return new ArrayIterator($this.numbers);
             }
         }
 
@@ -259,9 +259,9 @@ fn test_foreach_laravel_paginator() {
         }
         return [
             "orders" => $orders,
-            "total" => $paginator->total(),
-            "perPage" => $paginator->perPage(),
-            "currentPage" => $paginator->currentPage(),
+            "total" => $paginator.total(),
+            "perPage" => $paginator.perPage(),
+            "currentPage" => $paginator.currentPage(),
         ];
     "#;
 
@@ -287,23 +287,23 @@ fn test_foreach_laravel_paginator() {
 #[test]
 fn test_foreach_laravel_db_query_and_paginate() {
     let source = r#"
-        $users = DB::table("users")->get();
+        $users = DB::table("users").get();
         $userCount = 0;
         foreach ($users as $user) {
-            $userCount += $user->id;
+            $userCount += $user.id;
         }
 
-        $paginated = DB::table("users")->paginate(5);
+        $paginated = DB::table("users").paginate(5);
         $paginatedCount = 0;
         foreach ($paginated as $pUser) {
-            $paginatedCount += $pUser->id;
+            $paginatedCount += $pUser.id;
         }
 
         return [
             "getSum" => $userCount,
             "paginateSum" => $paginatedCount,
-            "total" => $paginated->total(),
-            "perPage" => $paginated->perPage(),
+            "total" => $paginated.total(),
+            "perPage" => $paginated.perPage(),
         ];
     "#;
 
@@ -360,7 +360,7 @@ fn test_instanceof_and_type_contracts() {
 #[test]
 fn test_iterable_parameter_type_hint_contract() {
     let source = r#"
-        fun sumIterable($items: iterable): int {
+        fun sumIterable($items: iterable) -> int {
             $total = 0;
             foreach ($items as $val) {
                 $total += $val;
@@ -392,7 +392,7 @@ fn test_builtin_array_iterator_direct() {
         return [
             "keys" => $keys,
             "values" => $values,
-            "count" => $it->count(),
+            "count" => $it.count(),
         ];
     "#;
 

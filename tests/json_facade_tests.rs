@@ -57,15 +57,15 @@ fn serialize_and_deserialize_roundtrip_a_class() {
                 private $amount: float
             ) {}
 
-            public fun total(): float {
-                return $this->amount;
+            public fun total() -> float {
+                return $this.amount;
             }
         }
 
         $order = new Order(42, 99.5);
         $payload = Json::serialize($order);
         $again = Json::deserialize($payload);
-        return [$payload, $again->id, $again->total()];
+        return [$payload, $again.id, $again.total()];
     "#;
     let value = run_source(source).expect("class serialize");
     assert_eq!(

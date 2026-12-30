@@ -27,6 +27,8 @@ pub struct MigrateOptions {
     pub init_manifest: bool,
     /// Whether to emit real-time NDJSON stream events to stdout. Default is false.
     pub stream: bool,
+    /// Whether to run the one-time syntax-change pass (`.`/`.=` -> `+`/`+=` and `->`/`?->` -> `.`/`?.`). Default is false.
+    pub syntax_change: bool,
 }
 
 impl Default for MigrateOptions {
@@ -37,6 +39,7 @@ impl Default for MigrateOptions {
             comment_error_reporting: true,
             init_manifest: true,
             stream: false,
+            syntax_change: false,
         }
     }
 }
@@ -52,6 +55,7 @@ pub struct MigrateFileResult {
     pub cookie_set_count: usize,
     pub global_replace_count: usize,
     pub dot_concat_count: usize,
+    pub arrow_member_count: usize,
     pub php_tag_removed: bool,
     pub curl_migrated_count: usize,
     pub curl_multi_count: usize,
@@ -95,6 +99,7 @@ impl MigrateFileResult {
             + self.cookie_set_count
             + self.global_replace_count
             + self.dot_concat_count
+            + self.arrow_member_count
             + self.curl_migrated_count
             + self.heredoc_count
             + self.declare_count
@@ -242,6 +247,9 @@ impl MigrateReport {
                     if res.dot_concat_count > 0 {
                         out.push_str(&format!("      ~ {} dot concatenation operator(s) replaced with '+'\n", res.dot_concat_count));
                     }
+                    if res.arrow_member_count > 0 {
+                        out.push_str(&format!("      ~ {} arrow member-access operator(s) replaced ('->'/'?->' -> '.'/'?.')\n", res.arrow_member_count));
+                    }
                     if res.cookie_set_count > 0 {
                         out.push_str(&format!("      ~ {} cookie set call(s) upgraded to Cookie::set()\n", res.cookie_set_count));
                     }
@@ -319,6 +327,63 @@ pub fn migrate_source_with_options_and_context(
     let mut cookie_set_count = 0;
     let mut global_replace_count = 0;
     let mut dot_concat_count = 0;
+    let mut arrow_member_count = 0;
+
+    if options.syntax_change {
+        let (after_dots, d_count) = if is_template_file_or_source(source, file_name) {
+            replace_dot_operators_with_file(&current, file_name)
+        } else {
+            replace_dot_operators(&current)
+        };
+        dot_concat_count += d_count;
+        current = after_dots;
+
+        let (after_arrows, a_count) = replace_arrow_operators(&current, file_name);
+        arrow_member_count += a_count;
+        current = after_arrows;
+
+        let modified = current != source;
+        return MigrateFileResult {
+            file_path: file_name.to_string(),
+            target_file_path: None,
+            modified,
+            added_lines: Vec::new(),
+            cookie_set_count: 0,
+            global_replace_count: 0,
+            dot_concat_count,
+            arrow_member_count,
+            php_tag_removed: false,
+            curl_migrated_count: 0,
+            curl_multi_count: 0,
+            heredoc_count: 0,
+            declare_count: 0,
+            error_reporting_count: 0,
+            ini_set_count: 0,
+            cast_count: 0,
+            list_destructure_count: 0,
+            foreach_count: 0,
+            get_replace_count: 0,
+            post_replace_count: 0,
+            error_suppress_count: 0,
+            var_dump_count: 0,
+            strict_eq_count: 0,
+            byte_param_count: 0,
+            param_type_count: 0,
+            named_arg_count: 0,
+            param_order_count: 0,
+            void_return_count: 0,
+            legacy_include_count: 0,
+            ob_rewritten_count: 0,
+            echo_response_count: 0,
+            rade_directive_count: 0,
+            pdo_migrated_count: 0,
+            function_keyword_count: 0,
+            warnings: Vec::new(),
+            original_content: source.to_string(),
+            migrated_content: current.clone(),
+            upgraded_content: current,
+        };
+    }
     let mut curl_migrated_count = 0;
     let mut curl_multi_count = 0;
     let mut heredoc_count = 0;
@@ -488,16 +553,9 @@ pub fn migrate_source_with_options_and_context(
     cookie_set_count += s_count;
     current = after_sessions;
 
-    // Step 3: Replace dot concatenation (. and .=) with + and +=.
-    // Template interpolation is a style lint, not part of PHP migration.
-    // Docs and migrate tests keep `"Hello, " . $name` as `"Hello, " + $name`.
-    let (after_dots, d_count) = if is_template_file_or_source(source, file_name) {
-        replace_dot_operators_with_file(&current, file_name)
-    } else {
-        replace_dot_operators(&current)
-    };
-    dot_concat_count += d_count;
-    current = after_dots;
+    // Step 3: Dot concatenation (`.` / `.=`) is handled by one-time `rhp migrate --syntax-change`.
+    // In idempotent `rhp migrate` mode, `.` is preserved as the member-access operator.
+    let _ = dot_concat_count;
 
     // Step 4: Detect used superglobals outside comments/strings and add extra lines
     let (after_lines, added_lines) = add_superglobal_declarations(&current);
@@ -513,6 +571,10 @@ pub fn migrate_source_with_options_and_context(
     function_keyword_count += fk_count;
     warnings.extend(fk_warnings);
     current = after_fun_kw;
+
+    // Step 4.7: Replace return type operator `:` with `->` in fun/function/fn headers
+    let (after_ret_arrow, _ret_count) = migrate_return_type_operator(&current);
+    current = after_ret_arrow;
 
     // Step 5: Detect non-UTF-8 strings and update function parameters receiving them to 'byte'
     let (after_bytes, byte_param_count) = upgrade_binary_string_arguments(&current);
@@ -571,6 +633,7 @@ pub fn migrate_source_with_options_and_context(
         cookie_set_count,
         global_replace_count,
         dot_concat_count,
+        arrow_member_count,
         php_tag_removed: tags_removed,
         curl_migrated_count,
         curl_multi_count,
@@ -612,6 +675,27 @@ pub fn migrate_file_with_signatures(
 ) -> io::Result<MigrateFileResult> {
     let source = fs::read_to_string(path)?;
     let file_path = path.display().to_string();
+    match detect_syntax_change_state(&source, &file_path) {
+        SyntaxChangeState::AlreadyApplied if options.syntax_change => {
+            return Err(io::Error::new(
+                io::ErrorKind::AlreadyExists,
+                format!(
+                    "Syntax change migration has already been applied in '{}' (found '.' / '?.' member access). Aborting.",
+                    file_path
+                ),
+            ));
+        }
+        SyntaxChangeState::PendingArrow if !options.syntax_change => {
+            return Err(io::Error::new(
+                io::ErrorKind::InvalidInput,
+                format!(
+                    "Found legacy '->' / '?->' operators in '{}'. Run 'rhp migrate --syntax-change' first.",
+                    file_path
+                ),
+            ));
+        }
+        _ => {}
+    }
     let result = migrate_source_with_options_and_context(&source, &file_path, options, signatures);
 
     if result.modified && options.fix {
@@ -676,6 +760,7 @@ pub struct ProjectItem {
     pub cookie_set_count: usize,
     pub global_replace_count: usize,
     pub dot_concat_count: usize,
+    pub arrow_member_count: usize,
     pub php_tag_removed: bool,
     pub curl_migrated_count: usize,
     pub curl_multi_count: usize,
@@ -714,6 +799,7 @@ impl ProjectItem {
             + self.cookie_set_count
             + self.global_replace_count
             + self.dot_concat_count
+            + self.arrow_member_count
             + self.curl_migrated_count
             + self.heredoc_count
             + self.declare_count
@@ -1198,49 +1284,128 @@ pub fn migrate_project_in_stages(
         }));
     }
 
-    // Phase 2: In-memory file loading & upfront bulk rename before performing bulk changes
-    let mut items: Vec<ProjectItem> = Vec::with_capacity(file_paths.len());
+    // Phase 1.5: Read files and validate --syntax-change state before any renames or writes
+    let mut loaded_files: Vec<(PathBuf, String)> = Vec::with_capacity(file_paths.len());
     for p in file_paths {
         match fs::read_to_string(&p) {
             Ok(content) => {
                 let file_name = p.display().to_string();
-                let is_template_target = file_name.ends_with(".phtml")
-                    || file_name.ends_with(".blade.php")
-                    || (file_name.ends_with(".php") && (is_php_view_template(&content, &file_name) || is_template_source(&content)))
-                    || (file_name.ends_with(".rhp") && !file_name.ends_with(".rade.rhp") && (is_php_view_template(&content, &file_name) || is_template_source(&content)));
+                match detect_syntax_change_state(&content, &file_name) {
+                    SyntaxChangeState::AlreadyApplied if options.syntax_change => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::AlreadyExists,
+                            format!(
+                                "Syntax change migration has already been applied in '{}' (found '.' / '?.' member access). Aborting.",
+                                file_name
+                            ),
+                        ));
+                    }
+                    SyntaxChangeState::PendingArrow if !options.syntax_change => {
+                        return Err(io::Error::new(
+                            io::ErrorKind::InvalidInput,
+                            format!(
+                                "Found legacy '->' / '?->' operators in '{}'. Run 'rhp migrate --syntax-change' first.",
+                                file_name
+                            ),
+                        ));
+                    }
+                    _ => {}
+                }
+                loaded_files.push((p, content));
+            }
+            Err(e) => {
+                report.warnings.push(format!("[I/O Warning] Could not read '{}': {}. Skipping.", p.display(), e));
+            }
+        }
+    }
 
-                let target_path = if is_template_target {
-                    Some(compute_target_template_path(&p))
-                } else if file_name.ends_with(".php") {
-                    Some(p.with_extension("rhp"))
-                } else {
-                    None
-                };
-
-                // Upfront bulk rename before performing any bulk code changes
+    // One-time `--syntax-change` mode: only convert `.`/`.=` -> `+`/`+=` and `->`/`?->` -> `.`/`?.`
+    if options.syntax_change {
+        for (p, content) in loaded_files {
+            let file_name = p.display().to_string();
+            let res = migrate_source_with_options_and_context(
+                &content,
+                &file_name,
+                options,
+                &HashMap::new(),
+            );
+            report.files_scanned += 1;
+            if res.modified {
+                report.files_modified += 1;
                 if options.fix {
-                    if let Some(target) = &target_path {
-                        if target != &p {
-                            if let Err(e) = fs::rename(&p, target) {
-                                if let Ok(_) = fs::copy(&p, target) {
-                                    let _ = fs::remove_file(&p);
-                                } else {
-                                    report.warnings.push(format!("[Rename Warning] Failed to rename '{}' to '{}': {}. Continuing.", p.display(), target.display(), e));
-                                }
-                            }
+                    if let Err(e) = fs::write(&p, &res.migrated_content) {
+                        report.warnings.push(format!(
+                            "[I/O Error] Could not write '{}': {}. Skipping save.",
+                            p.display(),
+                            e
+                        ));
+                    }
+                }
+                if options.stream {
+                    let rel_path = format_relative_file_path(&p, dir);
+                    emit_stream_event(&serde_json::json!({
+                        "phase": "project_regex",
+                        "event": "file_modified",
+                        "file": rel_path,
+                        "changes_count": res.changes_count()
+                    }));
+                }
+            }
+            report.results.push(res);
+        }
+        if options.stream {
+            emit_stream_event(&serde_json::json!({
+                "phase": "project_regex",
+                "event": "complete",
+                "files_modified": report.files_modified,
+                "modified_count": report.files_modified
+            }));
+        }
+        return Ok(());
+    }
+
+    // Phase 2: In-memory file loading & upfront bulk rename before performing bulk changes
+    let mut items: Vec<ProjectItem> = Vec::with_capacity(loaded_files.len());
+    for (p, content) in loaded_files {
+        let file_name = p.display().to_string();
+        let is_template_target = file_name.ends_with(".phtml")
+            || file_name.ends_with(".blade.php")
+            || (file_name.ends_with(".php") && (is_php_view_template(&content, &file_name) || is_template_source(&content)))
+            || (file_name.ends_with(".rhp") && !file_name.ends_with(".rade.rhp") && (is_php_view_template(&content, &file_name) || is_template_source(&content)));
+
+        let target_path = if is_template_target {
+            Some(compute_target_template_path(&p))
+        } else if file_name.ends_with(".php") {
+            Some(p.with_extension("rhp"))
+        } else {
+            None
+        };
+
+        // Upfront bulk rename before performing any bulk code changes
+        if options.fix {
+            if let Some(target) = &target_path {
+                if target != &p {
+                    if let Err(e) = fs::rename(&p, target) {
+                        if let Ok(_) = fs::copy(&p, target) {
+                            let _ = fs::remove_file(&p);
+                        } else {
+                            report.warnings.push(format!("[Rename Warning] Failed to rename '{}' to '{}': {}. Continuing.", p.display(), target.display(), e));
                         }
                     }
                 }
+            }
+        }
 
-                items.push(ProjectItem {
-                    path: p,
-                    file_name,
-                    original_content: content.clone(),
-                    current_content: content,
-                    added_lines: Vec::new(),
-                    cookie_set_count: 0,
-                    global_replace_count: 0,
-                    dot_concat_count: 0,
+        items.push(ProjectItem {
+            path: p,
+            file_name,
+            original_content: content.clone(),
+            current_content: content,
+            added_lines: Vec::new(),
+            cookie_set_count: 0,
+            global_replace_count: 0,
+            dot_concat_count: 0,
+            arrow_member_count: 0,
                     php_tag_removed: false,
                     curl_migrated_count: 0,
                     curl_multi_count: 0,
@@ -1269,12 +1434,7 @@ pub fn migrate_project_in_stages(
                     function_keyword_count: 0,
                     warnings: Vec::new(),
                     target_path,
-                });
-            }
-            Err(e) => {
-                report.warnings.push(format!("[I/O Error] Could not read file '{}': {}. Skipping.", p.display(), e));
-            }
-        }
+        });
     }
 
     // Phase 3: Stage 1 - Change ALL function signatures at once in starting across the entire project
@@ -1303,10 +1463,9 @@ pub fn migrate_project_in_stages(
         item.warnings.extend(fk_warnings);
         item.current_content = after_fun_kw;
 
-        // NOTE: Return type `:` -> `->` migration belongs right here (after parameter & nullable
-        // rewrites, and before AST-based `fix_parameter_order_detailed` and
-        // `remove_explicit_void_returns`), matching only `:` after `)` / `use (...)` in
-        // `function`/`fn` headers.
+        // Return type `:` -> `->` in fun/function/fn headers
+        let (after_ret_arrow, _ret_count) = migrate_return_type_operator(&item.current_content);
+        item.current_content = after_ret_arrow;
 
         // Binary string parameter hints (byte)
         let (after_bytes, byte_c) = upgrade_binary_string_arguments(&item.current_content);
@@ -1466,16 +1625,8 @@ pub fn migrate_project_in_stages(
         item.cookie_set_count += sess_c;
         item.current_content = after_sess;
 
-        // Dot concatenation (`.` / `.=` -> `+` / `+=`). Style interpolation stays in the linter.
-        let is_template_item = item.target_path.is_some()
-            || is_template_file_or_source(&item.original_content, &item.file_name);
-        let (after_dots, dot_c) = if is_template_item {
-            replace_dot_operators_with_file(&item.current_content, &item.file_name)
-        } else {
-            replace_dot_operators(&item.current_content)
-        };
-        item.dot_concat_count += dot_c;
-        item.current_content = after_dots;
+        // Dot concatenation (`.` / `.=`) is handled by one-time `rhp migrate --syntax-change`.
+        // In idempotent `rhp migrate` mode, `.` is preserved as the member-access operator.
 
         // Add superglobal declarations
         let (after_lines, added_lines) = add_superglobal_declarations(&item.current_content);
@@ -1561,6 +1712,7 @@ pub fn migrate_project_in_stages(
             cookie_set_count: item.cookie_set_count,
             global_replace_count: item.global_replace_count,
             dot_concat_count: item.dot_concat_count,
+            arrow_member_count: item.arrow_member_count,
             php_tag_removed: item.php_tag_removed,
             curl_migrated_count: item.curl_migrated_count,
             curl_multi_count: item.curl_multi_count,
@@ -3126,36 +3278,36 @@ fn build_http_chain(opts: &ParsedCurlSession) -> String {
     let mut chain = String::from("Http::");
 
     if let Some(tok) = &opts.bearer_token {
-        chain.push_str(&format!("withToken({})->", tok));
+        chain.push_str(&format!("withToken({}).", tok));
     }
 
     if let Some(auth) = &opts.basic_auth {
         if auth.starts_with('"') && auth.ends_with('"') && auth.contains(':') {
             let inner = &auth[1..auth.len() - 1];
             if let Some((u, p)) = inner.split_once(':') {
-                chain.push_str(&format!("withBasicAuth(\"{}\", \"{}\")->", u, p));
+                chain.push_str(&format!("withBasicAuth(\"{}\", \"{}\").", u, p));
             } else {
-                chain.push_str(&format!("withBasicAuth({})->", auth));
+                chain.push_str(&format!("withBasicAuth({}).", auth));
             }
         } else {
-            chain.push_str(&format!("withBasicAuth({})->", auth));
+            chain.push_str(&format!("withBasicAuth({}).", auth));
         }
     }
 
     if !opts.headers.is_empty() {
-        chain.push_str(&format!("withHeaders([{}])->", opts.headers.join(", ")));
+        chain.push_str(&format!("withHeaders([{}]).", opts.headers.join(", ")));
     }
 
     if let Some(to) = &opts.timeout {
-        chain.push_str(&format!("timeout({})->", to));
+        chain.push_str(&format!("timeout({}).", to));
     }
 
     if let Some(cto) = &opts.connect_timeout {
-        chain.push_str(&format!("connectTimeout({})->", cto));
+        chain.push_str(&format!("connectTimeout({}).", cto));
     }
 
     if opts.without_verifying {
-        chain.push_str("withoutVerifying()->");
+        chain.push_str("withoutVerifying().");
     }
 
     let url = opts.url.as_deref().unwrap_or("\"\"");
@@ -3412,20 +3564,20 @@ pub fn upgrade_curl_calls(source: &str) -> (String, usize, usize) {
         } else if let Some(ref data_var) = json_decode_var {
             if let Some(ref sv) = opts.status_var {
                 synthesized.push_str(&format!("{}$response = {};\n", base_indent, chain));
-                synthesized.push_str(&format!("{}${} = $response->status();\n", base_indent, sv));
-                synthesized.push_str(&format!("{}${} = $response->json();\n", base_indent, data_var));
+                synthesized.push_str(&format!("{}${} = $response.status();\n", base_indent, sv));
+                synthesized.push_str(&format!("{}${} = $response.json();\n", base_indent, data_var));
             } else {
-                synthesized.push_str(&format!("{}${} = {}->json();\n", base_indent, data_var, chain));
+                synthesized.push_str(&format!("{}${} = {}.json();\n", base_indent, data_var, chain));
             }
         } else {
             let rv = opts.res_var.as_ref().unwrap();
             if let Some(ref sv) = opts.status_var {
                 synthesized.push_str(&format!("{}$response = {};\n", base_indent, chain));
-                synthesized.push_str(&format!("{}${} = $response->body();\n", base_indent, rv));
-                synthesized.push_str(&format!("{}${} = $response->status();\n", base_indent, sv));
+                synthesized.push_str(&format!("{}${} = $response.body();\n", base_indent, rv));
+                synthesized.push_str(&format!("{}${} = $response.status();\n", base_indent, sv));
             } else {
                 synthesized.push_str(&format!("{}$response = {};\n", base_indent, chain));
-                synthesized.push_str(&format!("{}${} = $response->body();\n", base_indent, rv));
+                synthesized.push_str(&format!("{}${} = $response.body();\n", base_indent, rv));
             }
         }
 
@@ -3471,7 +3623,7 @@ pub fn upgrade_curl_calls(source: &str) -> (String, usize, usize) {
             cleanup_edits.push(TextEdit {
                 start: mat.start(),
                 end: mat.end(),
-                replacement: "$response->failed()".to_string(),
+                replacement: "$response.failed()".to_string(),
             });
         }
     }
@@ -3482,7 +3634,7 @@ pub fn upgrade_curl_calls(source: &str) -> (String, usize, usize) {
             cleanup_edits.push(TextEdit {
                 start: mat.start(),
                 end: mat.end(),
-                replacement: "\"HTTP error: \" + string($response->status())".to_string(),
+                replacement: "\"HTTP error: \" + string($response.status())".to_string(),
             });
         }
     }
@@ -3693,20 +3845,402 @@ pub fn interpolate_adjacent_concat_variables(source: &str, _file_path: &str) -> 
     (converted, count)
 }
 
+#[derive(Debug, Clone, Copy, PartialEq, Eq)]
+pub enum SyntaxChangeState {
+    /// Dot member access (e.g. `$u.name`, `$u?.name`, `$u.{expr}`) is already present.
+    AlreadyApplied,
+    /// Legacy arrow member access (`->` or `?->`) is still present.
+    PendingArrow,
+    /// Neither dot member access nor arrow member access was detected.
+    Neutral,
+}
+
+/// Build a code mask that also unmasks `{$...}` interpolations inside double-quoted /
+/// triple-quoted strings and `#[...]` attribute lines.
+fn build_code_and_interp_mask(source: &str, file_path: &str) -> Vec<bool> {
+    let mut mask = if is_template_file_or_source(source, file_path) {
+        build_code_mask_for_file(source, file_path)
+    } else {
+        build_code_mask(source)
+    };
+    mask_php_heredocs(source, &mut mask);
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+
+    // Unmask `#[...]` attributes (which build_code_mask treats as `#` comments)
+    let mut i = 0;
+    while i + 1 < n {
+        if !mask[i] && bytes[i] == b'#' && bytes[i + 1] == b'[' {
+            let mut depth = 0usize;
+            while i < n {
+                mask[i] = true;
+                if bytes[i] == b'[' {
+                    depth += 1;
+                } else if bytes[i] == b']' {
+                    depth = depth.saturating_sub(1);
+                    if depth == 0 {
+                        i += 1;
+                        break;
+                    }
+                }
+                i += 1;
+            }
+            continue;
+        }
+        i += 1;
+    }
+
+    // Unmask tight `{$...}` interpolation expressions inside strings
+    i = 0;
+    while i + 2 < n {
+        if !mask[i] && bytes[i] == b'{' && bytes[i + 1] == b'$' {
+            let is_escaped = i > 0 && bytes[i - 1] == b'\\';
+            if !is_escaped {
+                let mut j = i + 2;
+                let mut depth = 1usize;
+                let mut in_sq = false;
+                let mut in_dq = false;
+                while j < n && depth > 0 {
+                    if in_sq {
+                        if bytes[j] == b'\\' && j + 1 < n {
+                            j += 2;
+                            continue;
+                        }
+                        if bytes[j] == b'\'' {
+                            in_sq = false;
+                        }
+                    } else if in_dq {
+                        if bytes[j] == b'\\' && j + 1 < n {
+                            j += 2;
+                            continue;
+                        }
+                        if bytes[j] == b'"' {
+                            in_dq = false;
+                        }
+                    } else if bytes[j] == b'\'' {
+                        in_sq = true;
+                    } else if bytes[j] == b'"' {
+                        in_dq = true;
+                    } else if bytes[j] == b'{' {
+                        depth += 1;
+                    } else if bytes[j] == b'}' {
+                        depth -= 1;
+                        if depth == 0 {
+                            for k in (i + 1)..j {
+                                mask[k] = true;
+                            }
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                i = j + 1;
+                continue;
+            }
+        }
+        i += 1;
+    }
+
+    mask_return_type_arrows(source, &mut mask);
+    mask
+}
+
+/// Return the token indices of the return-type separator (`:` or `->`) in `fun`/`function`/`fn` headers.
+fn find_return_type_token_indices(tokens: &[crate::lexer::SpannedToken<'_>]) -> Vec<usize> {
+    let n = tokens.len();
+    let mut indices = Vec::new();
+    let mut i = 0usize;
+    while i < n {
+        if matches!(tokens[i].token, Token::Fun | Token::Function | Token::Fn) {
+            let mut j = i + 1;
+            if matches!(tokens[i].token, Token::Fun | Token::Function)
+                && j < n
+                && matches!(tokens[j].token, Token::Ident(_))
+            {
+                j += 1;
+            }
+            if j < n && tokens[j].token == Token::OpenParen {
+                let mut depth = 0usize;
+                while j < n {
+                    if tokens[j].token == Token::OpenParen {
+                        depth += 1;
+                    } else if tokens[j].token == Token::CloseParen {
+                        depth = depth.saturating_sub(1);
+                        if depth == 0 {
+                            j += 1;
+                            break;
+                        }
+                    }
+                    j += 1;
+                }
+                if j < n && tokens[j].token == Token::Use {
+                    j += 1;
+                    if j < n && tokens[j].token == Token::OpenParen {
+                        let mut udepth = 0usize;
+                        while j < n {
+                            if tokens[j].token == Token::OpenParen {
+                                udepth += 1;
+                            } else if tokens[j].token == Token::CloseParen {
+                                udepth = udepth.saturating_sub(1);
+                                if udepth == 0 {
+                                    j += 1;
+                                    break;
+                                }
+                            }
+                            j += 1;
+                        }
+                    }
+                }
+                if j < n && matches!(tokens[j].token, Token::Arrow | Token::Colon) {
+                    indices.push(j);
+                }
+            }
+        }
+        i += 1;
+    }
+    indices
+}
+
+/// Mask `->` tokens that appear in `fun` / `function` / `fn` return-type position
+/// (after `)` or `use (...)`) so `detect_syntax_change_state` and `replace_arrow_operators`
+/// never mistake return-type `->` for legacy member-access `->`.
+fn mask_return_type_arrows(source: &str, mask: &mut [bool]) {
+    let Ok(tokens) = Lexer::tokenize_with_file_id(source, 0) else {
+        return;
+    };
+    for idx in find_return_type_token_indices(&tokens) {
+        if tokens[idx].token == Token::Arrow {
+            let span = tokens[idx].span;
+            for k in span.start..span.end.min(mask.len()) {
+                mask[k] = false;
+            }
+        }
+    }
+}
+
+/// Replace `:` with `->` in `fun` / `function` / `fn` return-type position.
+/// Idempotent: already-migrated `) -> Type` headers are left untouched.
+pub fn migrate_return_type_operator(source: &str) -> (String, usize) {
+    let Ok(tokens) = Lexer::tokenize_with_file_id(source, 0) else {
+        return (source.to_string(), 0);
+    };
+    let bytes = source.as_bytes();
+    let mut edits: Vec<TextEdit> = Vec::new();
+
+    for idx in find_return_type_token_indices(&tokens) {
+        if tokens[idx].token == Token::Colon {
+            let colon_span = tokens[idx].span;
+            let mut start = colon_span.start;
+            while start > 0 && (bytes[start - 1] == b' ' || bytes[start - 1] == b'\t') {
+                start -= 1;
+            }
+            let mut end = colon_span.end;
+            while end < bytes.len() && (bytes[end] == b' ' || bytes[end] == b'\t') {
+                end += 1;
+            }
+            edits.push(TextEdit {
+                start,
+                end,
+                replacement: " -> ".to_string(),
+            });
+        }
+    }
+
+    if edits.is_empty() {
+        return (source.to_string(), 0);
+    }
+
+    let count = edits.len();
+    edits.sort_by(|a, b| b.start.cmp(&a.start));
+    let mut out = source.to_string();
+    for edit in edits {
+        out.replace_range(edit.start..edit.end, &edit.replacement);
+    }
+    (out, count)
+}
+
+/// Produce a string of the same byte length where masked-out bytes are replaced with spaces
+/// (preserving `\n` and `\r`), suitable for regex inspection of code-only regions.
+fn masked_code_string(source: &str, mask: &[bool]) -> String {
+    let mut out = String::with_capacity(source.len());
+    for (idx, ch) in source.char_indices() {
+        if mask[idx] || ch == '\n' || ch == '\r' {
+            out.push(ch);
+        } else {
+            for _ in 0..ch.len_utf8() {
+                out.push(' ');
+            }
+        }
+    }
+    out
+}
+
+/// Detect via regexes on masked code whether `--syntax-change` has already been applied.
+pub fn detect_syntax_change_state(source: &str, file_path: &str) -> SyntaxChangeState {
+    let mask = build_code_and_interp_mask(source, file_path);
+    let code_only = masked_code_string(source, &mask);
+
+    let dot_member_re = Regex::new(
+        r"(?:(?:\$[a-zA-Z_][a-zA-Z0-9_]*|\)|\]|\b(?:self|static|parent)\b)\s*\.\s*(?:[a-zA-Z_][a-zA-Z0-9_]*|\{)|\?\.[a-zA-Z_{])",
+    )
+    .unwrap();
+    let arrow_re = Regex::new(r"(?:\?->|->)").unwrap();
+
+    if dot_member_re.is_match(&code_only) {
+        SyntaxChangeState::AlreadyApplied
+    } else if arrow_re.is_match(&code_only) {
+        SyntaxChangeState::PendingArrow
+    } else {
+        SyntaxChangeState::Neutral
+    }
+}
+
+/// Replace `->` and `?->` member-access operators with `.` and `?.`, including inside `{$...}`
+/// string interpolations and Rade template expressions, while preserving multiline indentation.
+pub fn replace_arrow_operators(source: &str, file_path: &str) -> (String, usize) {
+    let mask = build_code_and_interp_mask(source, file_path);
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+    let mut out = String::with_capacity(n);
+    let mut count = 0usize;
+    let mut i = 0usize;
+
+    while i < n {
+        if mask[i] {
+            if bytes[i..].starts_with(b"?->") {
+                let line_start = out.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
+                if out[line_start..].bytes().any(|b| b != b' ' && b != b'\t') {
+                    while out.ends_with(' ') || out.ends_with('\t') {
+                        out.pop();
+                    }
+                }
+                out.push_str("?.");
+                i += 3;
+                while i < n && (bytes[i] == b' ' || bytes[i] == b'\t') {
+                    i += 1;
+                }
+                count += 1;
+                continue;
+            }
+            if bytes[i..].starts_with(b"->") {
+                let line_start = out.rfind('\n').map(|idx| idx + 1).unwrap_or(0);
+                if out[line_start..].bytes().any(|b| b != b' ' && b != b'\t') {
+                    while out.ends_with(' ') || out.ends_with('\t') {
+                        out.pop();
+                    }
+                }
+                out.push('.');
+                i += 2;
+                while i < n && (bytes[i] == b' ' || bytes[i] == b'\t') {
+                    i += 1;
+                }
+                count += 1;
+                continue;
+            }
+        }
+        let ch = source[i..].chars().next().unwrap();
+        out.push(ch);
+        i += ch.len_utf8();
+    }
+
+    (out, count)
+}
+
 // =========================================================================
 // Step 3: Replace dot concatenation (. and .=) with + and +=
 // =========================================================================
+
+/// Mask PHP heredoc/nowdoc blocks (`<<<TAG ... TAG`) as non-code so `--syntax-change`
+/// does not alter `.` or `->` inside raw heredoc bodies before `upgrade_heredoc_blocks` runs.
+fn mask_php_heredocs(source: &str, is_code: &mut [bool]) {
+    let bytes = source.as_bytes();
+    let n = bytes.len();
+    let mut i = 0usize;
+    while i + 3 < n {
+        if is_code[i] && bytes[i] == b'<' && bytes[i + 1] == b'<' && bytes[i + 2] == b'<' {
+            let mut p = i + 3;
+            while p < n && (bytes[p] == b' ' || bytes[p] == b'\t') {
+                p += 1;
+            }
+            let quote = if p < n && (bytes[p] == b'\'' || bytes[p] == b'"') {
+                let q = bytes[p];
+                p += 1;
+                Some(q)
+            } else {
+                None
+            };
+            let tag_start = p;
+            if p < n && (bytes[p].is_ascii_alphabetic() || bytes[p] == b'_') {
+                p += 1;
+                while p < n && (bytes[p].is_ascii_alphanumeric() || bytes[p] == b'_') {
+                    p += 1;
+                }
+                let tag = &bytes[tag_start..p];
+                if let Some(q) = quote {
+                    if p < n && bytes[p] == q {
+                        p += 1;
+                    } else {
+                        i += 3;
+                        continue;
+                    }
+                }
+                while p < n && (bytes[p] == b' ' || bytes[p] == b'\t') {
+                    p += 1;
+                }
+                if p < n && (bytes[p] == b'\n' || bytes[p] == b'\r') {
+                    for k in i..p {
+                        is_code[k] = false;
+                    }
+                    if bytes[p] == b'\r' && p + 1 < n && bytes[p + 1] == b'\n' {
+                        is_code[p] = false;
+                        is_code[p + 1] = false;
+                        p += 2;
+                    } else {
+                        is_code[p] = false;
+                        p += 1;
+                    }
+                    while p < n {
+                        let line_start = p;
+                        while p < n && bytes[p] != b'\n' {
+                            is_code[p] = false;
+                            p += 1;
+                        }
+                        if p < n && bytes[p] == b'\n' {
+                            is_code[p] = false;
+                            p += 1;
+                        }
+                        let mut ts = line_start;
+                        while ts < p && (bytes[ts] == b' ' || bytes[ts] == b'\t') {
+                            ts += 1;
+                        }
+                        if ts + tag.len() <= p && &bytes[ts..ts + tag.len()] == tag {
+                            let after = ts + tag.len();
+                            if after == p || !(bytes[after].is_ascii_alphanumeric() || bytes[after] == b'_') {
+                                break;
+                            }
+                        }
+                    }
+                    i = p;
+                    continue;
+                }
+            }
+        }
+        i += 1;
+    }
+}
 
 /// Replace PHP dot concatenation (`.` and `.=`) with `+` and `+=`.
 /// Ignores occurrences in comments and string literals (via mask).
 /// Preserves `...` (ellipsis), `..` (range), and floating point numbers (e.g. `3.14`, `0.5`).
 fn replace_dot_operators(source: &str) -> (String, usize) {
-    let mask = build_code_mask(source);
+    let mut mask = build_code_mask(source);
+    mask_php_heredocs(source, &mut mask);
     replace_dot_operators_with_mask(source, &mask)
 }
 
 fn replace_dot_operators_with_file(source: &str, file_path: &str) -> (String, usize) {
-    let mask = build_code_mask_for_file(source, file_path);
+    let mut mask = build_code_mask_for_file(source, file_path);
+    mask_php_heredocs(source, &mut mask);
     replace_dot_operators_with_mask(source, &mask)
 }
 
@@ -8760,14 +9294,22 @@ fn void_annotation_range(source: &str, hint_start: usize, hint_end: usize) -> Op
     if hint_end > bytes.len() || hint_start > hint_end {
         return None;
     }
-    let mut colon = hint_start;
-    while colon > 0 && bytes[colon - 1].is_ascii_whitespace() {
-        colon -= 1;
+    let mut op_end = hint_start;
+    while op_end > 0 && bytes[op_end - 1].is_ascii_whitespace() {
+        op_end -= 1;
     }
-    if colon == 0 || bytes[colon - 1] != b':' {
+    let op_start = if op_end >= 2 && bytes[op_end - 2] == b'-' && bytes[op_end - 1] == b'>' {
+        op_end - 2
+    } else if op_end >= 1 && bytes[op_end - 1] == b':' {
+        op_end - 1
+    } else {
         return None;
+    };
+    let mut start = op_start;
+    while start > 0 && (bytes[start - 1] == b' ' || bytes[start - 1] == b'\t') {
+        start -= 1;
     }
-    Some((colon - 1, hint_end))
+    Some((start, hint_end))
 }
 
 fn format_call_args(slots: &[String], multiline: bool, indent: &str, had_trailing_comma: bool) -> String {
@@ -12738,7 +13280,7 @@ pub fn migrate_php_stdlib_to_rhp(source: &str, php_version: u32) -> (String, Vec
                     edits.push(TextEdit {
                         start: call_start,
                         end: close_paren + 1,
-                        replacement: format!("{}->join('')", arr),
+                        replacement: format!("{}.join('')", arr),
                     });
                 } else if args.len() == 2 {
                     let a0 = args[0].trim();
@@ -12751,7 +13293,7 @@ pub fn migrate_php_stdlib_to_rhp(source: &str, php_version: u32) -> (String, Vec
                     edits.push(TextEdit {
                         start: call_start,
                         end: close_paren + 1,
-                        replacement: format!("{}->join({})", recv, sep),
+                        replacement: format!("{}.join({})", recv, sep),
                     });
                 }
             }
@@ -12762,7 +13304,7 @@ pub fn migrate_php_stdlib_to_rhp(source: &str, php_version: u32) -> (String, Vec
                     edits.push(TextEdit {
                         start: call_start,
                         end: close_paren + 1,
-                        replacement: format!("{}->testRegex({})", subj, pat),
+                        replacement: format!("{}.testRegex({})", subj, pat),
                     });
                 } else if args.len() == 3 {
                     let pat = args[0].trim();
@@ -12782,9 +13324,9 @@ pub fn migrate_php_stdlib_to_rhp(source: &str, php_version: u32) -> (String, Vec
                     let h = wrap_receiver_if_needed(args[0]);
                     let n = args[1].trim();
                     let find_call = if args.len() == 3 {
-                        format!("{}->find({}, {})", h, n, args[2].trim())
+                        format!("{}.find({}, {})", h, n, args[2].trim())
                     } else {
-                        format!("{}->find({})", h, n)
+                        format!("{}.find({})", h, n)
                     };
                     if let Some(after_caps) = re_after_false.captures(&source[close_paren + 1..]) {
                         let m = after_caps.get(0).unwrap();
@@ -12880,33 +13422,130 @@ mod dot_operator_tests {
     #[test]
     fn test_interpolate_adjacent_concat_variables_reduces_dots() {
         let input1 = r#"
-            $a = 'Hello ' . $name;
-            $b = "Hi " . $user->name;
-            $c = `Count: ` . $items[0];
+            $a = 'Hello ' + $name;
+            $b = "Hi " + $user.name;
+            $c = `Count: ` + $items[0];
         "#;
         let (out1, count1) = interpolate_adjacent_concat_variables(input1, "test.rhp");
         assert!(out1.contains(r#"$a = "Hello {$name}";"#), "out1 was: {}", out1);
-        assert!(out1.contains(r#"$b = "Hi {$user->name}";"#), "out1 was: {}", out1);
+        assert!(out1.contains(r#"$b = "Hi {$user.name}";"#), "out1 was: {}", out1);
         assert!(out1.contains(r#"$c = "Count: {$items[0]}";"#), "out1 was: {}", out1);
         assert_eq!(count1, 1);
 
         let input2 = r#"
-            $a = $name . ' is here';
-            $b = $user->age . " years old";
-            $c = $role . ` is assigned`;
+            $a = $name + ' is here';
+            $b = $user.age + " years old";
+            $c = $role + ` is assigned`;
         "#;
         let (out2, count2) = interpolate_adjacent_concat_variables(input2, "test.rhp");
         assert!(out2.contains(r#"$a = "{$name} is here";"#), "out2 was: {}", out2);
-        assert!(out2.contains(r#"$b = "{$user->age} years old";"#), "out2 was: {}", out2);
+        assert!(out2.contains(r#"$b = "{$user.age} years old";"#), "out2 was: {}", out2);
         assert!(out2.contains(r#"$c = "{$role} is assigned";"#), "out2 was: {}", out2);
         assert_eq!(count2, 1);
 
         // Combined chained case:
-        // "hello " . $x . " how are you" -> `hello {$x} how are you`
-        let input3 = r#"$info = "hello " . $x . " how are you";"#;
+        // "hello " + $x + " how are you" -> "hello {$x} how are you"
+        let input3 = r#"$info = "hello " + $x + " how are you";"#;
         let (out3, count3) = interpolate_adjacent_concat_variables(input3, "test.rhp");
         assert_eq!(out3, r#"$info = "hello {$x} how are you";"#);
         assert_eq!(count3, 1);
+    }
+
+    #[test]
+    fn syntax_change_converts_dot_concat_and_arrow_member_access() {
+        let src = r#"<?php
+$msg = "Hi " . $user->name;
+$msg .= "!";
+$val = $user?->profile->getTitle();
+$dyn = $obj->{$field};
+$interp = "Hello {$user->name}";
+$q = $db
+    ->table('users')
+    ->get();
+"#;
+        let opts = MigrateOptions {
+            syntax_change: true,
+            ..Default::default()
+        };
+        let res = migrate_source_with_options(src, "app.php", opts);
+        let out = &res.migrated_content;
+        assert!(out.contains(r#"$msg = "Hi " + $user.name;"#), "got: {}", out);
+        assert!(out.contains(r#"$msg += "!";"#), "got: {}", out);
+        assert!(out.contains("$val = $user?.profile.getTitle();"), "got: {}", out);
+        assert!(out.contains("$dyn = $obj.{ $field };") || out.contains("$dyn = $obj.{$field};"), "got: {}", out);
+        assert!(out.contains(r#"$interp = "Hello {$user.name}";"#), "got: {}", out);
+        assert!(out.contains("$q = $db\n    .table('users')\n    .get();"), "got: {}", out);
+    }
+
+    #[test]
+    fn syntax_change_rejects_rerun_and_idempotent_migrate_requires_syntax_change_first() {
+        let dir = std::env::temp_dir().join(format!(
+            "rhp_syntax_change_test_{}_{}",
+            std::process::id(),
+            std::time::SystemTime::now()
+                .duration_since(std::time::UNIX_EPOCH)
+                .unwrap()
+                .as_nanos()
+        ));
+        std::fs::create_dir_all(&dir).unwrap();
+        let file = dir.join("sample.php");
+        std::fs::write(&file, "<?php\n$x = 'a' . $user->name;\n").unwrap();
+
+        // 1. Running `rhp migrate` before `--syntax-change` must error immediately
+        let err_pending = migrate_path(&dir, MigrateOptions::default()).unwrap_err();
+        assert_eq!(err_pending.kind(), std::io::ErrorKind::InvalidInput);
+
+        // 2. Running `rhp migrate --syntax-change` succeeds once
+        let sc_opts = MigrateOptions {
+            syntax_change: true,
+            init_manifest: false,
+            ..Default::default()
+        };
+        let sc_rep = migrate_path(&dir, sc_opts).unwrap();
+        assert_eq!(sc_rep.files_modified, 1);
+        let after_sc = std::fs::read_to_string(&file).unwrap();
+        assert!(after_sc.contains("$x = 'a' + $user.name;"), "got: {}", after_sc);
+
+        // 3. Running `rhp migrate --syntax-change` a second time must error
+        let err_rerun = migrate_path(&dir, sc_opts).unwrap_err();
+        assert_eq!(err_rerun.kind(), std::io::ErrorKind::AlreadyExists);
+
+        // 4. Running `rhp migrate` after `--syntax-change` succeeds and preserves `$user.name`
+        let norm_opts = MigrateOptions {
+            init_manifest: false,
+            ..Default::default()
+        };
+        let rep = migrate_path(&dir, norm_opts).unwrap();
+        assert_eq!(rep.files_scanned, 1);
+        let rhp_file = dir.join("sample.rhp");
+        let after_norm = std::fs::read_to_string(&rhp_file).unwrap();
+        assert!(after_norm.contains("$user.name"), "got: {}", after_norm);
+
+        let _ = std::fs::remove_dir_all(&dir);
+    }
+
+    #[test]
+    fn return_type_operator_migration_and_syntax_change_state_detection() {
+        let src = r#"
+fun add($a: int, $b: int): int {
+    return $a + $b;
+}
+$f = fn($x: int): int => $x * 2;
+$ternary = $cond ? add(1, 2) : 0;
+"#;
+        let (out, count) = migrate_return_type_operator(src);
+        assert_eq!(count, 2);
+        assert!(out.contains("fun add($a: int, $b: int) -> int {"));
+        assert!(out.contains("$f = fn($x: int) -> int => $x * 2;"));
+        assert!(out.contains("$ternary = $cond ? add(1, 2) : 0;"));
+
+        // Idempotent: second run makes 0 changes
+        let (out2, count2) = migrate_return_type_operator(&out);
+        assert_eq!(count2, 0);
+        assert_eq!(out2, out);
+
+        // Return-type `->` must NOT be misclassified as PendingArrow
+        assert_eq!(detect_syntax_change_state(&out, "math.rhp"), SyntaxChangeState::Neutral);
     }
 }
 
@@ -12947,12 +13586,12 @@ preg_match('/(\d+)/', $subj, $matches);
         assert!(out.contains("Response::headers()"), "got: {}", out);
         assert!(out.contains("Response::status(404)"), "got: {}", out);
         assert!(out.contains("Response::rawCookie('token', 'abc123XYZ', ['httponly' => true])"), "got: {}", out);
-        assert!(out.contains("$arr->join(',')"), "got: {}", out);
-        assert!(out.contains("$arr->join('')"), "got: {}", out);
-        assert!(out.contains("$h->find($n) != null"), "got: {}", out);
-        assert!(out.contains("$h->find($n) == null"), "got: {}", out);
+        assert!(out.contains("$arr.join(',')"), "got: {}", out);
+        assert!(out.contains("$arr.join('')"), "got: {}", out);
+        assert!(out.contains("$h.find($n) != null"), "got: {}", out);
+        assert!(out.contains("$h.find($n) == null"), "got: {}", out);
         assert!(out.contains("$pos = strpos($h, $n);"), "got: {}", out);
-        assert!(out.contains("$subj->testRegex('/\\d+/')"), "got: {}", out);
+        assert!(out.contains("$subj.testRegex('/\\d+/')"), "got: {}", out);
         assert!(out.contains("$matches = RegexMatch::get($subj, '/(\\d+)/');"), "got: {}", out);
     }
 

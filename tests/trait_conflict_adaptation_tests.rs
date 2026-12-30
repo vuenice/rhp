@@ -6,19 +6,19 @@ use rhp::{
 fn test_insteadof_conflict_resolution() {
     let source = r#"
         trait A {
-            public fun smallTalk(): string {
+            public fun smallTalk() -> string {
                 return 'a';
             }
-            public fun bigTalk(): string {
+            public fun bigTalk() -> string {
                 return 'A';
             }
         }
 
         trait B {
-            public fun smallTalk(): string {
+            public fun smallTalk() -> string {
                 return 'b';
             }
-            public fun bigTalk(): string {
+            public fun bigTalk() -> string {
                 return 'B';
             }
         }
@@ -31,8 +31,8 @@ fn test_insteadof_conflict_resolution() {
         }
 
         $talker = new Talker();
-        $small = $talker->smallTalk();
-        $big = $talker->bigTalk();
+        $small = $talker.smallTalk();
+        $big = $talker.bigTalk();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Conflict resolution with insteadof should succeed");
@@ -44,19 +44,19 @@ fn test_insteadof_conflict_resolution() {
 fn test_trait_aliasing_with_as() {
     let source = r#"
         trait A {
-            public fun smallTalk(): string {
+            public fun smallTalk() -> string {
                 return 'a';
             }
-            public fun bigTalk(): string {
+            public fun bigTalk() -> string {
                 return 'A';
             }
         }
 
         trait B {
-            public fun smallTalk(): string {
+            public fun smallTalk() -> string {
                 return 'b';
             }
-            public fun bigTalk(): string {
+            public fun bigTalk() -> string {
                 return 'B';
             }
         }
@@ -70,9 +70,9 @@ fn test_trait_aliasing_with_as() {
         }
 
         $at = new AliasedTalker();
-        $small = $at->smallTalk();
-        $big = $at->bigTalk();
-        $talk = $at->talk();
+        $small = $at.smallTalk();
+        $big = $at.bigTalk();
+        $talk = $at.talk();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Aliasing with 'as' should succeed");
@@ -85,19 +85,19 @@ fn test_trait_aliasing_with_as() {
 fn test_insteadof_multiple_exclusions() {
     let source = r#"
         trait T1 {
-            public fun greet(): string {
+            public fun greet() -> string {
                 return 'Hello from T1';
             }
         }
 
         trait T2 {
-            public fun greet(): string {
+            public fun greet() -> string {
                 return 'Hello from T2';
             }
         }
 
         trait T3 {
-            public fun greet(): string {
+            public fun greet() -> string {
                 return 'Hello from T3';
             }
         }
@@ -109,7 +109,7 @@ fn test_insteadof_multiple_exclusions() {
         }
 
         $g = new Greeter();
-        $res = $g->greet();
+        $res = $g.greet();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Multi-exclusion insteadof should succeed");
@@ -120,7 +120,7 @@ fn test_insteadof_multiple_exclusions() {
 fn test_trait_method_visibility_modification_with_as() {
     let source = r#"
         trait HelloWorld {
-            public fun sayHello(): string {
+            public fun sayHello() -> string {
                 return 'Hello World!';
             }
         }
@@ -130,8 +130,8 @@ fn test_trait_method_visibility_modification_with_as() {
                 sayHello as protected;
             }
 
-            public fun test(): string {
-                return $this->sayHello();
+            public fun test() -> string {
+                return $this.sayHello();
             }
         }
 
@@ -140,21 +140,21 @@ fn test_trait_method_visibility_modification_with_as() {
                 sayHello as private myPrivateHello;
             }
 
-            public fun testOriginal(): string {
-                return $this->sayHello();
+            public fun testOriginal() -> string {
+                return $this.sayHello();
             }
 
-            public fun testPrivate(): string {
-                return $this->myPrivateHello();
+            public fun testPrivate() -> string {
+                return $this.myPrivateHello();
             }
         }
 
         $c1 = new MyClass1();
-        $res1 = $c1->test();
+        $res1 = $c1.test();
 
         $c2 = new MyClass2();
-        $res2_orig = $c2->testOriginal();
-        $res2_priv = $c2->testPrivate();
+        $res2_orig = $c2.testOriginal();
+        $res2_priv = $c2.testPrivate();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Visibility modification with 'as' should succeed");
@@ -167,13 +167,13 @@ fn test_trait_method_visibility_modification_with_as() {
 fn test_class_method_precedence_over_conflicting_traits() {
     let source = r#"
         trait TraitX {
-            public fun compute(): int {
+            public fun compute() -> int {
                 return 10;
             }
         }
 
         trait TraitY {
-            public fun compute(): int {
+            public fun compute() -> int {
                 return 20;
             }
         }
@@ -182,13 +182,13 @@ fn test_class_method_precedence_over_conflicting_traits() {
             use TraitX, TraitY;
 
             // Class method takes precedence over trait collision
-            public fun compute(): int {
+            public fun compute() -> int {
                 return 999;
             }
         }
 
         $comp = new CustomComputer();
-        $res = $comp->compute();
+        $res = $comp.compute();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Class method overriding conflicting traits should succeed");
@@ -199,13 +199,13 @@ fn test_class_method_precedence_over_conflicting_traits() {
 fn test_unresolved_trait_collision_fails_compilation() {
     let source = r#"
         trait First {
-            public fun doWork(): string {
+            public fun doWork() -> string {
                 return 'first';
             }
         }
 
         trait Second {
-            public fun doWork(): string {
+            public fun doWork() -> string {
                 return 'second';
             }
         }
@@ -236,16 +236,16 @@ fn test_unresolved_trait_collision_fails_compilation() {
 fn test_traits_composing_traits_with_adaptations() {
     let source = r#"
         trait BaseA {
-            public fun ping(): string {
+            public fun ping() -> string {
                 return 'pongA';
             }
         }
 
         trait BaseB {
-            public fun ping(): string {
+            public fun ping() -> string {
                 return 'pongB';
             }
-            public fun extra(): string {
+            public fun extra() -> string {
                 return 'extraB';
             }
         }
@@ -262,9 +262,9 @@ fn test_traits_composing_traits_with_adaptations() {
         }
 
         $s = new Service();
-        $p1 = $s->ping();
-        $p2 = $s->pingB();
-        $ex = $s->extra();
+        $p1 = $s.ping();
+        $p2 = $s.pingB();
+        $ex = $s.extra();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Trait composing other traits with adaptations should succeed");
@@ -278,12 +278,12 @@ fn test_namespaced_trait_adaptations() {
     let source = r#"
         namespace App\Traits {
             trait Alpha {
-                public fun message(): string {
+                public fun message() -> string {
                     return 'alpha';
                 }
             }
             trait Beta {
-                public fun message(): string {
+                public fun message() -> string {
                     return 'beta';
                 }
             }
@@ -298,8 +298,8 @@ fn test_namespaced_trait_adaptations() {
             }
 
             $m = new Messenger();
-            $main = $m->message();
-            $alpha = $m->alphaMessage();
+            $main = $m.message();
+            $alpha = $m.alphaMessage();
         }
     "#;
 
@@ -312,10 +312,10 @@ fn test_namespaced_trait_adaptations() {
 fn test_invalid_insteadof_target_fails_compilation() {
     let source = r#"
         trait T1 {
-            public fun foo(): void {}
+            public fun foo() -> void {}
         }
         trait T2 {
-            public fun foo(): void {}
+            public fun foo() -> void {}
         }
         class Bad {
             use T1, T2 {
@@ -340,10 +340,10 @@ fn test_invalid_insteadof_target_fails_compilation() {
 fn test_invalid_insteadof_method_fails_compilation() {
     let source = r#"
         trait T1 {
-            public fun foo(): void {}
+            public fun foo() -> void {}
         }
         trait T2 {
-            public fun foo(): void {}
+            public fun foo() -> void {}
         }
         class Bad {
             use T1, T2 {

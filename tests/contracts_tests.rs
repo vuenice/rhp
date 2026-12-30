@@ -18,7 +18,7 @@ class IoException extends Exception {}
 #returns f64 | list<f64>
 #throws ValidationException
 #throws IoException
-fun compute($a: int, $b: array): float | array {
+fun compute($a: int, $b: array) -> float | array {
     #var $limit: u16
     $limit: int = 100;
     return 1.5;
@@ -42,7 +42,7 @@ class CustomException extends Exception {}
 #param $x: i32
 #returns u32
 #throws CustomException
-fun risky($x: int): int {
+fun risky($x: int) -> int {
     if ($x < 0) {
         throw new CustomException("negative");
     }
@@ -52,7 +52,7 @@ fun risky($x: int): int {
 #param $x: i32
 #returns u32
 #throws none
-fun safe($x: int): int {
+fun safe($x: int) -> int {
     try {
         return risky($x);
     } catch (CustomException $e) {
@@ -102,7 +102,7 @@ fn test_runtime_contract_guard_enforces_sized_scalar_bounds() {
 #param $x: u8
 #returns u8
 #throws none
-fun clampByte($x: int): int {
+fun clampByte($x: int) -> int {
     return $x;
 }
 $r = clampByte(42);
@@ -120,7 +120,7 @@ $r = clampByte(42);
 #param $x: u8
 #returns u8
 #throws none
-fun clampByte($x: int): int {
+fun clampByte($x: int) -> int {
     return $x;
 }
 $r = clampByte(300);
@@ -143,7 +143,7 @@ fn test_formatter_canonicalizes_contracts() {
 #param $b:list< map< string , u8|null > >
 #returns   f64|list< f64 >
 #throws   none
-fun compute($a: int, $b: array): float | array {
+fun compute($a: int, $b: array) -> float | array {
     #var   $limit :  u16
     $limit: int = 100;
     return 1.5;
@@ -170,13 +170,13 @@ fn test_error_unknown_directive_and_hash_comment() {
 
 #[test]
 fn test_error_sized_scalar_and_generics_in_regular_code() {
-    let err_scalar = parse("<?php\nfun f($x: u8): int { return 1; }\n").unwrap_err();
+    let err_scalar = parse("<?php\nfun f($x: u8) -> int { return 1; }\n").unwrap_err();
     assert!(format!("{}", err_scalar).contains("contract"));
 
-    let err_f64 = parse("<?php\nfun f($x: f64): float { return 1.0; }\n").unwrap_err();
+    let err_f64 = parse("<?php\nfun f($x: f64) -> float { return 1.0; }\n").unwrap_err();
     assert!(format!("{}", err_f64).contains("contract"));
 
-    let err_generic = parse("<?php\nfun f($x: list<int>): int { return 1; }\n").unwrap_err();
+    let err_generic = parse("<?php\nfun f($x: list<int>) -> int { return 1; }\n").unwrap_err();
     assert!(format!("{}", err_generic).contains("contract"));
 }
 
@@ -186,7 +186,7 @@ fn test_error_detached_contract_blank_line_or_comment() {
 #param $a: u8
 
 #returns u8
-fun f($a: int): int { return $a; }
+fun f($a: int) -> int { return $a; }
 "#;
     assert!(parse(blank_between).is_err());
 
@@ -194,20 +194,20 @@ fun f($a: int): int { return $a; }
 #param $a: u8
 #returns u8
 
-fun f($a: int): int { return $a; }
+fun f($a: int) -> int { return $a; }
 "#;
     assert!(parse(blank_before_target).is_err());
 
     let comment_between = r#"<?php
 #param $a: u8
 // comment
-fun f($a: int): int { return $a; }
+fun f($a: int) -> int { return $a; }
 "#;
     assert!(parse(comment_between).is_err());
 
     let same_line_semicolon = r#"<?php
 #param $a: u8; #returns u8
-fun f($a: int): int { return $a; }
+fun f($a: int) -> int { return $a; }
 "#;
     assert!(parse(same_line_semicolon).is_err());
 }
@@ -217,14 +217,14 @@ fn test_error_bad_refinement_and_param_mismatch() {
     let bad_refine = r#"<?php
 #param $a: string
 #returns u8
-fun f($a: int): int { return 1; }
+fun f($a: int) -> int { return 1; }
 "#;
     let err = parse_and_check(bad_refine).unwrap_err();
     assert!(format!("{}", err).contains("Rule 1: Refinement"));
 
     let missing_param = r#"<?php
 #returns u8
-fun f($a: int): int { return 1; }
+fun f($a: int) -> int { return 1; }
 "#;
     let err2 = parse_and_check(missing_param).unwrap_err();
     assert!(format!("{}", err2).contains("Rule 2: Params"));
@@ -233,14 +233,14 @@ fun f($a: int): int { return 1; }
 #param $b: u8
 #param $a: u8
 #returns u8
-fun f($a: int, $b: int): int { return 1; }
+fun f($a: int, $b: int) -> int { return 1; }
 "#;
     let err3 = parse_and_check(reordered_param).unwrap_err();
     assert!(format!("{}", err3).contains("Rule 2: Params"));
 
     let missing_returns = r#"<?php
 #param $a: u8
-fun f($a: int): int { return 1; }
+fun f($a: int) -> int { return 1; }
 "#;
     let err4 = parse_and_check(missing_returns).unwrap_err();
     assert!(format!("{}", err4).contains("Rule 3: Returns"));
@@ -250,14 +250,14 @@ fun f($a: int): int { return 1; }
 fn test_error_throws_rules() {
     let throws_nonexistent = r#"<?php
 #throws MissingException
-fun f(): void {}
+fun f() -> void {}
 "#;
     assert!(parse_and_check(throws_nonexistent).is_err());
 
     let throws_non_throwable = r#"<?php
 class NotAnException {}
 #throws NotAnException
-fun f(): void {}
+fun f() -> void {}
 "#;
     let err = parse_and_check(throws_non_throwable).unwrap_err();
     assert!(format!("{}", err).contains("Throwable"));
@@ -265,7 +265,7 @@ fun f(): void {}
     let uncaught_in_none = r#"<?php
 class AppException extends Exception {}
 #throws none
-fun f(): void {
+fun f() -> void {
     throw new AppException("boom");
 }
 "#;
@@ -276,7 +276,7 @@ fun f(): void {
 #[test]
 fn test_error_local_var_contract() {
     let name_mismatch = r#"<?php
-fun f(): void {
+fun f() -> void {
     #var $other: u8
     $x: int = 10;
 }
@@ -285,7 +285,7 @@ fun f(): void {
     assert!(format!("{}", err).contains("Rule 5: Local #var"));
 
     let out_of_range = r#"<?php
-fun f(): void {
+fun f() -> void {
     #var $x: u8
     $x: int = 300;
 }
@@ -303,13 +303,13 @@ interface Worker {
     #param $x: u8
     #returns u16
     #throws MyEx
-    public fun work($x: int): int;
+    public fun work($x: int) -> int;
 }
 class FastWorker implements Worker {
     #param $x: u16
     #returns u8
     #throws none
-    public fun work($x: int): int {
+    public fun work($x: int) -> int {
         return 1;
     }
 }
@@ -321,12 +321,12 @@ class FastWorker implements Worker {
 interface Worker {
     #param $x: u16
     #returns u16
-    public fun work($x: int): int;
+    public fun work($x: int) -> int;
 }
 class BadWorker implements Worker {
     #param $x: u8
     #returns u16
-    public fun work($x: int): int {
+    public fun work($x: int) -> int {
         return 1;
     }
 }
@@ -338,12 +338,12 @@ class BadWorker implements Worker {
 interface Worker {
     #param $x: u8
     #returns u8
-    public fun work($x: int): int;
+    public fun work($x: int) -> int;
 }
 class BadWorker implements Worker {
     #param $x: u8
     #returns u16
-    public fun work($x: int): int {
+    public fun work($x: int) -> int {
         return 1;
     }
 }
@@ -357,13 +357,13 @@ interface Worker {
     #param $x: u8
     #returns u8
     #throws none
-    public fun work($x: int): int;
+    public fun work($x: int) -> int;
 }
 class BadWorker implements Worker {
     #param $x: u8
     #returns u8
     #throws MyEx
-    public fun work($x: int): int {
+    public fun work($x: int) -> int {
         throw new MyEx("fail");
     }
 }
@@ -376,7 +376,7 @@ fn test_ast_attaches_contract_to_function_and_vardecl() {
     let code = r#"<?php
 #param $a: u8
 #returns u8
-fun f($a: int): int {
+fun f($a: int) -> int {
     #var $v: u16
     $v: int = 5;
     return $a;
@@ -406,7 +406,7 @@ fn test_regular_code_collection_keywords_and_reject_generics() {
 #param $d: list<u8>
 #param $e: map<string, u8>
 #returns i64
-fun process($a: list, $b: dict, $c: hashMap, $d: set, $e: array): int {
+fun process($a: list, $b: dict, $c: hashMap, $d: set, $e: array) -> int {
     $local_list: list = [];
     $local_dict: dict = [];
     $local_set: set = [];
@@ -425,9 +425,9 @@ fun process($a: list, $b: dict, $c: hashMap, $d: set, $e: array): int {
         "<?php\n$x: set<int> = [];\n",
         "<?php\n$x: hashMap<string, int> = [];\n",
         "<?php\n$x: array<int> = [];\n",
-        "<?php\nfun f($x: dict<string>): void {}\n",
-        "<?php\nfun f($x: hashMap<string, int>): void {}\n",
-        "<?php\nfun f(): list<int> { return []; }\n",
+        "<?php\nfun f($x: dict<string>) -> void {}\n",
+        "<?php\nfun f($x: hashMap<string, int>) -> void {}\n",
+        "<?php\nfun f() -> list<int> { return []; }\n",
     ] {
         assert!(
             parse(bad).is_err(),
@@ -444,7 +444,7 @@ fn test_bytes_and_rune_contracts_and_indexing() {
 #param $ch: rune
 #param $runes: list<rune>
 #returns u8 | null
-fun inspect($raw: bytes, $ch: rune, $runes: list): int | null {
+fun inspect($raw: bytes, $ch: rune, $runes: list) -> int | null {
     #var $buf: bytes
     $buf: bytes = byte("AB\x00");
     #var $items: list<rune>
@@ -463,7 +463,7 @@ fun inspect($raw: bytes, $ch: rune, $runes: list): int | null {
     // Strict separation: bytes contract must not refine string, and rune must not refine string
     let bad_bytes_on_string = r#"<?php
 #param $s: bytes
-fun f($s: string): void {}
+fun f($s: string) -> void {}
 "#;
     assert!(
         parse_and_check(bad_bytes_on_string).is_err(),
@@ -472,7 +472,7 @@ fun f($s: string): void {}
 
     let bad_rune_on_string = r#"<?php
 #param $r: rune
-fun f($r: string): void {}
+fun f($r: string) -> void {}
 "#;
     assert!(
         parse_and_check(bad_rune_on_string).is_err(),
@@ -486,7 +486,7 @@ fn test_runtime_contract_guard_for_bytes_and_rune() {
 #param $raw: bytes
 #param $ch: rune
 #returns u8
-fun first_byte($raw: bytes, $ch: rune): int {
+fun first_byte($raw: bytes, $ch: rune) -> int {
     return $raw[0];
 }
 return first_byte(byte("\x2A\x00"), rune("x"));
@@ -503,7 +503,7 @@ return first_byte(byte("\x2A\x00"), rune("x"));
     let bad_runtime = r#"<?php
 #param $raw: bytes
 #returns bytes
-fun take_bytes($raw: mixed): mixed {
+fun take_bytes($raw: mixed) -> mixed {
     return $raw;
 }
 $r = take_bytes("not-bytes");
@@ -531,13 +531,13 @@ fn test_string_subtype_contracts_and_variance() {
 interface Codec {
     #param $code: string<ascii, len 2..8>
     #returns string<utf8, nonempty>
-    public fun encode($code: string): string;
+    public fun encode($code: string) -> string;
 }
 
 class Utf8Codec implements Codec {
     #param $code: string<utf8>
     #returns string<ascii, nonempty>
-    public fun encode($code: string): string {
+    public fun encode($code: string) -> string {
         #var $tag: string<ascii, max 23>
         $tag: string = "OK";
         return $tag;
@@ -550,12 +550,12 @@ class Utf8Codec implements Codec {
     let bad_variance = r#"<?php
 interface StrictCodec {
     #returns string<ascii>
-    public fun tag(): string;
+    public fun tag() -> string;
 }
 
 class LooseCodec implements StrictCodec {
     #returns string<utf8>
-    public fun tag(): string {
+    public fun tag() -> string {
         return "hi";
     }
 }
@@ -569,12 +569,12 @@ class LooseCodec implements StrictCodec {
     let bad_disjoint = r#"<?php
 interface TextSink {
     #param $s: string<utf8>
-    public fun write($s: string): void;
+    public fun write($s: string) -> void;
 }
 
 class SjisSink implements TextSink {
     #param $s: string<sjis>
-    public fun write($s: string): void {}
+    public fun write($s: string) -> void {}
 }
 "#;
     assert!(
@@ -589,14 +589,14 @@ fn test_string_concat_lattice_and_literal_checks() {
 #param $a: string<ascii>
 #param $b: string<ascii>
 #returns string<ascii>
-fun join_ascii($a: string, $b: string): string {
+fun join_ascii($a: string, $b: string) -> string {
     return $a + ":" + $b;
 }
 
 #param $a: string<ascii>
 #param $b: string<utf8>
 #returns string<utf8>
-fun join_utf8($a: string, $b: string): string {
+fun join_utf8($a: string, $b: string) -> string {
     return $a + $b;
 }
 "#;
@@ -607,7 +607,7 @@ fun join_utf8($a: string, $b: string): string {
 #param $a: string<sjis>
 #param $b: string<utf8>
 #returns string<sjis>
-fun bad_join($a: string, $b: string): string {
+fun bad_join($a: string, $b: string) -> string {
     return $a + $b;
 }
 "#;
@@ -618,9 +618,9 @@ fun bad_join($a: string, $b: string): string {
 
     // Literal violating ascii / nonempty / max N
     for bad_lit in [
-        "<?php\n#param $s: string<ascii>\nfun f($s: string): void {}\nf(\"あ\");\n",
-        "<?php\n#param $s: string<nonempty>\nfun f($s: string): void {}\nf(\"\");\n",
-        "<?php\n#param $s: string<ascii, max 3>\nfun f($s: string): void {}\nf(\"abcd\");\n",
+        "<?php\n#param $s: string<ascii>\nfun f($s: string) -> void {}\nf(\"あ\");\n",
+        "<?php\n#param $s: string<nonempty>\nfun f($s: string) -> void {}\nf(\"\");\n",
+        "<?php\n#param $s: string<ascii, max 3>\nfun f($s: string) -> void {}\nf(\"abcd\");\n",
     ] {
         assert!(
             parse_and_check(bad_lit).is_err(),
@@ -635,7 +635,7 @@ fn test_string_flow_narrowing_and_runtime_guards() {
     let ok_flow = r#"<?php
 #param $s: string<utf8>
 #returns string<ascii>
-fun to_ascii_or_default($s: string): string {
+fun to_ascii_or_default($s: string) -> string {
     if (!Str::isAscii($s)) {
         return "DEFAULT";
     }
@@ -644,7 +644,7 @@ fun to_ascii_or_default($s: string): string {
 
 #param $s: string<utf8>
 #returns bool
-fun check_both($s: string): bool {
+fun check_both($s: string) -> bool {
     if (Str::isAscii($s)) {
         return true;
     }
@@ -666,7 +666,7 @@ return to_ascii_or_default("hello");
     let bad_runtime_ascii = r#"<?php
 #param $code: string<ascii, max 5>
 #returns string<ascii, max 5>
-fun accept_code($code: string): string {
+fun accept_code($code: string) -> string {
     return $code;
 }
 $dyn: string = "あいう";
@@ -712,8 +712,8 @@ fn test_sso_ascii_fast_paths_and_profiler_stats() {
     let code = r#"<?php
 #param $code: string<ascii, max 23>
 #returns string<ascii>
-fun pick_char($code: string): string {
-    if ($code->length() == 5 && $code->runeLen() == 5) {
+fun pick_char($code: string) -> string {
+    if ($code.length() == 5 && $code.runeLen() == 5) {
         return $code[1];
     }
     return "";
@@ -864,7 +864,7 @@ $x: int = 10;
 
     // Formatter canonicalization
     let unformatted = r#"<?php
-fun f(): void {
+fun f() -> void {
     #const   $limit :  u16
     $limit: int = 10;
 }

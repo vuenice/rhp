@@ -83,8 +83,8 @@ class User {
 #[test]
 fn test_template_compilation_to_generated_code() {
     let template_source = r#"<div class="user-card">
-  @if($user->isAdmin)
-    <h1>Admin Portal: <@ $user->name @></h1>
+  @if($user.isAdmin)
+    <h1>Admin Portal: <@ $user.name @></h1>
   @endif
   @for($i = 0; $i < 3; $i++)
     <p>Item <@ $i @></p>

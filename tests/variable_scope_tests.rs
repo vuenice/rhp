@@ -5,7 +5,7 @@ use rhp::{run_source_with_vm, PhpValue};
 #[test]
 fn test_let_block_scope_shadowing_runtime_isolation() {
     let source = r#"
-        fun compute(): int {
+        fun compute() -> int {
             #let $x: int
             $x: int = 10;
             if (true) {
@@ -25,7 +25,7 @@ fn test_let_block_scope_shadowing_runtime_isolation() {
 #[test]
 fn test_let_block_scope_out_of_scope_is_type_error() {
     let source = r#"
-        fun bad(): int {
+        fun bad() -> int {
             if (true) {
                 #let $secret: int
                 $secret: int = 42;
@@ -45,7 +45,7 @@ fn test_let_block_scope_out_of_scope_is_type_error() {
 #[test]
 fn test_const_block_scope_shadowing_and_isolation() {
     let source = r#"
-        fun compute(): int {
+        fun compute() -> int {
             #const $limit: int
             $limit: int = 5;
             if (true) {
@@ -66,7 +66,7 @@ fn test_closure_auto_captures_outer_variables_without_use() {
     let source = r#"
         $factor = 3;
         $offset = 4;
-        $fn = fn($n: int): int {
+        $fn = fn($n: int) -> int {
             return $n * $factor + $offset;
         };
         $result = $fn(10);

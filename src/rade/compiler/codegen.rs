@@ -169,7 +169,7 @@ impl CodeGenerator {
         };
 
         if is_closure {
-            lines.push("return fn($__data: dict): string {".to_string());
+            lines.push("return fn($__data: dict) -> string {".to_string());
         }
 
         // Initialize accumulator: $__out = "";

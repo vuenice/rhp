@@ -306,7 +306,7 @@ fn test_float_comparison_checks_maximum_decimal_point() {
         $c6 = (0.0005 == 0.0006);
 
         // 3. Different decimal points: checked up to maximum decimal point
-        // 1.23 (2 decimals) vs 1.234 (3 decimals) -> max is 3 -> 1.230 != 1.234
+        // 1.23 (2 decimals) vs 1.234 (3 decimals).max is 3 -> 1.230 != 1.234
         $c7 = (1.23 == 1.234);
         $c8 = (1.23 != 1.234);
 

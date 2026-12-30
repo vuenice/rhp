@@ -20,14 +20,14 @@ fn pure_function_allows_pure_calls_and_rejects_io() {
 #pure
 #param $x: int
 #returns int
-fun addOne($x: int): int {
+fun addOne($x: int) -> int {
     return $x + 1;
 }
 
 #pure
 #param $x: int
 #returns int
-fun addTwo($x: int): int {
+fun addTwo($x: int) -> int {
     return addOne($x) + 1;
 }
 "#;
@@ -65,9 +65,9 @@ fun logAndQuery($msg: string) {
     let bad_src = r#"<?php
 #effects(io)
 #returns string
-fun fetchSomething(): string {
+fun fetchSomething() -> string {
     $res = HTTP::get("https://example.com");
-    return $res->body();
+    return $res.body();
 }
 "#;
     let err = typecheck(bad_src).expect_err("expected EffectNotAllowed for net");
@@ -83,8 +83,8 @@ fn compiler_distinguishes_pure_vs_impure_closures() {
     let src = r#"<?php
 #pure
 #returns int
-fun runPure(): int {
-    $pureFn = fn($x: int): int => $x * 2;
+fun runPure() -> int {
+    $pureFn = fn($x: int) -> int => $x * 2;
     return $pureFn(21);
 }
 "#;
@@ -95,7 +95,7 @@ fun runPure(): int {
 #pure
 #returns void
 fun runImpure() {
-    $impureFn = fn($x: int): int {
+    $impureFn = fn($x: int) -> int {
         println($x);
         return $x;
     };
@@ -116,8 +116,8 @@ fun runImpure() {
 #[test]
 fn pure_vs_impure_closure_type_is_recorded() {
     let src = r#"<?php
-$pure = fn($x: int): int => $x + 1;
-$impure = fn($x: int): int {
+$pure = fn($x: int) -> int => $x + 1;
+$impure = fn($x: int) -> int {
     println($x);
     return $x;
 };
@@ -149,7 +149,7 @@ fn colocated_test_blocks_are_skipped_at_runtime_and_run_by_test_runner() {
 #pure
 #param $n: int
 #returns int
-fun double($n: int): int {
+fun double($n: int) -> int {
     return $n * 2;
 }
 
@@ -235,7 +235,7 @@ fn pillar_a_canonical_method_and_facade_lint_and_fix() {
     let src = r#"<?php
 $a = strtolower($name);
 $b = strtolower(123);
-$c = string($name)->lowerCase();
+$c = string($name).lowerCase();
 $d = json_encode($data);
 $e = array_map($fn, $items);
 $f = abs(-5);
@@ -248,11 +248,11 @@ $f = abs(-5);
     assert!(codes.contains(&"canonical-facade-call"), "codes: {:?}", codes);
 
     let fixed = rhp::lint::rules::fix_lint_rules(src);
-    assert!(fixed.contains("$name->lowerCase()"), "fixed:\n{}", fixed);
-    assert!(fixed.contains("string(123)->lowerCase()"), "fixed:\n{}", fixed);
-    assert!(fixed.contains("string($name)->lowerCase()"), "fixed:\n{}", fixed);
+    assert!(fixed.contains("$name.lowerCase()"), "fixed:\n{}", fixed);
+    assert!(fixed.contains("string(123).lowerCase()"), "fixed:\n{}", fixed);
+    assert!(fixed.contains("string($name).lowerCase()"), "fixed:\n{}", fixed);
     assert!(fixed.contains("Json::encode($data)"), "fixed:\n{}", fixed);
-    assert!(fixed.contains("$items->map($fn)"), "fixed:\n{}", fixed);
+    assert!(fixed.contains("$items.map($fn)"), "fixed:\n{}", fixed);
     assert!(fixed.contains("Math::abs(-5)"), "fixed:\n{}", fixed);
 }
 

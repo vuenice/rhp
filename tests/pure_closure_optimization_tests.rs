@@ -8,30 +8,30 @@ fn test_closure_category_classification_in_ir() {
     class Service {
         public $factor: int = 10;
 
-        public fun testCategories(): array {
-            // 1. Pure non-capturing closure (no $this, no upvalues) -> should NOT capture $this!
-            $pureNonCap = fn($x: int): int {
+        public fun testCategories() -> array {
+            // 1. Pure non-capturing closure (no $this, no upvalues).should NOT capture $this!
+            $pureNonCap = fn($x: int) -> int {
                 return $x * 2;
             };
 
             // 2. Pure non-capturing arrow function
-            $pureArrow = fn($x: int): int => $x + 5;
+            $pureArrow = fn($x: int) -> int => $x + 5;
 
             // 3. Pure $this-capturing closure
-            $thisClosure = fn(): int {
-                return $this->factor;
+            $thisClosure = fn() -> int {
+                return $this.factor;
             };
 
             // 4. Pure value-capturing small closure (1 variable)
             $multiplier = 3;
-            $valClosure = fn($x: int): int {
+            $valClosure = fn($x: int) -> int {
                 return $x * $multiplier;
             };
 
             // 5. Pure value-capturing small arrow fn(2 variables)
             $a = 2;
             $b = 4;
-            $valArrow = fn($x: int): int => $x + $a + $b;
+            $valArrow = fn($x: int) -> int => $x + $a + $b;
 
             return [
                 $pureNonCap(7),
@@ -44,7 +44,7 @@ fn test_closure_category_classification_in_ir() {
     }
 
     $svc = new Service();
-    $res = $svc->testCategories();
+    $res = $svc.testCategories();
     "#;
 
     let module = compile_source(code).expect("Compile source failed");
@@ -95,15 +95,15 @@ fn test_this_elision_optimization() {
     // the compiler must elide $this from upvalues, making it PureNonCapturing!
     let code = r#"
     class DataFilter {
-        public fun makeGreeter(): callable {
-            return fn($name: string): string {
+        public fun makeGreeter() -> callable {
+            return fn($name: string) -> string {
                 return "Hello " + $name;
             };
         }
     }
 
     $df = new DataFilter();
-    $cb = $df->makeGreeter();
+    $cb = $df.makeGreeter();
     "#;
 
     let module = compile_source(code).expect("Compilation failed");

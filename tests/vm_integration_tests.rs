@@ -88,14 +88,14 @@ fn test_arithmetic_bitwise_unary_and_short_circuit_execution() {
 #[test]
 fn test_functions_recursion_default_and_skipped_arguments_and_type_contracts() {
     let source = r#"
-        fun fib($n: int): int {
+        fun fib($n: int) -> int {
             if ($n <= 1) {
                 return $n;
             }
             return fib($n - 1) + fib($n - 2);
         }
 
-        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05, $discount: float = 0.0): float {
+        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05, $discount: float = 0.0) -> float {
             $subtotal = $quantity * $price;
             $tax = $subtotal * $taxRate;
             $total: float = $subtotal + $tax - $discount;
@@ -119,7 +119,7 @@ fn test_functions_recursion_default_and_skipped_arguments_and_type_contracts() {
     );
 
     let named_source = r#"
-        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05): float {
+        fun calculateTotal($quantity: int, $price: float, $taxRate: float = 0.05) -> float {
             return $quantity * $price;
         }
         $res = calculateTotal('price' => 50.0, 'quantity' => 2);
@@ -128,7 +128,7 @@ fn test_functions_recursion_default_and_skipped_arguments_and_type_contracts() {
     assert_eq!(named_vm.get_main_variable("$res"), Some(&PhpValue::Float(100.0)));
 
     let colon_source = r#"
-        fun calculateTotal($quantity: int, $price: float): float {
+        fun calculateTotal($quantity: int, $price: float) -> float {
             return $quantity * $price;
         }
         $res = calculateTotal(price: 50.0, quantity: 2);
@@ -139,10 +139,10 @@ fn test_functions_recursion_default_and_skipped_arguments_and_type_contracts() {
 #[test]
 fn test_runtime_boundary_type_contract_enforcement_and_stack_trace() {
     // Bypass static type-checker using `lower_program(..., None)` so a dynamic runtime type mismatch hits `OpCode::AssertType`
-    let source = r#"fun requireInt($x: int): int {
+    let source = r#"fun requireInt($x: int) -> int {
     return $x + 1;
 }
-fun caller($val: mixed): int {
+fun caller($val: mixed) -> int {
     return requireInt($val);
 }
 $boom = caller('not-an-int');
@@ -184,16 +184,16 @@ fn test_subtyped_collections_and_fluent_arrow_closure_chaining() {
     let source = r#"
         $multiplier = 3;
         $numbers = Arr::list([1, 2, 3, 4, 5])
-            ->map(fn($n) => $n * $multiplier)
-            ->filter(fn($n) => $n > 6);
+            .map(fn($n) => $n * $multiplier)
+            .filter(fn($n) => $n > 6);
 
-        $sum = $numbers->reduce(fn($acc, $n) => $acc + $n, 0);
+        $sum = $numbers.reduce(fn($acc, $n) => $acc + $n, 0);
 
         $dict = Arr::dict(['host' => 'localhost', 'port' => 8080]);
         $host = $dict['host'];
 
         $set = Arr::set([10, 20, 20, 30, 10]);
-        $setCount = $set->count();
+        $setCount = $set.count();
 
         return [$numbers, $sum, $host, $setCount];
     "#;
@@ -282,11 +282,11 @@ fn test_classes_inheritance_constructor_promotion_readonly_enums_and_try_catch()
         }
 
         interface Payable {
-            public fun total(): float;
+            public fun total() -> float;
         }
 
         class BaseEntity {
-            public fun describe(): string {
+            public fun describe() -> string {
                 return 'entity';
             }
         }
@@ -299,8 +299,8 @@ fn test_classes_inheritance_constructor_promotion_readonly_enums_and_try_catch()
                 private $amount: float
             ) {}
 
-            public fun total(): float {
-                return $this->amount;
+            public fun total() -> float {
+                return $this.amount;
             }
         }
 
@@ -312,7 +312,7 @@ fn test_classes_inheritance_constructor_promotion_readonly_enums_and_try_catch()
 
         $caughtMsg = 'none';
         try {
-            $t = $order?->total() ?? 0.0;
+            $t = $order?.total() ?? 0.0;
             if ($t > 50.0) {
                 throw 'Over limit';
             }
@@ -320,7 +320,7 @@ fn test_classes_inheritance_constructor_promotion_readonly_enums_and_try_catch()
             $caughtMsg = $e;
         }
 
-        return [$order->id, $order->total(), $order->describe(), $isPayable, $isBase, $status->value, $currency, $caughtMsg];
+        return [$order.id, $order.total(), $order.describe(), $isPayable, $isBase, $status.value, $currency, $caughtMsg];
     "#;
 
     let result = run_source(source).expect("OOP and exception handling should succeed");
@@ -347,7 +347,7 @@ fn test_readonly_property_mutation_outside_constructor_fails_at_runtime() {
             public fun __construct(public readonly $id: int) {}
         }
         $acc = new Account(1);
-        $acc->id = 2;
+        $acc.id = 2;
     "#;
 
     let program = parse(source).unwrap();
@@ -370,8 +370,8 @@ fn test_async_future_concurrent_core_destructuring_and_post_response_defer_order
     let source = r#"
         $id = 7;
         [$user, $posts] = Future::all([
-            fn() => DB::table('users')->find($id),
-            fn() => HTTP::get("https://api.example.com/posts?user={$id}")->json()
+            fn() => DB::table('users').find($id),
+            fn() => HTTP::get("https://api.example.com/posts?user={$id}").json()
         ]);
 
         $fastest = Future::any([
@@ -379,7 +379,7 @@ fn test_async_future_concurrent_core_destructuring_and_post_response_defer_order
             fn() => 'secondary_ok'
         ]);
 
-        $delayed = Future::delayed(10, fn() => 'resumed')->wait();
+        $delayed = Future::delayed(10, fn() => 'resumed').wait();
 
         print('body;');
         defer {
@@ -389,7 +389,7 @@ fn test_async_future_concurrent_core_destructuring_and_post_response_defer_order
             print('defer2;');
         }
 
-        return [$user->id, $posts['status'], $fastest, $delayed];
+        return [$user.id, $posts['status'], $fastest, $delayed];
     "#;
 
     let mut source_map = SourceMap::new();
@@ -591,7 +591,7 @@ fn test_dynamic_value_enum_and_copy_on_write_semantics() {
 
     // 4. VM runtime: Array Copy-on-Write across fun calls
     let source_func_cow = r#"
-        fun mutateList($items: array): array {
+        fun mutateList($items: array) -> array {
             $items[0] = 777;
             $items[] = 888;
             return $items;
@@ -634,7 +634,7 @@ fn test_dynamic_value_enum_and_copy_on_write_semantics() {
 
     // 4c. VM runtime: Explicit pass-by-reference mutates caller variable in-place
     let source_by_ref = r#"
-        fun mutateByRef(&$items: array): void {
+        fun mutateByRef(&$items: array) -> void {
             $items[0] = 555;
             $items[] = 666;
         }
@@ -659,10 +659,10 @@ fn test_dynamic_value_enum_and_copy_on_write_semantics() {
 
         $c1 = new Customer();
         $c2 = $c1;
-        $c2->name = 'Updated';
+        $c2.name = 'Updated';
 
         $c3 = clone $c1;
-        $c3->name = 'Cloned';
+        $c3.name = 'Cloned';
     "#;
     let (vm, _) = run_source_with_vm(source_obj_ref).expect("Object ref execution should pass");
     let c1 = vm.get_main_variable("$c1").unwrap();
@@ -729,7 +729,7 @@ fn test_vm_runtime_type_casting_and_collection_boundary_contracts() {
 
     // 2. Runtime Collection & Scalar Boundary Contracts: List $arr, Dict $arr, int $id, string $title
     let source_contracts = r#"
-        fun formatEntry($id: int, $title: string, $items: List, $config: Dict): List {
+        fun formatEntry($id: int, $title: string, $items: List, $config: Dict) -> List {
             return $items;
         }
 
