@@ -149,51 +149,51 @@ fn test_dict_fluent_laravel_collection_methods() {
         ]);
 
         // 1. keys() and values()
-        $keys = $product->keys();
-        $values = $product->values();
+        $keys = $product.keys();
+        $values = $product.values();
 
         // 2. get(), has(), hasAny()
-        $price = $product->get('price');
-        $missing = $product->get('sku', 'DEFAULT-SKU');
-        $hasName = $product->has('name');
-        $hasMissing = $product->has('unknown');
-        $hasAny = $product->hasAny(['sku', 'discount']);
+        $price = $product.get('price');
+        $missing = $product.get('sku', 'DEFAULT-SKU');
+        $hasName = $product.has('name');
+        $hasMissing = $product.has('unknown');
+        $hasAny = $product.hasAny(['sku', 'discount']);
 
         // 3. put(), pull(), forget()
-        $product->put('in_stock', true);
-        $pulledDiscount = $product->pull('discount');
-        $product->forget('tax');
+        $product.put('in_stock', true);
+        $pulledDiscount = $product.pull('discount');
+        $product.forget('tax');
 
         // 4. map() with ($val, $key) and keys preserved
         $prices = Arr::dict(['item1' => 10, 'item2' => 20])
-            ->map(fn($v, $k) => $v * 2);
+            .map(fn($v, $k) => $v * 2);
 
         // 5. mapWithKeys()
         $keyed = Arr::dict(['first' => 1, 'second' => 2])
-            ->mapWithKeys(fn($v, $k) => ['key_' + $k => $v * 10]);
+            .mapWithKeys(fn($v, $k) => ['key_' + $k => $v * 10]);
 
         // 6. filter() and reject()
         $filtered = Arr::dict(['a' => 10, 'b' => 5, 'c' => 20])
-            ->filter(fn($v, $k) => $v > 8);
+            .filter(fn($v, $k) => $v > 8);
 
         $rejected = Arr::dict(['a' => 10, 'b' => 5, 'c' => 20])
-            ->reject(fn($v, $k) => $v > 8);
+            .reject(fn($v, $k) => $v > 8);
 
         // 7. reduce()
         $reduced = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3])
-            ->reduce(fn($acc, $v, $k) => $acc + $v, 0);
+            .reduce(fn($acc, $v, $k) => $acc + $v, 0);
 
         // 8. first(), last(), firstKey(), lastKey()
-        $firstVal = Arr::dict(['x' => 'first_val', 'y' => 'second_val'])->first();
-        $lastVal = Arr::dict(['x' => 'first_val', 'y' => 'second_val'])->last();
-        $firstK = Arr::dict(['alpha' => 1, 'beta' => 2])->firstKey();
-        $lastK = Arr::dict(['alpha' => 1, 'beta' => 2])->lastKey();
+        $firstVal = Arr::dict(['x' => 'first_val', 'y' => 'second_val']).first();
+        $lastVal = Arr::dict(['x' => 'first_val', 'y' => 'second_val']).last();
+        $firstK = Arr::dict(['alpha' => 1, 'beta' => 2]).firstKey();
+        $lastK = Arr::dict(['alpha' => 1, 'beta' => 2]).lastKey();
 
         // 9. only(), except(), flip(), merge()
-        $onlyName = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3])->only(['a', 'c']);
-        $exceptB = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3])->except(['b']);
-        $flipped = Arr::dict(['role' => 'admin', 'status' => 'active'])->flip();
-        $merged = Arr::dict(['a' => 1])->merge(Arr::dict(['b' => 2, 'a' => 99]));
+        $onlyName = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3]).only(['a', 'c']);
+        $exceptB = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3]).except(['b']);
+        $flipped = Arr::dict(['role' => 'admin', 'status' => 'active']).flip();
+        $merged = Arr::dict(['a' => 1]).merge(Arr::dict(['b' => 2, 'a' => 99]));
 
         return [
             $keys,
@@ -309,30 +309,30 @@ fn test_dict_sorting_reverse_and_json_methods() {
         ]);
 
         // 1. sortKeys() and sortKeysDesc()
-        $byKeyAsc = $dict->sortKeys();
-        $byKeyDesc = $dict->sortKeysDesc();
+        $byKeyAsc = $dict.sortKeys();
+        $byKeyDesc = $dict.sortKeysDesc();
 
         // 2. sort() (by values)
-        $byValAsc = $dict->sort();
+        $byValAsc = $dict.sort();
 
         // 3. reverse()
-        $reversed = $dict->reverse();
+        $reversed = $dict.reverse();
 
         // 4. Numeric aggregates: sum, avg, min, max, count
-        $sum = $dict->sum();
-        $avg = $dict->avg();
-        $min = $dict->min();
-        $max = $dict->max();
-        $count = $dict->count();
+        $sum = $dict.sum();
+        $avg = $dict.avg();
+        $min = $dict.min();
+        $max = $dict.max();
+        $count = $dict.count();
 
         // 5. chunk(), take(), skip(), slice()
-        $chunked = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3, 'd' => 4])->chunk(2);
-        $taken = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3])->take(2);
-        $skipped = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3])->skip(1);
-        $sliced = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3])->slice(1, 1);
+        $chunked = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3, 'd' => 4]).chunk(2);
+        $taken = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3]).take(2);
+        $skipped = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3]).skip(1);
+        $sliced = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3]).slice(1, 1);
 
         // 6. toJson()
-        $json = Arr::dict(['name' => 'John', 'age' => 30, 'active' => true])->toJson();
+        $json = Arr::dict(['name' => 'John', 'age' => 30, 'active' => true]).toJson();
 
         return [
             $byKeyAsc,
@@ -424,16 +424,16 @@ fn test_dict_diff_and_intersect_helpers() {
         $dict2 = Arr::dict(['b' => 2, 'c' => 4, 'd' => 5]);
 
         // diff: entries in dict1 whose values are not in dict2
-        $diff = $dict1->diff($dict2);
+        $diff = $dict1.diff($dict2);
 
         // diffKeys: entries in dict1 whose keys are not in dict2
-        $diffKeys = $dict1->diffKeys($dict2);
+        $diffKeys = $dict1.diffKeys($dict2);
 
         // intersect: entries in dict1 whose values are in dict2
-        $intersect = $dict1->intersect($dict2);
+        $intersect = $dict1.intersect($dict2);
 
         // intersectKeys: entries in dict1 whose keys are in dict2
-        $intersectKeys = $dict1->intersectKeys($dict2);
+        $intersectKeys = $dict1.intersectKeys($dict2);
 
         return [
             $diff,
@@ -608,7 +608,7 @@ fn test_arr_macro_registration_and_dict_execution() {
 
     let source = r#"
         Arr::macro('upperValues', fn() {
-            return $this->map(fn($v, $k) => strtoupper($v));
+            return $this.map(fn($v, $k) => strtoupper($v));
         });
 
         $dict = Arr::dict([
@@ -616,11 +616,11 @@ fn test_arr_macro_registration_and_dict_execution() {
             'farewell' => 'goodbye',
         ]);
 
-        $upper = $dict->upperValues();
+        $upper = $dict.upperValues();
 
         Arr::macro('toHeaderLine', fn($sep = ': ') {
             $lines = [];
-            foreach ($this->all() as $k => $v) {
+            foreach ($this.all() as $k => $v) {
                 $lines[] = $k + $sep + $v;
             }
             return implode("\n", $lines);
@@ -629,7 +629,7 @@ fn test_arr_macro_registration_and_dict_execution() {
         $headers = Arr::dict([
             'Content-Type' => 'application/json',
             'Authorization' => 'Bearer token123',
-        ])->toHeaderLine();
+        ]).toHeaderLine();
 
         return Arr::dict(['upper' => $upper, 'headers' => $headers]);
     "#;
@@ -659,8 +659,8 @@ fn test_dict_type_boundary_contracts() {
 
     // 1. Function boundary contract with `Dict` parameter and return type
     let source = r#"
-        fun mergeWithDefaults($options: Dict): Dict {
-            return $options->merge(Arr::dict(['timeout' => 30, 'retries' => 3]));
+        fun mergeWithDefaults($options: Dict) -> Dict {
+            return $options.merge(Arr::dict(['timeout' => 30, 'retries' => 3]));
         }
 
         $input = Arr::dict(['timeout' => 60, 'debug' => true]);
@@ -680,8 +680,8 @@ fn test_dict_type_boundary_contracts() {
 
     // 2. Static type boundary contract rejection at compile-time
     let source_compile_invalid = r#"
-        fun requireDict($items: Dict): int {
-            return $items->count();
+        fun requireDict($items: Dict) -> int {
+            return $items.count();
         }
 
         requireDict('not a dict');
@@ -698,11 +698,11 @@ fn test_dict_type_boundary_contracts() {
 
     // 3. Unnarrowed `mixed` cannot cross into `Dict` boundary at compile time
     let source_mixed_invalid = r#"
-        fun requireDictDynamic($items: Dict): int {
-            return $items->count();
+        fun requireDictDynamic($items: Dict) -> int {
+            return $items.count();
         }
 
-        fun testBridge($x: mixed): int {
+        fun testBridge($x: mixed) -> int {
             return requireDictDynamic($x);
         }
 
@@ -723,10 +723,10 @@ fn test_dict_lowercase_type_hint_and_local_scope() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        fun configureApp($config: dict): dict {
+        fun configureApp($config: dict) -> dict {
             $scoped: dict = [];
-            $scoped['app_name'] = $config->get('name', 'MyApp');
-            $scoped['env'] = $config->get('env', 'production');
+            $scoped['app_name'] = $config.get('name', 'MyApp');
+            $scoped['env'] = $config.get('env', 'production');
             $scoped['ready'] = true;
             return $scoped;
         }

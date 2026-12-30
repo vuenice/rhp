@@ -4,7 +4,7 @@ use rhp::{run_source, ExecutionError, PhpValue, RuntimeErrorKind};
 fn test_basic_invokable_object() {
     let source = r#"
         class CreateSite {
-            public fun __invoke($domain: string): string {
+            public fun __invoke($domain: string) -> string {
                 return "site created: " + $domain;
             }
         }
@@ -25,11 +25,11 @@ fn test_laravel_single_action_controller_pattern() {
             private $environment: string;
 
             public fun __construct($env: string) {
-                $this->environment = $env;
+                $this.environment = $env;
             }
 
-            public fun __invoke($data: array): string {
-                return "Created site [" + $data["name"] + "] on " + $this->environment;
+            public fun __invoke($data: array) -> string {
+                return "Created site [" + $data["name"] + "] on " + $this.environment;
             }
         }
 
@@ -48,9 +48,9 @@ fn test_invokable_object_state_mutation() {
         class HitCounter {
             public $hits: int = 0;
 
-            public fun __invoke($step: int = 1): int {
-                $this->hits += $step;
-                return $this->hits;
+            public fun __invoke($step: int = 1) -> int {
+                $this.hits += $step;
+                return $this.hits;
             }
         }
 
@@ -58,7 +58,7 @@ fn test_invokable_object_state_mutation() {
         $c1 = $counter();
         $c2 = $counter(5);
         $c3 = $counter(10);
-        return [$c1, $c2, $c3, $counter->hits];
+        return [$c1, $c2, $c3, $counter.hits];
     "#;
 
     let result = run_source(source).expect("Stateful invokable object execution should succeed");
@@ -77,7 +77,7 @@ fn test_invokable_object_state_mutation() {
 fn test_invokable_object_recursion_via_this() {
     let source = r#"
         class Factorial {
-            public fun __invoke($n: int): int {
+            public fun __invoke($n: int) -> int {
                 if ($n <= 1) {
                     return 1;
                 }
@@ -98,7 +98,7 @@ fn test_invokable_object_recursion_via_this() {
 fn test_invokable_object_trait_and_inheritance() {
     let source = r#"
         trait InvokableLogger {
-            public fun __invoke($msg: string): string {
+            public fun __invoke($msg: string) -> string {
                 return "[LOG] " + $msg;
             }
         }
@@ -121,12 +121,12 @@ fn test_invokable_object_trait_and_inheritance() {
 fn test_invokable_object_as_callable_boundary_parameter() {
     let source = r#"
         class ActionHandler {
-            public fun __invoke($input: string): string {
+            public fun __invoke($input: string) -> string {
                 return "processed: " + $input;
             }
         }
 
-        fun dispatch($action: callable, $param: string): string {
+        fun dispatch($action: callable, $param: string) -> string {
             return $action($param);
         }
 
@@ -142,7 +142,7 @@ fn test_invokable_object_as_callable_boundary_parameter() {
 fn test_immediate_instantiation_invokable_call() {
     let source = r#"
         class Formatter {
-            public fun __invoke($s: string): string {
+            public fun __invoke($s: string) -> string {
                 return ">>> " + $s + " <<<";
             }
         }
@@ -159,7 +159,7 @@ fn test_immediate_instantiation_invokable_call() {
 fn test_invokable_stored_in_array() {
     let source = r#"
         class GreetingAction {
-            public fun __invoke($target: string): string {
+            public fun __invoke($target: string) -> string {
                 return "Hello, " + $target + "!";
             }
         }

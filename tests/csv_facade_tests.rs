@@ -47,7 +47,7 @@ fn test_csv_facade_memory_stream_fputcsv_and_fgetcsv() {
         $row1 = Csv::fgetcsv($fp);
         $row2 = Csv::fgetcsv($fp);
         $row3 = Csv::fgetcsv($fp);
-        $row4 = Csv::fgetcsv($fp); // EOF -> false
+        $row4 = Csv::fgetcsv($fp); // EOF.false
 
         $eof = Csv::feof($fp);
         $closed = Csv::close($fp);
@@ -178,7 +178,7 @@ fn test_csv_blank_lines() {
         $row1 = Csv::fgetcsv($stream);
         $row2 = Csv::fgetcsv($stream); // blank line -> [null]
         $row3 = Csv::fgetcsv($stream);
-        $row4 = Csv::fgetcsv($stream); // EOF -> false
+        $row4 = Csv::fgetcsv($stream); // EOF.false
 
         Csv::close($stream);
     "#;

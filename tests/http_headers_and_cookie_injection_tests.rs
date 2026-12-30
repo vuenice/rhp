@@ -18,7 +18,7 @@ $serverInertia = Request::server('HTTP_X_INERTIA');
 $serverCookie = Request::server('HTTP_COOKIE');
 
 // Access inside fun using static facades (no global keywords required)
-fun checkInsideFunction(): array {
+fun checkInsideFunction() -> array {
     return [
         'func_cookie' => Cookie::get('foo'),
         'func_auth' => Request::server('HTTP_AUTHORIZATION'),
@@ -84,9 +84,9 @@ return [
 fn test_multiple_set_cookie_emission_from_response_methods() {
     let script = r#"<?php
 $response = Response::json(['status' => 'ok']);
-$response->cookie('user_id', '42', 3600, '/', 'example.com', true, true);
-$response->withCookie('theme', 'dark');
-$response->withoutCookie('old_session');
+$response.cookie('user_id', '42', 3600, '/', 'example.com', true, true);
+$response.withCookie('theme', 'dark');
+$response.withoutCookie('old_session');
 return $response;
 "#;
 

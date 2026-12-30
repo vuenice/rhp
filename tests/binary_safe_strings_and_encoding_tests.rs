@@ -18,9 +18,9 @@ fn test_underlying_raw_byte_representation_and_binary_safety() {
     // 2. Length check via byte length and slice
     let code = r#"
         $png = Str::fromBytes([137, 80, 78, 71, 13, 10, 26, 10, 0, 255]);
-        $len = $png->len();
-        $slice = $png->slice(0, 4);
-        return [$len, $slice->len(), $png];
+        $len = $png.len();
+        $slice = $png.slice(0, 4);
+        return [$len, $slice.len(), $png];
     "#;
     let res = run_source(code).expect("evaluation failed");
     if let PhpValue::Array(arr) | PhpValue::List(arr) = res {
@@ -73,9 +73,9 @@ fn test_shift_jis_japanese_support_and_str_facade_constructors() {
 
         // 5. Convert back to Shift-JIS bytes
         $backToJis = Str::convertEncoding($greeting, 'Shift-JIS', 'UTF-8');
-        $backDecoded = $backToJis->decode('Shift-JIS');
+        $backDecoded = $backToJis.decode('Shift-JIS');
 
-        return [$greeting, $jisText, $safeText, $backToJis->len(), $backDecoded];
+        return [$greeting, $jisText, $safeText, $backToJis.len(), $backDecoded];
     "#;
     let res = run_source(code).expect("script evaluation failed");
 
@@ -107,10 +107,10 @@ fn test_euc_jp_and_iso_2022_jp_encodings() {
         $eucRaw = Str::fromBytes([0xC6, 0xFC, 0xC3, 0xDC, 0xB8, 0xEC]);
         $japanese = Str::fromEncoding($eucRaw, 'EUC-JP');
         $eucEncoded = Str::convertEncoding($japanese, 'EUC-JP', 'UTF-8');
-        $eucLen = $eucEncoded->len();
+        $eucLen = $eucEncoded.len();
 
         $isoEncoded = Str::convertEncoding('日本語', 'ISO-2022-JP', 'UTF-8');
-        $isoDecoded = $isoEncoded->decode('ISO-2022-JP');
+        $isoDecoded = $isoEncoded.decode('ISO-2022-JP');
 
         return [$japanese, $isoDecoded, $eucLen];
     "#;
@@ -133,13 +133,13 @@ fn test_immutable_string_helpers_and_explicit_reassignment() {
         $text = "  hello world  ";
 
         // Method chaining returns a new instance; original $text is untouched
-        $trimmed = $text->trim()->upperCase();
+        $trimmed = $text.trim().upperCase();
 
         // Check original was untouched
         $origUntouched = $text;
 
         // Explicit reassignment to update the variable in place cleanly
-        $text = $text->trim()->upperCase();
+        $text = $text.trim().upperCase();
 
         return [$origUntouched, $trimmed, $text];
     "#;
@@ -161,19 +161,19 @@ fn test_string_fluent_chaining_and_transformations() {
 
     let code = r#"
         $text = " Laravel Style Str Facade! ";
-        $slug = $text->trim()->slug();
-        $hasLaravel = $slug->contains("laravel");
-        $starts = $slug->startsWith("laravel");
-        $ends = $slug->endsWith("facade");
-        $len = $slug->length();
-        $replaced = $slug->replace("-", "_")->upperCase();
-        $parts = $slug->split("-");
+        $slug = $text.trim().slug();
+        $hasLaravel = $slug.contains("laravel");
+        $starts = $slug.startsWith("laravel");
+        $ends = $slug.endsWith("facade");
+        $len = $slug.length();
+        $replaced = $slug.replace("-", "_").upperCase();
+        $parts = $slug.split("-");
         $h = "hello";
-        $reversed = $h->reverse();
+        $reversed = $h.reverse();
         $abc = "abc";
-        $repeated = $abc->repeat(3);
+        $repeated = $abc.repeat(3);
         $antigravity = "Antigravity";
-        $sub = $antigravity->substr(0, 4);
+        $sub = $antigravity.substr(0, 4);
 
         return [$slug, $hasLaravel, $starts, $ends, $replaced, $reversed, $repeated, $sub, $parts];
     "#;
@@ -235,9 +235,9 @@ fn test_str_macro_registration_and_fluent_execution() {
     clear_runtime_closure_macros();
 
     let code = r#"
-        Str::macro('shout', fn() => $this->trim()->upperCase() + '!!!');
+        Str::macro('shout', fn() => $this.trim().upperCase() + '!!!');
         $greeting = "  welcome to rhp  ";
-        $shouted = $greeting->shout();
+        $shouted = $greeting.shout();
         return $shouted;
     "#;
     let res = run_source(code).expect("macro test failed");

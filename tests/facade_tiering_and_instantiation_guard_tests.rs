@@ -67,9 +67,9 @@ fn test_tier1_native_facades_execution() {
 
     // 4. DB Facade Query Builder
     let src_db = r#"
-        $users = DB::table("users")->where("active", 1)->orderBy("id", "desc")->get();
-        $firstUser = DB::table("users")->first();
-        $single = DB::table("posts")->find(42);
+        $users = DB::table("users").where("active", 1).orderBy("id", "desc").get();
+        $firstUser = DB::table("users").first();
+        $single = DB::table("posts").find(42);
     "#;
     let (vm_db, _) = run_source_with_vm(src_db).expect("DB facade execution should succeed");
     assert!(vm_db.get_main_variable("$users").is_some());
@@ -79,7 +79,7 @@ fn test_tier1_native_facades_execution() {
     // 5. Log Facade Channel & History
     let src_log = r#"
         Log::info("Application booted successfully", ["port" => 8080]);
-        Log::channel("security")->error("Failed login attempt", ["ip" => "192.168.1.1"]);
+        Log::channel("security").error("Failed login attempt", ["ip" => "192.168.1.1"]);
     "#;
     let _ = run_source(src_log).expect("Log facade execution should succeed");
     let logs = get_recorded_logs();
@@ -93,7 +93,7 @@ fn test_tier1_native_facades_execution() {
 
     // 6. Future Concurrency Facade
     let src_fut = r#"
-        $res = Future::run(fn() => 42 * 2)->wait();
+        $res = Future::run(fn() => 42 * 2).wait();
     "#;
     let (vm_fut, _) = run_source_with_vm(src_fut).expect("Future facade execution should succeed");
     assert_eq!(vm_fut.get_main_variable("$res"), Some(&PhpValue::Int(84)));
@@ -202,21 +202,21 @@ fn test_tier3_script_land_static_facades() {
     // 1. Userland static class declared with `static class MathUtil`
     let script = r#"
         static class MathUtil {
-            public static fun square($x: int): int {
+            public static fun square($x: int) -> int {
                 return $x * $x;
             }
         }
 
         #[StaticOnly]
         class AppConfig {
-            public static fun getEnv(): string {
+            public static fun getEnv() -> string {
                 return "production";
             }
         }
 
         #[Facade]
         class TextHelper {
-            public static fun shout($s: string): string {
+            public static fun shout($s: string) -> string {
                 return Str::upper($s) + "!!!";
             }
         }
@@ -250,7 +250,7 @@ fn test_instantiation_guard_static_compile_time() {
     register_tier2_plugin(CustomCryptoPlugin);
 
     // Register script static class
-    let def_script = "static class MathUtil { public static fun id(): int { return 1; } }";
+    let def_script = "static class MathUtil { public static fun id() -> int { return 1; } }";
     let _ = parse(def_script).expect("Static class should parse");
 
     // All static facades across Tier 1, Tier 2, and Tier 3 must halt instantiation attempts
@@ -293,7 +293,7 @@ fn test_instantiation_guard_static_compile_time() {
 fn test_instantiation_guard_dynamic_runtime() {
     register_tier2_plugin(CustomCryptoPlugin);
 
-    let setup_script = "static class MathUtil { public static fun foo(): int { return 1; } }";
+    let setup_script = "static class MathUtil { public static fun foo() -> int { return 1; } }";
     let _ = run_source(setup_script).expect("Static class setup should pass");
 
     let dynamic_cases = ["Int", "Arr", "Str", "DB", "Log", "Future", "Memory", "CustomCrypto", "MathUtil"];
@@ -332,7 +332,7 @@ fn test_instantiation_guard_dynamic_runtime() {
 fn test_inheritance_guard_across_all_tiers() {
     register_tier2_plugin(CustomCryptoPlugin);
 
-    let def_script = "static class MathUtil { public static fun square($x: int): int { return $x * $x; } }";
+    let def_script = "static class MathUtil { public static fun square($x: int) -> int { return $x * $x; } }";
     let _ = parse(def_script).expect("Static class setup should pass");
 
     let static_classes = ["Int", "Str", "Arr", "DB", "Log", "Memory", "CustomCrypto", "MathUtil"];
@@ -374,7 +374,7 @@ fn test_facade_macro_registration_and_execution_across_tiers() {
 
     let script = r#"
         static class MathUtil {
-            public static fun square($x: int): int {
+            public static fun square($x: int) -> int {
                 return $x * $x;
             }
         }

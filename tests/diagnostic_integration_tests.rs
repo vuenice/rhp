@@ -183,7 +183,7 @@ fn test_cli_rhp_check_clean_file_exits_zero() {
     let _ = fs::create_dir_all(&temp_dir);
     let temp_file = temp_dir.join("clean.rhp");
 
-    let valid_code = "fun add($a: int, $b: int): int {\n    return $a + $b;\n}\n";
+    let valid_code = "fun add($a: int, $b: int) -> int {\n    return $a + $b;\n}\n";
     fs::write(&temp_file, valid_code).expect("write temp file");
 
     let exe_path = env!("CARGO_BIN_EXE_rhp");

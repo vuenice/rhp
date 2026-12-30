@@ -27,34 +27,34 @@ fn test_afile_tokio_async_non_blocking_and_future_state() {
         $writeFut = AFile::write($path, "Hello Async Tokio File!");
         
         // Before wait, future state is Pending or Ready (runs asynchronously on Tokio worker pool)
-        $initState = $writeFut->state;
-        $initPending = $writeFut->isPending();
-        $initReady = $writeFut->isReady();
+        $initState = $writeFut.state;
+        $initPending = $writeFut.isPending();
+        $initReady = $writeFut.isReady();
         
         // Await/wait for write
-        $writeOk = $writeFut->wait();
-        $postState = $writeFut->state();
-        $postReady = $writeFut->isReady();
+        $writeOk = $writeFut.wait();
+        $postState = $writeFut.state();
+        $postReady = $writeFut.isReady();
 
         // 2. Asynchronously check existence
         $existsFut = AFile::exists($path);
-        $exists = $existsFut->wait();
+        $exists = $existsFut.wait();
 
         // 3. Asynchronously read file
         $readFut = AFile::read($path);
-        $content = $readFut->wait();
+        $content = $readFut.wait();
 
         // 4. Asynchronously append
         $appendFut = AFile::append($path, " Appended.");
-        $appendOk = $appendFut->wait();
+        $appendOk = $appendFut.wait();
 
         // 5. Asynchronously check size
         $sizeFut = AFile::size($path);
-        $size = $sizeFut->wait();
+        $size = $sizeFut.wait();
 
         // 6. Asynchronously delete
         $delFut = AFile::delete($path);
-        $delOk = $delFut->wait();
+        $delOk = $delFut.wait();
 
         return [
             $writeOk,
@@ -91,22 +91,22 @@ fn test_ahttp_tokio_async_future_and_response() {
         $fut = AHTTP::get("https://api.example.com/tokio-data");
 
         // Verify non-blocking return of Future object
-        $isFutureState = ($fut->state == "Pending" || $fut->state == "Ready");
+        $isFutureState = ($fut.state == "Pending" || $fut.state == "Ready");
         
         // Await the HTTP request
-        $response = $fut->wait();
-        $finalState = $fut->state();
+        $response = $fut.wait();
+        $finalState = $fut.state();
 
-        $status = $response->status();
-        $ok = $response->ok();
-        $body = $response->body();
-        $headers = $response->headers();
+        $status = $response.status();
+        $ok = $response.ok();
+        $body = $response.body();
+        $headers = $response.headers();
 
         // Test withHeaders client builder
         $client = AHTTP::withHeaders(["Authorization" => "Bearer secret_tokio_token"]);
-        $postFut = $client->post("https://api.example.com/submit", '{"msg":"hello"}');
-        $postResp = $postFut->wait();
-        $postBody = $postResp->body();
+        $postFut = $client.post("https://api.example.com/submit", '{"msg":"hello"}');
+        $postResp = $postFut.wait();
+        $postBody = $postResp.body();
 
         return [
             $isFutureState,
@@ -138,36 +138,36 @@ fn test_ahttp_tokio_async_future_and_response() {
 fn test_adb_tokio_async_query_builder_and_records() {
     let source = r#"
         // 1. Test table query builder
-        $query = ADB::table("users")->where("active", 1)->limit(10);
-        $futRecords = $query->get();
+        $query = ADB::table("users").where("active", 1).limit(10);
+        $futRecords = $query.get();
 
         // Future state check
-        $records = $futRecords->wait();
+        $records = $futRecords.wait();
         $firstRec = $records[0];
 
         // 2. Test find by id
-        $findFut = ADB::table("orders")->find(99);
-        $order = $findFut->wait();
+        $findFut = ADB::table("orders").find(99);
+        $order = $findFut.wait();
 
         // 3. Test insert & update
         $insFut = ADB::insert("logs", ["action" => "login"]);
-        $insId = $insFut->wait();
+        $insId = $insFut.wait();
 
         $updFut = ADB::update("users", ["last_seen" => "now"]);
-        $updRows = $updFut->wait();
+        $updRows = $updFut.wait();
 
         // 4. Test select
         $selFut = ADB::select("SELECT * FROM products WHERE in_stock = 1");
-        $products = $selFut->wait();
+        $products = $selFut.wait();
 
         return [
-            $firstRec->table,
-            $firstRec->id,
-            $order->table,
-            $order->id,
+            $firstRec.table,
+            $firstRec.id,
+            $order.table,
+            $order.id,
             $insId,
             $updRows,
-            $products->count()
+            $products.count()
         ];
     "#;
 
@@ -191,17 +191,17 @@ fn test_future_state_inspection_and_poll_contract() {
     let source = r#"
         // 1. Immediately resolved future
         $f1 = Future::value(42);
-        $s1 = $f1->state;
-        $isPending1 = $f1->isPending();
-        $isReady1 = $f1->isReady();
-        $poll1 = $f1->poll();
+        $s1 = $f1.state;
+        $isPending1 = $f1.isPending();
+        $isReady1 = $f1.isReady();
+        $poll1 = $f1.poll();
 
         // 2. Delayed future
         $f2 = Future::delayed(10, fn() => "delayed_ok");
         // State should be Pending or Ready
-        $val2 = $f2->wait();
-        $s2 = $f2->state();
-        $poll2 = $f2->poll();
+        $val2 = $f2.wait();
+        $s2 = $f2.state();
+        $poll2 = $f2.poll();
 
         return [
             $s1,
@@ -244,17 +244,17 @@ fn test_async_facades_concurrent_composition_with_future_wait() {
         [$fileData, $httpResp, $dbUser] = Future::all([
             AFile::read($path),
             AHTTP::get("https://api.example.com/status"),
-            ADB::table("users")->find(101)
+            ADB::table("users").find(101)
         ]);
 
-        AFile::delete($path)->wait();
+        AFile::delete($path).wait();
 
         return [
             $fileData,
-            $httpResp->status(),
-            $httpResp->ok(),
-            $dbUser->table,
-            $dbUser->id
+            $httpResp.status(),
+            $httpResp.ok(),
+            $dbUser.table,
+            $dbUser.id
         ];
         "#
     );

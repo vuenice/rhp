@@ -461,7 +461,7 @@ pub enum TypeErrorKind {
     },
 
     #[error(
-        "Type Error: Cannot access '{member}' on nullable type '{type_name}'. Narrow it first (e.g. 'if ($x == null)'), use '?->', '??', or 'Debug::expect($x != null, \"reason\")'."
+        "Type Error: Cannot access '{member}' on nullable type '{type_name}'. Narrow it first (e.g. 'if ($x == null)'), use '?.', '??', or 'Debug::expect($x != null, \"reason\")'."
     )]
     NullableMemberAccess {
         type_name: String,

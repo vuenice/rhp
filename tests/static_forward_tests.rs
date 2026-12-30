@@ -8,24 +8,24 @@ fn test_model_builder_forwarding_and_late_static_binding() {
             public $conditions: array = [];
 
             public fun __construct($model_class: string) {
-                $this->model_class = $model_class;
+                $this.model_class = $model_class;
             }
 
-            public fun where($col: string, $val: mixed): Builder {
-                $this->conditions[] = [$col, $val];
+            public fun where($col: string, $val: mixed) -> Builder {
+                $this.conditions[] = [$col, $val];
                 return $this;
             }
 
-            public fun get(): array {
+            public fun get() -> array {
                 return [
-                    'model' => $this->model_class,
-                    'conditions' => $this->conditions,
+                    'model' => $this.model_class,
+                    'conditions' => $this.conditions,
                 ];
             }
         }
 
         class Model {
-            public static fun __forwardTo(): object {
+            public static fun __forwardTo() -> object {
                 return new Builder(static::class);
             }
         }
@@ -34,10 +34,10 @@ fn test_model_builder_forwarding_and_late_static_binding() {
         class Post extends Model {}
 
         $user_builder = User::where('id', 1);
-        $user_model = $user_builder->model_class;
+        $user_model = $user_builder.model_class;
 
         $post_builder = Post::where('title', 'hello');
-        $post_model = $post_builder->model_class;
+        $post_model = $post_builder.model_class;
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution should succeed");
@@ -54,13 +54,13 @@ fn test_evaluation_order_factory_runs_before_arguments() {
         }
 
         class Builder {
-            public fun process($arg: mixed): int {
+            public fun process($arg: mixed) -> int {
                 return 42;
             }
         }
 
         class Model {
-            public static fun __forwardTo(): object {
+            public static fun __forwardTo() -> object {
                 Tracker::$order = Tracker::$order + 'forward;';
                 return new Builder();
             }
@@ -68,7 +68,7 @@ fn test_evaluation_order_factory_runs_before_arguments() {
 
         class User extends Model {}
 
-        fun get_arg(): int {
+        fun get_arg() -> int {
             Tracker::$order = Tracker::$order + 'arg;';
             return 100;
         }
@@ -86,17 +86,17 @@ fn test_evaluation_order_factory_runs_before_arguments() {
 fn test_real_static_method_precedence_over_forwarding() {
     let source = r#"
         class Builder {
-            public fun find($id: int): string {
+            public fun find($id: int) -> string {
                 return "builder find: {$id}";
             }
         }
 
         class Model {
-            public static fun __forwardTo(): object {
+            public static fun __forwardTo() -> object {
                 return new Builder();
             }
 
-            public static fun find($id: int): string {
+            public static fun find($id: int) -> string {
                 return "model static find: {$id}";
             }
         }
@@ -115,13 +115,13 @@ fn test_real_static_method_precedence_over_forwarding() {
 fn test_typo_diagnostics_compile_time_rewrite() {
     let source = r#"
         class Builder {
-            public fun where($col: string, $val: mixed): Builder {
+            public fun where($col: string, $val: mixed) -> Builder {
                 return $this;
             }
         }
 
         class Model {
-            public static fun __forwardTo(): object {
+            public static fun __forwardTo() -> object {
                 return new Builder();
             }
         }
@@ -149,13 +149,13 @@ fn test_typo_diagnostics_compile_time_rewrite() {
 fn test_typo_diagnostics_dynamic_call() {
     let source = r#"
         class Builder {
-            public fun where($col: string, $val: mixed): Builder {
+            public fun where($col: string, $val: mixed) -> Builder {
                 return $this;
             }
         }
 
         class Model {
-            public static fun __forwardTo(): object {
+            public static fun __forwardTo() -> object {
                 return new Builder();
             }
         }
@@ -186,15 +186,15 @@ fn test_dynamic_class_static_forwarding() {
         class Builder {
             public $m: string;
             public fun __construct($m: string) {
-                $this->m = $m;
+                $this.m = $m;
             }
-            public fun query(): string {
-                return 'queried ' + $this->m;
+            public fun query() -> string {
+                return 'queried ' + $this.m;
             }
         }
 
         class Model {
-            public static fun __forwardTo(): object {
+            public static fun __forwardTo() -> object {
                 return new Builder(static::class);
             }
         }
@@ -214,13 +214,13 @@ fn test_dynamic_class_static_forwarding() {
 fn test_facade_pattern_with_forward() {
     let source = r#"
         class CacheStore {
-            public fun get($key: string): string {
+            public fun get($key: string) -> string {
                 return 'stored_' + $key;
             }
         }
 
         class Cache {
-            public static fun __forwardTo(): object {
+            public static fun __forwardTo() -> object {
                 return new CacheStore();
             }
         }
@@ -237,7 +237,7 @@ fn test_facade_pattern_with_forward() {
 fn test_undefined_static_call_returns_compile_error() {
     let source = r#"
         class LegacyProxy {
-            public static fun __callStatic($method: string, $args: array): string {
+            public static fun __callStatic($method: string, $args: array) -> string {
                 return "intercepted";
             }
         }
@@ -263,13 +263,13 @@ fn test_undefined_static_call_returns_compile_error() {
 fn test_undefined_instance_method_returns_compile_error() {
     let source = r#"
         class User {
-            public fun greet(): string {
+            public fun greet() -> string {
                 return "hi";
             }
         }
 
         $u = new User();
-        $res = $u->missingMethod();
+        $res = $u.missingMethod();
     "#;
 
     let res = run_source(source);
@@ -290,16 +290,16 @@ fn test_undefined_instance_method_returns_compile_error() {
 fn test_subclass_override_forward() {
     let source = r#"
         class BuilderA {
-            public fun run(): string { return 'builder A'; }
+            public fun run() -> string { return 'builder A'; }
         }
         class BuilderB {
-            public fun run(): string { return 'builder B'; }
+            public fun run() -> string { return 'builder B'; }
         }
         class Model {
-            public static fun __forwardTo(): object { return new BuilderA(); }
+            public static fun __forwardTo() -> object { return new BuilderA(); }
         }
         class SubModel extends Model {
-            public static fun __forwardTo(): object { return new BuilderB(); }
+            public static fun __forwardTo() -> object { return new BuilderB(); }
         }
 
         $a = Model::run();

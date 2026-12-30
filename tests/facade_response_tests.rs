@@ -9,14 +9,14 @@ fn test_response_json_with_chained_header() {
 
     let script = r#"
         $resp = Response::json(['message' => 'Created successfully', 'id' => 42], 201)
-            ->header('X-Inertia', 'true')
-            ->header('X-Custom-Header', 'custom-value');
+            .header('X-Inertia', 'true')
+            .header('X-Custom-Header', 'custom-value');
 
         return [
-            'status' => $resp->getStatusCode(),
-            'inertia' => $resp->header('X-Inertia'),
-            'custom' => $resp->header('X-Custom-Header'),
-            'content' => $resp->getContent(),
+            'status' => $resp.getStatusCode(),
+            'inertia' => $resp.header('X-Inertia'),
+            'custom' => $resp.header('X-Custom-Header'),
+            'content' => $resp.getContent(),
         ];
     "#;
 
@@ -40,13 +40,13 @@ fn test_response_html_with_custom_header_and_status() {
 
     let script = r#"
         $resp = Response::html('<h1>Hello World</h1>', 200)
-            ->header('X-Frame-Options', 'DENY');
+            .header('X-Frame-Options', 'DENY');
 
         return [
-            'status' => $resp->getStatusCode(),
-            'content' => $resp->getContent(),
-            'frame_opt' => $resp->header('X-Frame-Options'),
-            'content_type' => $resp->header('Content-Type'),
+            'status' => $resp.getStatusCode(),
+            'content' => $resp.getContent(),
+            'frame_opt' => $resp.header('X-Frame-Options'),
+            'content_type' => $resp.header('Content-Type'),
         ];
     "#;
 
@@ -68,12 +68,12 @@ fn test_response_redirect() {
 
     let script = r#"
         $resp = Response::redirect('/login', 302)
-            ->header('X-Redirect-Reason', 'session_expired');
+            .header('X-Redirect-Reason', 'session_expired');
 
         return [
-            'status' => $resp->getStatusCode(),
-            'location' => $resp->header('Location'),
-            'reason' => $resp->header('X-Redirect-Reason'),
+            'status' => $resp.getStatusCode(),
+            'location' => $resp.header('Location'),
+            'reason' => $resp.header('X-Redirect-Reason'),
         ];
     "#;
 
@@ -94,16 +94,16 @@ fn test_response_status_and_with_headers_chaining() {
 
     let script = r#"
         $resp = Response::json(['error' => 'Unprocessable Entity'])
-            ->status(422)
-            ->withHeaders([
+            .status(422)
+            .withHeaders([
                 'X-Error-Code' => 'VALIDATION_FAILED',
                 'X-Inertia' => 'true',
             ]);
 
         return [
-            'status' => $resp->getStatusCode(),
-            'code' => $resp->header('X-Error-Code'),
-            'inertia' => $resp->header('X-Inertia'),
+            'status' => $resp.getStatusCode(),
+            'code' => $resp.header('X-Error-Code'),
+            'inertia' => $resp.header('X-Inertia'),
         ];
     "#;
 
@@ -151,10 +151,10 @@ fn test_response_worker_execution_returns_custom_status_and_headers() {
 
     let parent_code = r#"
         class OrderController {
-            public static fun store(): object {
+            public static fun store() -> object {
                 return Response::json(['order_id' => 999], 201)
-                    ->header('X-Inertia', 'true')
-                    ->header('Location', '/orders/999');
+                    .header('X-Inertia', 'true')
+                    .header('Location', '/orders/999');
             }
         }
     "#;
@@ -187,9 +187,9 @@ fn test_response_worker_execution_with_redirect_302() {
 
     let parent_code = r#"
         class AuthController {
-            public static fun logout(): object {
+            public static fun logout() -> object {
                 return Response::redirect('/login', 302)
-                    ->header('X-Logged-Out', '1');
+                    .header('X-Logged-Out', '1');
             }
         }
     "#;
@@ -262,12 +262,12 @@ fn test_response_no_content() {
 
     let script = r#"
         $resp = Response::noContent(204)
-            ->header('X-Action', 'deleted');
+            .header('X-Action', 'deleted');
 
         return [
-            'status' => $resp->getStatusCode(),
-            'action' => $resp->header('X-Action'),
-            'content' => $resp->getContent(),
+            'status' => $resp.getStatusCode(),
+            'action' => $resp.header('X-Action'),
+            'content' => $resp.getContent(),
         ];
     "#;
 
@@ -291,14 +291,14 @@ fn test_response_macro_custom_inertia() {
             return Response::json([
                 'component' => $component,
                 'props' => $props,
-            ], 200)->header('X-Inertia', 'true');
+            ], 200).header('X-Inertia', 'true');
         });
 
         $resp = Response::inertia('Dashboard', ['user' => 'Alex']);
         return [
-            'status' => $resp->getStatusCode(),
-            'inertia' => $resp->header('X-Inertia'),
-            'content' => $resp->getContent(),
+            'status' => $resp.getStatusCode(),
+            'inertia' => $resp.header('X-Inertia'),
+            'content' => $resp.getContent(),
         ];
     "#;
 
@@ -321,8 +321,8 @@ fn test_response_wire_http_formatting() {
 
     let script = r#"
         return Response::json(['auth' => true], 201)
-            ->header('X-Inertia', 'true')
-            ->header('Location', '/home');
+            .header('X-Inertia', 'true')
+            .header('Location', '/home');
     "#;
 
     let state = ParentProcess::boot("").expect("Parent boot");

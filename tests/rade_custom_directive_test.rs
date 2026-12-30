@@ -20,12 +20,12 @@ fn test_single_line_helper_uppercase() {
 fn test_date_formatter_datetime() {
     let mut compiler = Compiler::new();
     compiler.register_directive("datetime", |args| {
-        format!("$__out += {}->format(\"Y-m-d\");", args.unwrap_or(""))
+        format!("$__out += {}.format(\"Y-m-d\");", args.unwrap_or(""))
     });
 
     let input = "@datetime($date)";
     let output = compiler.compile(input).unwrap();
-    assert_eq!(output, r#"$__out += $date->format("Y-m-d");"#);
+    assert_eq!(output, r#"$__out += $date.format("Y-m-d");"#);
 }
 
 #[test]
@@ -86,7 +86,7 @@ fn test_custom_directives_inside_for_loop() {
     let mut compiler = Compiler::new();
     compiler
         .register_directive("datetime", |args| {
-            format!("$__out += {}->format(\"Y-m-d\");", args.unwrap_or(""))
+            format!("$__out += {}.format(\"Y-m-d\");", args.unwrap_or(""))
         })
         .register_directive("uppercase", |args| {
             format!("$__out += Str::upperCase({});", args.unwrap_or(""))
@@ -94,16 +94,16 @@ fn test_custom_directives_inside_for_loop() {
 
     let input = r#"@for($i = 0; $i < count($events); $i++)
   <div class="event">
-    <span>@datetime($events[$i]->date)</span>
-    <span>@uppercase($events[$i]->title)</span>
+    <span>@datetime($events[$i].date)</span>
+    <span>@uppercase($events[$i].title)</span>
   </div>
 @endfor"#;
 
     let output = compiler.compile(input).unwrap();
     let expected = r#"for ($i = 0; $i < count($events); $i++) {
   <div class="event">
-    <span>$__out += $events[$i]->date->format("Y-m-d");</span>
-    <span>$__out += Str::upperCase($events[$i]->title);</span>
+    <span>$__out += $events[$i].date.format("Y-m-d");</span>
+    <span>$__out += Str::upperCase($events[$i].title);</span>
   </div>
 }"#;
 
@@ -118,7 +118,7 @@ fn test_nested_if_and_for_with_all_custom_directives() {
             format!("$__out += Str::upperCase({});", args.unwrap_or(""))
         })
         .register_directive("datetime", |args| {
-            format!("$__out += {}->format(\"Y-m-d\");", args.unwrap_or(""))
+            format!("$__out += {}.format(\"Y-m-d\");", args.unwrap_or(""))
         })
         .register_directive("timestamp", |_args| {
             "$__out += Sys::timestamp();".to_string()
@@ -144,7 +144,7 @@ fn test_nested_if_and_for_with_all_custom_directives() {
     if ($i == 0) {
       <span>First: $__out += Str::upperCase($names[$i]);</span>
     } else if ($i == 1) {
-      <span>Second: $__out += $dates[$i]->format("Y-m-d");</span>
+      <span>Second: $__out += $dates[$i].format("Y-m-d");</span>
     } else {
       <span>Other: $__out += Str::upperCase($names[$i]);</span>
     }
@@ -355,11 +355,11 @@ fn test_custom_directives_with_multiple_and_complex_args() {
         format!("$__out += Currency::format({});", args.unwrap_or(""))
     });
 
-    let input = r#"@format_currency($item->price, "USD", 2)"#;
+    let input = r#"@format_currency($item.price, "USD", 2)"#;
     let output = compiler.compile(input).unwrap();
     assert_eq!(
         output,
-        r#"$__out += Currency::format($item->price, "USD", 2);"#
+        r#"$__out += Currency::format($item.price, "USD", 2);"#
     );
 }
 

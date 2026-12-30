@@ -128,11 +128,11 @@ fn test_file_mkdir_and_failure_handling() {
         $ok3 = mkdir("{d3}", "0755", true);
         $exists3 = File::isDirectory("{d3}");
 
-        // 4. Integer format permission MUST be rejected -> returns false, dir not created
+        // 4. Integer format permission MUST be rejected.returns false, dir not created
         $fail_int = File::mkdir("{d_int}", 0o755);
         $exists_int = File::isDirectory("{d_int}");
 
-        // 5. Invalid string format permission MUST be rejected -> returns false, dir not created
+        // 5. Invalid string format permission MUST be rejected.returns false, dir not created
         $fail_inv = File::mkdir("{d_inv}", "not_a_valid_mode");
         $exists_inv = File::isDirectory("{d_inv}");
 
@@ -229,10 +229,10 @@ fn test_file_chmod_string_format_only() {
         $ok_sym = File::chmod("{f}", "rwxr-xr-x");
         $mode_sym = File::chmod("{f}");
 
-        // 3. Integer mode is rejected -> returns false
+        // 3. Integer mode is rejected.returns false
         $fail_int = File::chmod("{f}", 0o755);
 
-        // 4. Invalid string mode is rejected -> returns false
+        // 4. Invalid string mode is rejected.returns false
         $fail_inv = File::chmod("{f}", "invalid_permissions");
 
         // 5. Procedural chmod
@@ -290,14 +290,14 @@ fn test_afile_mkdir_and_chmod() {
     let code = format!(
         r#"
         $fut1 = AFile::mkdir("{d}", "0755");
-        $ok1 = $fut1->wait();
+        $ok1 = $fut1.wait();
 
         $fut2 = AFile::chmod("{d}", "0700");
-        $ok2 = $fut2->wait();
+        $ok2 = $fut2.wait();
 
         // Integer mode rejected in async mkdir as well
         $fut3 = AFile::mkdir("{d}_fail", 0o755);
-        $fail_int = $fut3->wait();
+        $fail_int = $fut3.wait();
 
         return [$ok1, $ok2, $fail_int];
         "#,

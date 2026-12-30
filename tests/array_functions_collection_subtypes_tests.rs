@@ -6,28 +6,28 @@ fn test_sorting_on_list_dict_set() {
     let code = r#"
         // 1. List sorting
         $orig_list = Arr::list([30, 10, 20]);
-        $sorted_list1 = $orig_list->sort();
-        $sorted_list2 = $orig_list->usort(fn($a, $b) => $b <=> $a);
+        $sorted_list1 = $orig_list.sort();
+        $sorted_list2 = $orig_list.usort(fn($a, $b) => $b <=> $a);
         $sorted_list3 = usort($orig_list, fn($a, $b) => $a <=> $b);
         $sorted_list4 = asort($orig_list);
 
         // 2. Set sorting
         $orig_set = Arr::set([50, 10, 40, 20]);
-        $sorted_set1 = $orig_set->sort();
-        $sorted_set2 = $orig_set->usort(fn($a, $b) => $b <=> $a);
+        $sorted_set1 = $orig_set.sort();
+        $sorted_set2 = $orig_set.usort(fn($a, $b) => $b <=> $a);
         $sorted_set3 = usort($orig_set, fn($a, $b) => $a <=> $b);
         $sorted_set4 = asort($orig_set);
 
         // 3. Dict sorting by value and by key
         $orig_dict = Arr::dict(['b' => 30, 'a' => 10, 'c' => 20]);
-        $sorted_dict_val = $orig_dict->sort(); // asort: by value
-        $sorted_dict_val_cb = $orig_dict->uasort(fn($a, $b) => $b <=> $a); // uasort
+        $sorted_dict_val = $orig_dict.sort(); // asort: by value
+        $sorted_dict_val_cb = $orig_dict.uasort(fn($a, $b) => $b <=> $a); // uasort
         $sorted_dict_val_proc = asort($orig_dict);
         $sorted_dict_val_usort = uasort($orig_dict, fn($a, $b) => $a <=> $b);
 
-        $sorted_dict_key = $orig_dict->sortKeys(); // ksort: by key
+        $sorted_dict_key = $orig_dict.sortKeys(); // ksort: by key
         $sorted_dict_key_proc = ksort($orig_dict);
-        $sorted_dict_key_cb = $orig_dict->sortKeysBy(fn($a, $b) => $b <=> $a); // uksort
+        $sorted_dict_key_cb = $orig_dict.sortKeysBy(fn($a, $b) => $b <=> $a); // uksort
         $sorted_dict_key_uksort = uksort($orig_dict, fn($a, $b) => $a <=> $b);
 
         return Arr::dict([
@@ -180,7 +180,7 @@ fn test_diff_and_diff_key_on_list_dict_set() {
         // 1. List diff
         $l1 = Arr::list([1, 2, 3, 4, 5]);
         $l2 = Arr::list([2, 4]);
-        $diff_list_fluent = $l1->diff($l2);
+        $diff_list_fluent = $l1.diff($l2);
         $diff_list_proc = array_diff($l1, $l2);
         $diff_list_arr = Arr::diff($l1, $l2);
 
@@ -188,18 +188,18 @@ fn test_diff_and_diff_key_on_list_dict_set() {
         $d1 = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3, 'd' => 4]);
         $d2 = Arr::dict(['b' => 20, 'c' => 3, 'e' => 5]);
         // diff compares values: 3 has matching value 3, so 'c' is excluded. 'a', 'b', 'd' remain.
-        $diff_dict_val = $d1->diff($d2);
+        $diff_dict_val = $d1.diff($d2);
         $diff_dict_val_proc = array_diff($d1, $d2);
 
         // diffKey compares keys: keys 'b' and 'c' exist in d2, so 'b' and 'c' are excluded. 'a', 'd' remain.
-        $diff_dict_key = $d1->diffKey($d2);
+        $diff_dict_key = $d1.diffKey($d2);
         $diff_dict_key_proc = array_diff_key($d1, $d2);
         $diff_dict_key_arr = Arr::diffKey($d1, $d2);
 
         // 3. Set diff
         $s1 = Arr::set([10, 20, 30, 40]);
         $s2 = Arr::set([20, 40, 50]);
-        $diff_set_fluent = $s1->diff($s2);
+        $diff_set_fluent = $s1.diff($s2);
         $diff_set_proc = array_diff($s1, $s2);
         $diff_set_arr = Arr::diff($s1, $s2);
 
@@ -281,7 +281,7 @@ fn test_intersect_and_intersect_key_on_list_dict_set() {
         // 1. List intersect
         $l1 = Arr::list([1, 2, 3, 4, 5]);
         $l2 = Arr::list([2, 4, 6]);
-        $inter_list_fluent = $l1->intersect($l2);
+        $inter_list_fluent = $l1.intersect($l2);
         $inter_list_proc = array_intersect($l1, $l2);
         $inter_list_arr = Arr::intersect($l1, $l2);
 
@@ -289,18 +289,18 @@ fn test_intersect_and_intersect_key_on_list_dict_set() {
         $d1 = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3, 'd' => 4]);
         $d2 = Arr::dict(['b' => 20, 'c' => 3, 'e' => 5]);
         // intersect compares values: 3 matches 3, so only 'c' matches
-        $inter_dict_val = $d1->intersect($d2);
+        $inter_dict_val = $d1.intersect($d2);
         $inter_dict_val_proc = array_intersect($d1, $d2);
 
         // intersectKey compares keys: 'b' and 'c' exist in both
-        $inter_dict_key = $d1->intersectKey($d2);
+        $inter_dict_key = $d1.intersectKey($d2);
         $inter_dict_key_proc = array_intersect_key($d1, $d2);
         $inter_dict_key_arr = Arr::intersectKey($d1, $d2);
 
         // 3. Set intersect
         $s1 = Arr::set([10, 20, 30, 40]);
         $s2 = Arr::set([20, 40, 50]);
-        $inter_set_fluent = $s1->intersect($s2);
+        $inter_set_fluent = $s1.intersect($s2);
         $inter_set_proc = array_intersect($s1, $s2);
         $inter_set_arr = Arr::intersect($s1, $s2);
 
@@ -382,34 +382,34 @@ fn test_array_helpers_column_chunk_flip_combine() {
             Arr::dict(['id' => 102, 'name' => 'Bob', 'role' => 'qa']),
             Arr::dict(['id' => 103, 'name' => 'Charlie', 'role' => 'pm']),
         ]);
-        $names = $records->column('name');
+        $names = $records.column('name');
         $proc_names = array_column($records, 'name');
         $indexed_names = array_column($records, 'name', 'id');
 
         // 2. Chunk / array_chunk
         $list = Arr::list([1, 2, 3, 4, 5]);
-        $chunked_list = $list->chunk(2);
+        $chunked_list = $list.chunk(2);
         $proc_chunked_list = array_chunk($list, 2);
 
         $dict = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3, 'd' => 4, 'e' => 5]);
-        $chunked_dict = $dict->chunk(2);
+        $chunked_dict = $dict.chunk(2);
 
         $set = Arr::set([10, 20, 30, 40, 50]);
-        $chunked_set = $set->chunk(2);
+        $chunked_set = $set.chunk(2);
 
         // 3. Flip / array_flip
         $orig_d = Arr::dict(['first' => 'a', 'second' => 'b']);
-        $flipped_dict = $orig_d->flip();
+        $flipped_dict = $orig_d.flip();
         $proc_flipped = array_flip($orig_d);
 
         $list_str = Arr::list(['red', 'green', 'blue']);
-        $flipped_list = $list_str->flip(); // Produces dict ['red' => 0, 'green' => 1, 'blue' => 2]
+        $flipped_list = $list_str.flip(); // Produces dict ['red' => 0, 'green' => 1, 'blue' => 2]
 
         // 4. Combine / array_combine
         $keys = Arr::list(['x', 'y', 'z']);
         $vals = Arr::list([100, 200, 300]);
         $combined = array_combine($keys, $vals);
-        $fluent_combined = $keys->combine($vals);
+        $fluent_combined = $keys.combine($vals);
         $arr_combined = Arr::combine($keys, $vals);
 
         return Arr::dict([
@@ -551,19 +551,19 @@ fn test_array_count_values_on_list_dict_set() {
     let code = r#"
         // 1. List
         $list = Arr::list(['apple', 'banana', 'apple', 'orange', 'banana', 'apple']);
-        $list_cnt_fluent = $list->countValues();
+        $list_cnt_fluent = $list.countValues();
         $list_cnt_proc = array_count_values($list);
         $list_cnt_arr = Arr::countValues($list);
 
         // 2. Dict (counts frequencies of values)
         $dict = Arr::dict(['a' => 'cat', 'b' => 'dog', 'c' => 'cat', 'd' => 'bird', 'e' => 'dog']);
-        $dict_cnt_fluent = $dict->countValues();
+        $dict_cnt_fluent = $dict.countValues();
         $dict_cnt_proc = array_count_values($dict);
         $dict_cnt_arr = Arr::countValues($dict);
 
         // 3. Set (each unique element has frequency 1)
         $set = Arr::set(['red', 'green', 'blue']);
-        $set_cnt_fluent = $set->countValues();
+        $set_cnt_fluent = $set.countValues();
         $set_cnt_proc = array_count_values($set);
         $set_cnt_arr = Arr::countValues($set);
 
@@ -631,19 +631,19 @@ fn test_shuffle_on_list_dict_set() {
     let code = r#"
         // 1. List
         $l = Arr::list([1, 2, 3, 4, 5, 6, 7, 8, 9, 10]);
-        $shuffled_l1 = $l->shuffle();
+        $shuffled_l1 = $l.shuffle();
         $shuffled_l2 = shuffle($l);
         $shuffled_l3 = Arr::shuffle($l);
 
         // 2. Dict
         $d = Arr::dict(['a' => 1, 'b' => 2, 'c' => 3, 'd' => 4, 'e' => 5]);
-        $shuffled_d1 = $d->shuffle();
+        $shuffled_d1 = $d.shuffle();
         $shuffled_d2 = shuffle($d);
         $shuffled_d3 = Arr::shuffle($d);
 
         // 3. Set
         $s = Arr::set([10, 20, 30, 40, 50]);
-        $shuffled_s1 = $s->shuffle();
+        $shuffled_s1 = $s.shuffle();
         $shuffled_s2 = shuffle($s);
         $shuffled_s3 = Arr::shuffle($s);
 
@@ -738,25 +738,25 @@ fn test_array_rand_on_list_dict_set() {
     let code = r#"
         // 1. List
         $l = Arr::list(['apple', 'banana', 'cherry', 'date']);
-        $rand_key1 = $l->randomKey();
+        $rand_key1 = $l.randomKey();
         $rand_key2 = array_rand($l);
         $rand_key3 = Arr::randomKey($l);
         $rand_keys_multi = array_rand($l, 2);
-        $rand_val = $l->random();
-        $rand_vals = $l->random(2);
+        $rand_val = $l.random();
+        $rand_vals = $l.random(2);
 
         // 2. Dict
         $d = Arr::dict(['x' => 10, 'y' => 20, 'z' => 30]);
-        $rand_dict_key1 = $d->randomKey();
+        $rand_dict_key1 = $d.randomKey();
         $rand_dict_key2 = array_rand($d);
         $rand_dict_key3 = Arr::randomKey($d);
         $rand_dict_keys_multi = array_rand($d, 2);
-        $rand_dict_val = $d->random();
-        $rand_dict_subset = $d->random(2);
+        $rand_dict_val = $d.random();
+        $rand_dict_subset = $d.random(2);
 
         // 3. Set
         $s = Arr::set(['alpha', 'beta', 'gamma', 'delta']);
-        $rand_set_item1 = $s->randomKey();
+        $rand_set_item1 = $s.randomKey();
         $rand_set_item2 = array_rand($s);
         $rand_set_items_multi = array_rand($s, 2);
 
@@ -875,37 +875,37 @@ fn test_natsort_and_natcasesort_on_list_dict_set() {
     let code = r#"
         // 1. List natural order sorting
         $files = Arr::list(['img10.png', 'img1.png', 'img2.png', 'img20.png']);
-        $nat_fluent = $files->natsort();
-        $nat_alias = $files->sortNatural();
+        $nat_fluent = $files.natsort();
+        $nat_alias = $files.sortNatural();
         $nat_proc = natsort($files);
         $nat_facade = Arr::natsort($files);
         $nat_facade_alias = Arr::sortNatural($files);
 
         // Case-insensitive natural order sorting
         $files_case = Arr::list(['IMG10.png', 'img1.png', 'img2.png', 'img20.png']);
-        $natcase_fluent = $files_case->natcasesort();
-        $natcase_alias = $files_case->sortNaturalCase();
+        $natcase_fluent = $files_case.natcasesort();
+        $natcase_alias = $files_case.sortNaturalCase();
         $natcase_proc = natcasesort($files_case);
         $natcase_facade = Arr::natcasesort($files_case);
         $natcase_facade_alias = Arr::sortNaturalCase($files_case);
 
         // 2. Dict natural order sorting (sorts by value)
         $d = Arr::dict(['x' => 'img10.png', 'y' => 'img1.png', 'z' => 'img2.png']);
-        $d_nat_fluent = $d->natsort();
+        $d_nat_fluent = $d.natsort();
         $d_nat_proc = natsort($d);
         $d_nat_facade = Arr::natsort($d);
 
         $d_case = Arr::dict(['x' => 'IMG10.png', 'y' => 'img1.png', 'z' => 'img2.png']);
-        $d_natcase_fluent = $d_case->natcasesort();
+        $d_natcase_fluent = $d_case.natcasesort();
         $d_natcase_proc = natcasesort($d_case);
         $d_natcase_facade = Arr::natcasesort($d_case);
 
         // 3. Set natural sorting (returns new immutable Set)
         $s = Arr::set(['img10.png', 'img1.png', 'img2.png']);
-        $s_nat_fluent = $s->natsort();
+        $s_nat_fluent = $s.natsort();
         $s_nat_proc = natsort($s);
         $s_nat_facade = Arr::natsort($s);
-        $s_natcase_fluent = $s->natcasesort();
+        $s_natcase_fluent = $s.natcasesort();
 
         // 4. strnatcmp and strnatcasecmp
         $cmp1 = strnatcmp('img2.png', 'img10.png');

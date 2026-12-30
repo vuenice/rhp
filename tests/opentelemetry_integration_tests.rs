@@ -414,7 +414,7 @@ fn test_auto_instrumentation_http_and_db_facades() {
     let source = r#"
         // 1. Outgoing HTTP client call auto-instruments client span & injects traceparent
         $response = HTTP::get('https://api.example.com/status');
-        $headers = $response->headers;
+        $headers = $response.headers;
 
         // 2. Database query auto-instruments database client span
         $table = DB::table('users');

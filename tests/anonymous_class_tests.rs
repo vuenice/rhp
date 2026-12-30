@@ -4,11 +4,11 @@ use rhp::{run_source, PhpValue};
 fn test_basic_anonymous_class() {
     let source = r#"
         $anon = new class {
-            public fun greeting(): string {
+            public fun greeting() -> string {
                 return "hello from anon class";
             }
         };
-        return $anon->greeting();
+        return $anon.greeting();
     "#;
 
     let result = run_source(source).expect("Basic anonymous class execution should succeed");
@@ -23,15 +23,15 @@ fn test_anonymous_class_with_constructor_and_properties() {
             public $age: int;
 
             public fun __construct($name: string, $age: int) {
-                $this->name = $name;
-                $this->age = $age;
+                $this.name = $name;
+                $this.age = $age;
             }
 
-            public fun describe(): string {
-                return $this->name + " is " + string($this->age);
+            public fun describe() -> string {
+                return $this.name + " is " + string($this.age);
             }
         };
-        return $user->describe();
+        return $user.describe();
     "#;
 
     let result = run_source(source).expect("Anonymous class with constructor should succeed");
@@ -42,18 +42,18 @@ fn test_anonymous_class_with_constructor_and_properties() {
 fn test_anonymous_class_inheritance_and_instanceof() {
     let source = r#"
         class BaseService {
-            public fun baseName(): string {
+            public fun baseName() -> string {
                 return "base_service";
             }
         }
 
         $service = new class extends BaseService {
-            public fun customName(): string {
-                return $this->baseName() + "_extended";
+            public fun customName() -> string {
+                return $this.baseName() + "_extended";
             }
         };
 
-        $name = $service->customName();
+        $name = $service.customName();
         $isBase = $service instanceof BaseService;
 
         return [
@@ -76,16 +76,16 @@ fn test_anonymous_class_inheritance_and_instanceof() {
 fn test_anonymous_class_implements_interface() {
     let source = r#"
         interface GreeterInterface {
-            public fun greet($name: string): string;
+            public fun greet($name: string) -> string;
         }
 
         $greeter = new class implements GreeterInterface {
-            public fun greet($name: string): string {
+            public fun greet($name: string) -> string {
                 return "Welcome, " + $name + "!";
             }
         };
 
-        $msg = $greeter->greet("Bob");
+        $msg = $greeter.greet("Bob");
         $isGreeter = $greeter instanceof GreeterInterface;
 
         return [
@@ -110,17 +110,17 @@ fn test_anonymous_class_parent_constructor_forwarding() {
         class Vehicle {
             public $type: string;
             public fun __construct($type: string) {
-                $this->type = $type;
+                $this.type = $type;
             }
         }
 
         $car = new class("Sedan") extends Vehicle {
-            public fun getType(): string {
-                return "Vehicle type: " + $this->type;
+            public fun getType() -> string {
+                return "Vehicle type: " + $this.type;
             }
         };
 
-        return $car->getType();
+        return $car.getType();
     "#;
 
     let result = run_source(source).expect("Parent constructor forwarding should succeed");
@@ -131,10 +131,10 @@ fn test_anonymous_class_parent_constructor_forwarding() {
 fn test_chained_anonymous_class_instantiation() {
     let source = r#"
         $val = (new class {
-            public fun compute(): int {
+            public fun compute() -> int {
                 return 21 * 2;
             }
-        })->compute();
+        }).compute();
 
         return $val;
     "#;
@@ -146,24 +146,24 @@ fn test_chained_anonymous_class_instantiation() {
 #[test]
 fn test_anonymous_class_in_function_factory() {
     let source = r#"
-        fun createCounter($start: int): object {
+        fun createCounter($start: int) -> object {
             return new class($start) {
                 public $count: int;
 
                 public fun __construct($start: int) {
-                    $this->count = $start;
+                    $this.count = $start;
                 }
 
-                public fun increment(): int {
-                    $this->count = $this->count + 1;
-                    return $this->count;
+                public fun increment() -> int {
+                    $this.count = $this.count + 1;
+                    return $this.count;
                 }
             };
         }
 
         $c = createCounter(5);
-        $v1 = $c->increment();
-        $v2 = $c->increment();
+        $v1 = $c.increment();
+        $v2 = $c.increment();
 
         return [$v1, $v2];
     "#;
@@ -194,7 +194,7 @@ fn test_anonymous_class_name_prefix() {
 fn test_anonymous_class_with_trait() {
     let source = r#"
         trait LogHelper {
-            public fun formatLog($msg: string): string {
+            public fun formatLog($msg: string) -> string {
                 return "[LOG]: " + $msg;
             }
         }
@@ -202,12 +202,12 @@ fn test_anonymous_class_with_trait() {
         $logger = new class {
             use LogHelper;
 
-            public fun log($msg: string): string {
-                return $this->formatLog($msg);
+            public fun log($msg: string) -> string {
+                return $this.formatLog($msg);
             }
         };
 
-        return $logger->log("system ready");
+        return $logger.log("system ready");
     "#;
 
     let result = run_source(source).expect("Anonymous class with trait should succeed");
@@ -218,17 +218,17 @@ fn test_anonymous_class_with_trait() {
 fn test_nested_anonymous_classes() {
     let source = r#"
         $outer = new class {
-            public fun makeInner(): object {
+            public fun makeInner() -> object {
                 return new class {
-                    public fun innerVal(): int {
+                    public fun innerVal() -> int {
                         return 100;
                     }
                 };
             }
         };
 
-        $inner = $outer->makeInner();
-        return $inner->innerVal();
+        $inner = $outer.makeInner();
+        return $inner.innerVal();
     "#;
 
     let result = run_source(source).expect("Nested anonymous class should succeed");
@@ -241,14 +241,14 @@ fn test_readonly_anonymous_class() {
         $ro = new readonly class("immutable") {
             public $val: string;
             public fun __construct($val: string) {
-                $this->val = $val;
+                $this.val = $val;
             }
-            public fun getVal(): string {
-                return $this->val;
+            public fun getVal() -> string {
+                return $this.val;
             }
         };
 
-        return $ro->getVal();
+        return $ro.getVal();
     "#;
 
     let result = run_source(source).expect("Readonly anonymous class should succeed");

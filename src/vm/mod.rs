@@ -628,14 +628,14 @@ mod struct_vm_tests {
         struct Point { x: int, y: int, label: ?string }
         $p1 = Point { x: 10, y: 20 };
         $p2: Point = ['x' => 10, 'y' => 20, 'label' => null];
-        $p3 = $p1->with('x' => 99);
+        $p3 = $p1.with('x' => 99);
         return [
             'eq12' => ($p1 == $p2),
             'eq13' => ($p1 == $p3),
-            'p1x' => $p1->x,
-            'p3x' => $p3->x,
-            'p3y' => $p3->y,
-            'p1label' => $p1->label,
+            'p1x' => $p1.x,
+            'p3x' => $p3.x,
+            'p3y' => $p3.y,
+            'p1label' => $p1.label,
         ];
         "#;
         let (_, res) = run_source_with_vm(src).expect("should execute");
@@ -661,14 +661,14 @@ mod struct_vm_tests {
             name: "Alice",
             addr: Address { city: "Tokyo", zip: "100-0001" },
         };
-        $json = $u->toJson();
+        $json = $u.toJson();
         $u2 = User::fromJson($json);
-        $d = $u2->toDict();
+        $d = $u2.toDict();
         $u3 = User::fromDict($d);
         return [
             'same_json' => ($u == $u2),
             'same_dict' => ($u == $u3),
-            'city' => $u3->addr->city,
+            'city' => $u3.addr.city,
         ];
         "#;
         let (_, res) = run_source_with_vm(src).expect("should execute");
@@ -690,19 +690,19 @@ mod struct_vm_tests {
         try {
             $r = Row::fromJson('{"id": 1, "tags": ["a", "b", 123]}');
         } catch (StructError $e) {
-            $path1 = $e->path;
+            $path1 = $e.path;
         }
         $strict_err = "";
         try {
             $r2 = Row::fromDict(['id' => 1, 'tags' => ['a'], 'extra' => true], true);
         } catch (StructError $e) {
-            $strict_err = $e->path;
+            $strict_err = $e.path;
         }
         $null_err = "";
         try {
             $r3 = Row::fromDict(['id' => null, 'tags' => []]);
         } catch (StructError $e) {
-            $null_err = $e->path;
+            $null_err = $e.path;
         }
         return [
             'path1' => $path1,
@@ -726,10 +726,10 @@ mod struct_vm_tests {
         struct Item { id: int }
         #param $items: list<Item>
         #returns int
-        fun sumIds($items: list): int {
+        fun sumIds($items: list) -> int {
             $total = 0;
             foreach ($items as $it) {
-                $total += $it->id;
+                $total += $it.id;
             }
             return $total;
         }

@@ -121,7 +121,7 @@ use Str;
 final class {class_name} {{
     private fun __construct() {{}}
 
-    public static fun execute(string $input): string {{
+    public static fun execute(string $input) -> string {{
         return Str::upper($input);
     }}
 }}
@@ -283,8 +283,8 @@ namespace {{
     final class {class_name} {{
         private fun __construct() {{}}
 
-        public static fun connect(string $endpoint): int {{}}
-        public static fun ping(): array {{}}
+        public static fun connect(string $endpoint) -> int {{}}
+        public static fun ping() -> array {{}}
     }}
 }}
 "#,
@@ -401,7 +401,7 @@ class {class_name} {{
         $this->handle = NativeKernel::connect($endpoint);
     }}
 
-    public fun ping(): array {{
+    public fun ping() -> array {{
         return NativeKernel::ping();
     }}
 }}

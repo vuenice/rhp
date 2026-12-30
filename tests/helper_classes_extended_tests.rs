@@ -429,16 +429,16 @@ fn test_int_non_static_operations() {
 
     let code = r#"
         $n = 10;
-        $add = $n->add(5);
-        $sub = $n->sub(3);
-        $mul = $n->mul(4);
-        $div = $n->div(2);
+        $add = $n.add(5);
+        $sub = $n.sub(3);
+        $mul = $n.mul(4);
+        $div = $n.div(2);
 
-        $chain = $n->add(10)->sub(5)->mul(2)->div(3);
+        $chain = $n.add(10).sub(5).mul(2).div(3);
 
         $caught = false;
         try {
-            $n->div(0);
+            $n.div(0);
         } catch (\DivisionByZeroError $e) {
             $caught = true;
         }
@@ -466,29 +466,29 @@ fn test_float_binary_and_decimal_operations() {
 
     let code = r#"
         $x: float = 0.1;
-        $b_add = $x->bAdd(0.2); // float(0.30000000000000004)
-        $b_sub = $x->bSub(0.05);
-        $b_mul = $x->bMul(2.0);
-        $b_div = $x->bDiv(2.0);
+        $b_add = $x.bAdd(0.2); // float(0.30000000000000004)
+        $b_sub = $x.bSub(0.05);
+        $b_mul = $x.bMul(2.0);
+        $b_div = $x.bDiv(2.0);
 
-        $d_add = $x->add(0.2); // float(0.3)
-        $d_sub = $x->sub(0.05);
-        $d_mul = $x->mul(0.2);
-        $d_div = float(0.3)->div(0.1);
+        $d_add = $x.add(0.2); // float(0.3)
+        $d_sub = $x.sub(0.05);
+        $d_mul = $x.mul(0.2);
+        $d_div = float(0.3).div(0.1);
 
         $b_add_str = string($b_add);
         $d_add_str = string($d_add);
 
         $caught = false;
         try {
-            $x->div(0.0);
+            $x.div(0.0);
         } catch (\DivisionByZeroError $e) {
             $caught = true;
         }
 
         $b_caught = false;
         try {
-            $x->bDiv(0.0);
+            $x.bDiv(0.0);
         } catch (\DivisionByZeroError $e) {
             $b_caught = true;
         }

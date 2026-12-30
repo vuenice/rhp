@@ -18,10 +18,10 @@ fn integration_struct_end_to_end_pipeline() {
 
     #param $users: list<UserRow>
     #returns int
-    fun totalAge($users: list): int {
+    fun totalAge($users: list) -> int {
         $sum = 0;
         foreach ($users as $u) {
-            $sum += $u->age;
+            $sum += $u.age;
         }
         return $sum;
     }
@@ -39,19 +39,19 @@ fn integration_struct_end_to_end_pipeline() {
         'age' => 32,
         'tags' => ['ops'],
     ];
-    $u1_older = $u1->with('age' => 29);
-    $json = $u2->toJson();
+    $u1_older = $u1.with('age' => 29);
+    $json = $u2.toJson();
     $u2_rt = UserRow::fromJson($json);
-    $d = $u1_older->toDict();
+    $d = $u1_older.toDict();
     $u1_rt = UserRow::fromDict($d);
 
     return [
         'sum' => totalAge([$u1, $u2]),
-        'u1_age' => $u1->age,
-        'u1_older_age' => $u1_older->age,
+        'u1_age' => $u1.age,
+        'u1_older_age' => $u1_older.age,
         'rt_json' => ($u2 == $u2_rt),
         'rt_dict' => ($u1_older == $u1_rt),
-        'email_is_null' => ($u1->email == null),
+        'email_is_null' => ($u1.email == null),
     ];
     "#;
 
@@ -70,13 +70,13 @@ fn integration_struct_end_to_end_pipeline() {
 
 #[test]
 fn integration_struct_compile_time_rejections() {
-    let bad_behavior = parse("struct Bad { public fun x(): void {} }")
+    let bad_behavior = parse("struct Bad { public fun x() -> void {} }")
         .expect_err("should reject methods on struct");
     assert!(bad_behavior
         .to_string()
         .contains("struct cannot have behavior, use class."));
 
-    let prog = parse("struct S { a: int }\n$s = S { a: 1 };\n$s->a = 2;").unwrap();
+    let prog = parse("struct S { a: int }\n$s = S { a: 1 };\n$s.a = 2;").unwrap();
     let err = TypeChecker::new()
         .check_program(&prog)
         .expect_err("should reject mutation");

@@ -278,7 +278,7 @@ fn collect_return_type_edit(
     if ty.eq_ignore_ascii_case("void") {
         return;
     }
-    edits.push((offset, format!(": {ty}")));
+    edits.push((offset, format!(" -> {ty}")));
 }
 
 fn closing_paren_offset(source: &str, from: usize) -> Option<usize> {

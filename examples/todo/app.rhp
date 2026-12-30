@@ -1,3 +1,5 @@
+namespace Examples\Todo;
+
 class Todo {
     public $id: int;
     public $title: string;
@@ -6,16 +8,16 @@ class Todo {
     public $createdAt: string;
 
     public fun __construct($id: int, $title: string, $category: string = "General", $createdAt: string = "Today") {
-        $this->id = $id;
-        $this->title = $title;
-        $this->completed = false;
-        $this->category = $category;
-        $this->createdAt = $createdAt;
+        $this.id = $id;
+        $this.title = $title;
+        $this.completed = false;
+        $this.category = $category;
+        $this.createdAt = $createdAt;
     }
 
-    public fun toggle(): bool {
-        $this->completed = !$this->completed;
-        return $this->completed;
+    public fun toggle() -> bool {
+        $this.completed = !$this.completed;
+        return $this.completed;
     }
 }
 
@@ -25,8 +27,8 @@ class TodoStore {
     public $filePath: string;
 
     public fun __construct($filePath: string = "") {
-        $this->todos = [];
-        $this->nextId = 1;
+        $this.todos = [];
+        $this.nextId = 1;
         if ($filePath == "") {
             if (File::exists("todos.json")) {
                 $filePath = "todos.json";
@@ -34,50 +36,50 @@ class TodoStore {
                 $filePath = "examples/todo/todos.json";
             }
         }
-        $this->filePath = $filePath;
-        $this->load();
+        $this.filePath = $filePath;
+        $this.load();
     }
 
     public fun load() {
-        if (File::exists($this->filePath)) {
-            $content = File::read($this->filePath);
-            $data = json_decode($content);
-            if ($data != null && $data->has("todos")) {
+        if (File::exists($this.filePath)) {
+            $content = File::read($this.filePath);
+            $data = Json::decode($content);
+            if ($data != null && $data.has("todos")) {
                 $rawTodos = $data["todos"];
                 $loaded = [];
                 $maxId = 0;
-                foreach ($rawTodos as $item) {
+                for ($item in $rawTodos) {
                     $id = int($item["id"]);
                     $title = string($item["title"]);
-                    $cat = $item->has("category") ? string($item["category"]) : "General";
-                    $created = $item->has("createdAt") ? string($item["createdAt"]) : "Today";
+                    $cat = $item.has("category") ? string($item["category"]) : "General";
+                    $created = $item.has("createdAt") ? string($item["createdAt"]) : "Today";
                     $t = new Todo($id, $title, $cat, $created);
-                    if ($item->has("completed") && $item["completed"]) {
-                        $t->completed = true;
+                    if ($item.has("completed") && $item["completed"]) {
+                        $t.completed = true;
                     }
                     $loaded[] = $t;
                     if ($id > $maxId) {
                         $maxId = $id;
                     }
                 }
-                $this->todos = $loaded;
-                $this->nextId = $maxId + 1;
+                $this.todos = $loaded;
+                $this.nextId = $maxId + 1;
                 return;
             }
         }
-        $this->seedDefaults();
-        $this->save();
+        $this.seedDefaults();
+        $this.save();
     }
 
-    public fun save(): bool {
+    public fun save() -> bool {
         $serializedList = [];
-        foreach ($this->todos as $t) {
+        for ($t in $this.todos) {
             $d = Arr::dict([
-                "id" => $t->id,
-                "title" => $t->title,
-                "completed" => $t->completed,
-                "category" => $t->category,
-                "createdAt" => $t->createdAt
+                "id" => $t.id,
+                "title" => $t.title,
+                "completed" => $t.completed,
+                "category" => $t.category,
+                "createdAt" => $t.createdAt
             ]);
             $serializedList[] = $d;
         }
@@ -85,90 +87,90 @@ class TodoStore {
             "todos" => $serializedList,
             "updatedAt" => "Just now"
         ]);
-        return File::write($this->filePath, $payload->toJson()) > 0;
+        return File::write($this.filePath, $payload.toJson()) > 0;
     }
 
     public fun seedDefaults() {
-        $this->addInternal("Learn RHP Language & Architecture", "Core", "Done");
-        $this->addInternal("Build HTMX + Alpine.js Reactive UI", "Frontend", "Done");
-        $this->addInternal("Implement Fast Register Bytecode VM", "Engine", "In Progress");
-        $this->addInternal("Deploy RHP High-Performance App", "DevOps", "Upcoming");
+        $this.addInternal("Learn RHP Language & Architecture", "Core", "Done");
+        $this.addInternal("Build HTMX + Alpine.js Reactive UI", "Frontend", "Done");
+        $this.addInternal("Implement Fast Register Bytecode VM", "Engine", "In Progress");
+        $this.addInternal("Deploy RHP High-Performance App", "DevOps", "Upcoming");
 
         // Mark the first two as completed
-        $this->toggle(1);
-        $this->toggle(2);
+        $this.toggle(1);
+        $this.toggle(2);
     }
 
-    public fun addInternal($title: string, $category: string = "General", $createdAt: string = "Today"): Todo {
-        $todo = new Todo($this->nextId, $title, $category, $createdAt);
-        $this->nextId = $this->nextId + 1;
-        $items = $this->todos;
+    public fun addInternal($title: string, $category: string = "General", $createdAt: string = "Today") -> Todo {
+        $todo = new Todo($this.nextId, $title, $category, $createdAt);
+        $this.nextId = $this.nextId + 1;
+        $items = $this.todos;
         $items[] = $todo;
-        $this->todos = $items;
+        $this.todos = $items;
         return $todo;
     }
 
-    public fun add($title: string, $category: string = "General", $createdAt: string = "Today"): Todo {
-        $todo = $this->addInternal($title, $category, $createdAt);
-        $this->save();
+    public fun add($title: string, $category: string = "General", $createdAt: string = "Today") -> Todo {
+        $todo = $this.addInternal($title, $category, $createdAt);
+        $this.save();
         return $todo;
     }
 
-    public fun toggle($id: int): bool {
+    public fun toggle($id: int) -> bool {
         $found = false;
-        foreach ($this->todos as $todo) {
-            if ($todo->id == $id) {
-                $todo->toggle();
+        for ($todo in $this.todos) {
+            if ($todo.id == $id) {
+                $todo.toggle();
                 $found = true;
             }
         }
         if ($found) {
-            $this->save();
+            $this.save();
         }
         return $found;
     }
 
-    public fun delete($id: int): bool {
+    public fun delete($id: int) -> bool {
         $newTodos = [];
         $found = false;
-        foreach ($this->todos as $todo) {
-            if ($todo->id == $id) {
+        for ($todo in $this.todos) {
+            if ($todo.id == $id) {
                 $found = true;
             } else {
                 $newTodos[] = $todo;
             }
         }
         if ($found) {
-            $this->todos = $newTodos;
-            $this->save();
+            $this.todos = $newTodos;
+            $this.save();
         }
         return $found;
     }
 
-    public fun clearCompleted(): int {
+    public fun clearCompleted() -> int {
         $activeOnly = [];
         $cleared = 0;
-        foreach ($this->todos as $todo) {
-            if ($todo->completed) {
+        for ($todo in $this.todos) {
+            if ($todo.completed) {
                 $cleared = $cleared + 1;
             } else {
                 $activeOnly[] = $todo;
             }
         }
-        $this->todos = $activeOnly;
+        $this.todos = $activeOnly;
         if ($cleared > 0) {
-            $this->save();
+            $this.save();
         }
         return $cleared;
     }
 
-    public fun getStats(): array {
+    public fun getStats() -> array {
         $total = 0;
         $active = 0;
         $completed = 0;
-        foreach ($this->todos as $todo) {
+        for ($todo in $this.todos) {
             $total = $total + 1;
-            if ($todo->completed) {
+            if ($todo.completed) {
                 $completed = $completed + 1;
             } else {
                 $active = $active + 1;
@@ -181,11 +183,11 @@ class TodoStore {
         ]);
     }
 
-    public fun getFiltered($status: string): array {
+    public fun getFiltered($status: string) -> array {
         if ($status == "active") {
             $filtered = [];
-            foreach ($this->todos as $todo) {
-                if (!$todo->completed) {
+            for ($todo in $this.todos) {
+                if (!$todo.completed) {
                     $filtered[] = $todo;
                 }
             }
@@ -194,38 +196,38 @@ class TodoStore {
 
         if ($status == "completed") {
             $filtered = [];
-            foreach ($this->todos as $todo) {
-                if ($todo->completed) {
+            for ($todo in $this.todos) {
+                if ($todo.completed) {
                     $filtered[] = $todo;
                 }
             }
             return $filtered;
         }
 
-        return $this->todos;
+        return $this.todos;
     }
 }
 
 class TodoRenderer {
-    public static fun renderItem($todo: Todo): string {
-        $idStr = string($todo->id);
-        $checkedAttr = $todo->completed ? "checked" : "";
-        $itemClass = $todo->completed
+    public static fun renderItem($todo: Todo) -> string {
+        $idStr = string($todo.id);
+        $checkedAttr = $todo.completed ? "checked" : "";
+        $itemClass = $todo.completed
             ? "todo-item flex items-center justify-between p-4 bg-gray-50 border border-gray-200 rounded-xl transition duration-200 opacity-70 group"
             : "todo-item flex items-center justify-between p-4 bg-white border border-gray-100 shadow-sm rounded-xl transition duration-200 hover:shadow-md hover:border-indigo-100 group";
-        $textClass = $todo->completed
+        $textClass = $todo.completed
             ? "text-gray-400 line-through text-base font-medium select-none"
             : "text-gray-800 text-base font-medium select-none group-hover:text-indigo-950";
 
         // Badges for categories
         $badgeColor = "bg-gray-100 text-gray-700";
-        if ($todo->category == "Core" || $todo->category == "Engine") {
+        if ($todo.category == "Core" || $todo.category == "Engine") {
             $badgeColor = "bg-purple-100 text-purple-700 border border-purple-200";
         }
-        if ($todo->category == "Frontend") {
+        if ($todo.category == "Frontend") {
             $badgeColor = "bg-emerald-100 text-emerald-700 border border-emerald-200";
         }
-        if ($todo->category == "DevOps") {
+        if ($todo.category == "DevOps") {
             $badgeColor = "bg-amber-100 text-amber-700 border border-amber-200";
         }
 
@@ -236,8 +238,8 @@ class TodoRenderer {
         $html = $html + "      hx-target=\"#todo-list-container\"\n";
         $html = $html + "      hx-swap=\"innerHTML\"\n";
         $html = $html + "      class=\"w-5 h-5 text-indigo-600 rounded-lg border-gray-300 focus:ring-indigo-500 focus:ring-offset-0 cursor-pointer transition\" />\n";
-        $html = $html + "    <span class=\"" + $textClass + " truncate\">" + $todo->title + "</span>\n";
-        $html = $html + "    <span class=\"px-2.5 py-0.5 text-xs font-semibold rounded-full " + $badgeColor + "\">" + $todo->category + "</span>\n";
+        $html = $html + "    <span class=\"" + $textClass + " truncate\">" + $todo.title + "</span>\n";
+        $html = $html + "    <span class=\"px-2.5 py-0.5 text-xs font-semibold rounded-full " + $badgeColor + "\">" + $todo.category + "</span>\n";
         $html = $html + "  </div>\n";
         $html = $html + "  <div class=\"flex items-center space-x-2\">\n";
         $html = $html + "    <button\n";
@@ -254,7 +256,7 @@ class TodoRenderer {
         return $html;
     }
 
-    public static fun renderList($todos: array, $filter: string, $stats: array): string {
+    public static fun renderList($todos: array, $filter: string, $stats: array) -> string {
         $html = "<div id=\"todo-list-container\" class=\"space-y-4\">\n";
         
         // Counter and stats bar
@@ -313,7 +315,7 @@ class TodoRenderer {
             $html = $html + "  </div>\n";
         } else {
             $html = $html + "  <ul class=\"space-y-2.5\">\n";
-            foreach ($todos as $todo) {
+            for ($todo in $todos) {
                 $html = $html + self::renderItem($todo);
             }
             $html = $html + "  </ul>\n";
@@ -323,7 +325,7 @@ class TodoRenderer {
         return $html;
     }
 
-    public static fun renderFullPage($todos: array, $filter: string, $stats: array): string {
+    public static fun renderFullPage($todos: array, $filter: string, $stats: array) -> string {
         $listHtml = self::renderList($todos, $filter, $stats);
 
         $html = "<!DOCTYPE html>\n";
@@ -441,54 +443,54 @@ $isHtmx = Request::server("HTTP_HX_REQUEST") == "true";
 if ($method == "POST" && Str::startsWith($uri, "/todos") && !Str::contains($uri, "toggle") && !Str::contains($uri, "delete") && !Str::contains($uri, "clear-completed")) {
     $title = Request::get("title") ?? "New task";
     $category = Request::get("category") ?? "General";
-    $store->add($title, $category);
-    $stats = $store->getStats();
-    print(TodoRenderer::renderList($store->todos, "all", $stats));
+    $store.add($title, $category);
+    $stats = $store.getStats();
+    println(TodoRenderer::renderList($store.todos, "all", $stats));
     return;
 }
 
 // 2. POST /todos/toggle -> Toggle a task
 if ($method == "POST" && Str::contains($uri, "/todos/toggle")) {
     $id = int(Request::get("id") ?? "1");
-    $store->toggle($id);
-    $stats = $store->getStats();
-    print(TodoRenderer::renderList($store->todos, "all", $stats));
+    $store.toggle($id);
+    $stats = $store.getStats();
+    println(TodoRenderer::renderList($store.todos, "all", $stats));
     return;
 }
 
 // 3. POST /todos/delete -> Delete a task
 if ($method == "POST" && Str::contains($uri, "/todos/delete")) {
     $id = int(Request::get("id") ?? "1");
-    $store->delete($id);
-    $stats = $store->getStats();
-    print(TodoRenderer::renderList($store->todos, "all", $stats));
+    $store.delete($id);
+    $stats = $store.getStats();
+    println(TodoRenderer::renderList($store.todos, "all", $stats));
     return;
 }
 
 // 4. POST /todos/clear-completed -> Clear all completed tasks
 if ($method == "POST" && Str::contains($uri, "/todos/clear-completed")) {
-    $store->clearCompleted();
-    $stats = $store->getStats();
-    print(TodoRenderer::renderList($store->todos, "all", $stats));
+    $store.clearCompleted();
+    $stats = $store.getStats();
+    println(TodoRenderer::renderList($store.todos, "all", $stats));
     return;
 }
 
 // 5. GET /api/todos -> JSON representation
 if (Str::startsWith($uri, "/api/todos")) {
-    $stats = $store->getStats();
-    print($stats->toJson());
+    $stats = $store.getStats();
+    println($stats.toJson());
     return;
 }
 
 // 6. Default / GET -> Full page or partial based on filter
 $filter = Request::get("filter") ?? "all";
-$filtered = $store->getFiltered($filter);
-$stats = $store->getStats();
+$filtered = $store.getFiltered($filter);
+$stats = $store.getStats();
 
 if ($isHtmx) {
     // If request is from HTMX filter tab, return only the list fragment!
-    print(TodoRenderer::renderList($filtered, $filter, $stats));
+    println(TodoRenderer::renderList($filtered, $filter, $stats));
 } else {
     // Standard browser visit: return the complete styled HTML page
-    print(TodoRenderer::renderFullPage($filtered, $filter, $stats));
+    println(TodoRenderer::renderFullPage($filtered, $filter, $stats));
 }

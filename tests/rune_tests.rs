@@ -19,12 +19,12 @@ fn test_rune_static_facade_creation() {
         }
 
         return [
-            $a->toInt(),
-            $rocket->toInt(),
-            $valid_try->toInt(),
+            $a.toInt(),
+            $rocket.toInt(),
+            $valid_try.toInt(),
             $invalid_try,
-            $first->toString(),
-            $first_emoji->toString(),
+            $first.toString(),
+            $first_emoji.toString(),
         ];
     "#;
 
@@ -92,20 +92,20 @@ fn test_rune_fluent_methods() {
         $cjk = Rune::ofFirst("你");
 
         return [
-            $alpha->isAlpha(),
-            $digit->isDigit(),
-            $space->isWhitespace(),
-            $alpha->isAscii(),
-            $rocket->isAscii(),
-            $alpha->isUpper(),
-            $alpha->isLower(),
-            $alpha->utf8Len(),
-            $rocket->utf8Len(),
-            $eszett->toUpper(),
-            $alpha->toLower(),
-            $alpha->width(),
-            $cjk->width(),
-            $rocket->width(),
+            $alpha.isAlpha(),
+            $digit.isDigit(),
+            $space.isWhitespace(),
+            $alpha.isAscii(),
+            $rocket.isAscii(),
+            $alpha.isUpper(),
+            $alpha.isLower(),
+            $alpha.utf8Len(),
+            $rocket.utf8Len(),
+            $eszett.toUpper(),
+            $alpha.toLower(),
+            $alpha.width(),
+            $cjk.width(),
+            $rocket.width(),
         ];
     "#;
 
@@ -137,12 +137,12 @@ fn test_str_runes_and_bytes() {
 
     let code = r#"
         $str = "Hi 🚀";
-        $runes = $str->runes();
-        $rune_len = $str->runeLen();
-        $byte_len = $str->byteLen();
+        $runes = $str.runes();
+        $rune_len = $str.runeLen();
+        $byte_len = $str.byteLen();
         $reconstructed = Str::fromRunes($runes);
         $first_byte = Str::byteAt("ABC", 0);
-        $second_byte = string("ABC")->byteAt(1);
+        $second_byte = string("ABC").byteAt(1);
         $byte_str = Str::fromByte(65);
 
         return [
@@ -174,8 +174,8 @@ fn test_rune_type_hint_contract() {
     clear_runtime_closure_macros();
 
     let code = r#"
-        fun getCode($r: rune): int {
-            return $r->toInt();
+        fun getCode($r: rune) -> int {
+            return $r.toInt();
         }
 
         $r = Rune::from(65);
@@ -190,7 +190,7 @@ fn test_rune_type_hint_contract() {
 fn test_rune_strict_type_checking() {
     // 1. $r + 1 is rejected at compile time (no implicit arithmetic on runes)
     let arith_code = r#"
-        fun addOne($r: rune): int {
+        fun addOne($r: rune) -> int {
             return $r + 1;
         }
     "#;
@@ -207,7 +207,7 @@ fn test_rune_strict_type_checking() {
 
     // 2. $r == "a" is rejected at compile time (cannot compare rune to string)
     let cmp_code = r#"
-        fun isA($r: rune): bool {
+        fun isA($r: rune) -> bool {
             return $r == "a";
         }
     "#;
@@ -259,8 +259,8 @@ fn test_legacy_char_bridging() {
         $c = chr(65);
 
         return [
-            $r1->toInt(),
-            $r2->toString(),
+            $r1.toInt(),
+            $r2.toString(),
             $w,
             $b,
             $c,
@@ -366,8 +366,8 @@ fn test_rune_for_in_loop() {
     let code = r#"
         $str = "abc";
         $ints = [];
-        for ($r in $str->runes()) {
-            $ints[] = $r->toInt();
+        for ($r in $str.runes()) {
+            $ints[] = $r.toInt();
         }
         return $ints;
     "#;

@@ -8,8 +8,8 @@ fn test_future_run_non_blocking_background_execution() {
         $future = Future::run(fn() => 100 * 50 + 50);
 
         // Background task is running, check before and after wait
-        $result = $future->wait();
-        return [$result, $future->isCompleted(), $future->hasError()];
+        $result = $future.wait();
+        return [$result, $future.isCompleted(), $future.hasError()];
     "#;
 
     let result = run_source(source).expect("Future::run execution should succeed");
@@ -34,7 +34,7 @@ fn test_future_wait_parallel_task_join_closures_directly() {
             fn() => Arr::dict(["theme" => "dark", "notifications" => true])
         ]);
 
-        return [$user, $posts->count(), $settings["theme"]];
+        return [$user, $posts.count(), $settings["theme"]];
     "#;
 
     let result = run_source(source).expect("Future::all with closures directly should succeed");
@@ -108,7 +108,7 @@ fn test_future_any_parallel_task_race_closures_directly() {
 #[test]
 fn test_future_delayed_and_fiber_timer_telemetry() {
     let source = r#"
-        $res = Future::delayed(10, fn() => "resumed_ok")->wait();
+        $res = Future::delayed(10, fn() => "resumed_ok").wait();
         return $res;
     "#;
 
@@ -127,13 +127,13 @@ fn test_future_value_and_error_sync_factories() {
         $fErr = Future::error("Database connection failed");
 
         return [
-            $fVal->isCompleted(),
-            $fVal->hasError(),
-            $fVal->value(),
-            $fVal->wait(),
-            $fErr->isCompleted(),
-            $fErr->hasError(),
-            $fErr->error()
+            $fVal.isCompleted(),
+            $fVal.hasError(),
+            $fVal.value(),
+            $fVal.wait(),
+            $fErr.isCompleted(),
+            $fErr.hasError(),
+            $fErr.error()
         ];
     "#;
 
@@ -156,9 +156,9 @@ fn test_future_value_and_error_sync_factories() {
 fn test_future_fluent_then_chaining() {
     let source = r#"
         $result = Future::run(fn() => 21)
-            ->then(fn($x) => $x * 2)
-            ->then(fn($x) => "The answer is {$x}")
-            ->wait();
+            .then(fn($x) => $x * 2)
+            .then(fn($x) => "The answer is {$x}")
+            .wait();
         return $result;
     "#;
 
@@ -170,8 +170,8 @@ fn test_future_fluent_then_chaining() {
 fn test_future_fluent_catch_error_recovery() {
     let source = r#"
         $recovered = Future::error("Connection timeout")
-            ->catch(fn($err) => "Recovered from: {$err}")
-            ->wait();
+            .catch(fn($err) => "Recovered from: {$err}")
+            .wait();
         return $recovered;
     "#;
 
@@ -183,8 +183,8 @@ fn test_future_fluent_catch_error_recovery() {
 fn test_future_fluent_timeout_fallback() {
     let source = r#"
         $result = Future::delayed(100, fn() => "too_slow")
-            ->timeout(20, fn() => "fallback_value")
-            ->wait();
+            .timeout(20, fn() => "fallback_value")
+            .wait();
         return $result;
     "#;
 
@@ -259,7 +259,7 @@ fn test_future_upvalue_capture_in_background_tasks() {
         $multiplier = 5;
         $prefix = "Result: ";
         $fut = Future::run(fn() => "{$prefix}" + string(10 * $multiplier));
-        return $fut->wait();
+        return $fut.wait();
     "#;
 
     let result = run_source(source).expect("Future upvalue capture should succeed");
@@ -271,8 +271,8 @@ fn test_future_panic_and_error_containment() {
     let source = r#"
         $failedFuture = Future::run(fn() => nonExistentFunction());
 
-        $caughtError = $failedFuture->catch(fn($e) => "Handled error")->wait();
-        $hasError = $failedFuture->hasError();
+        $caughtError = $failedFuture.catch(fn($e) => "Handled error").wait();
+        $hasError = $failedFuture.hasError();
         return [$hasError, $caughtError];
     "#;
 
@@ -304,7 +304,7 @@ fn test_future_concurrent_waits_for_every_success() {
             fn() => 1,
             fn() => 2,
             Future::value(3)
-        ])->wait();
+        ]).wait();
         return $joined;
     "#;
 
@@ -321,7 +321,7 @@ fn test_future_concurrent_rejects_on_first_error() {
         return Future::concurrent([
             fn() => 1,
             fn() => missingTask()
-        ])->wait();
+        ]).wait();
     "#;
 
     let err = run_source(source).expect_err("concurrent should reject when one task fails");
@@ -361,7 +361,7 @@ fn test_future_all_settled_keeps_rejections() {
         $rows = Future::allSettled([
             fn() => "ok",
             Future::error("nope")
-        ])->wait();
+        ]).wait();
         return [$rows[0]["status"], $rows[0]["value"], $rows[1]["status"], $rows[1]["error"]];
     "#;
 
@@ -405,7 +405,7 @@ fn test_future_any_skips_errors_and_race_returns_first_failure() {
 #[test]
 fn test_future_delay_yields_timer() {
     let source = r#"
-        Future::delay(10)->wait();
+        Future::delay(10).wait();
         return "slept";
     "#;
     let (val, stats) = run_source_in_fiber(source, "delay_fiber").expect("delay should suspend");
@@ -419,7 +419,7 @@ fn test_future_defer_runs_on_wait_and_once_at_shutdown() {
     let waited = r#"
         $n = 2;
         $f = defer(fn() { print("once"); });
-        $f->wait();
+        $f.wait();
         return $n;
     "#;
     let (vm, val) = run_source_with_vm(waited).expect("defer wait should run the closure");
@@ -438,7 +438,7 @@ fn test_future_defer_runs_on_wait_and_once_at_shutdown() {
 #[test]
 fn test_future_wait_timeout_and_cancel() {
     let timed = r#"
-        return Future::delayed(200, fn() => "late")->wait(30);
+        return Future::delayed(200, fn() => "late").wait(30);
     "#;
     let err = run_source(timed).expect_err("wait should honor the timeout");
     assert!(
@@ -449,16 +449,16 @@ fn test_future_wait_timeout_and_cancel() {
 
     let fallback = r#"
         return Future::delayed(100, fn() => "slow")
-            ->timeout(15, "degraded")
-            ->wait();
+            .timeout(15, "degraded")
+            .wait();
     "#;
     let value = run_source(fallback).expect("timeout fallback value should resolve");
     assert_eq!(value, PhpValue::string("degraded"));
 
     let cancelled = r#"
         $f = Future::delayed(400, fn() => "nope");
-        $f->cancel();
-        return $f->wait();
+        $f.cancel();
+        return $f.wait();
     "#;
     let err = run_source(cancelled).expect_err("cancel should fail a later wait");
     assert!(
@@ -508,11 +508,11 @@ fn test_future_join_and_global_join() {
         $res = Future::join([
             fn() => 10 + 5,
             fn() => 20 * 2,
-        ])->wait();
+        ]).wait();
         $g_res = join([
             fn() => 100,
             fn() => 200,
-        ])->wait();
+        ]).wait();
         return [$res, $g_res];
     "#;
     let result = run_source(src).expect("join should succeed");
@@ -530,19 +530,19 @@ fn test_future_select_and_global_select() {
     let src = r#"
         $winner = Future::select([
             fn() {
-                Future::sleep(50)->wait();
+                Future::sleep(50).wait();
                 return "slow";
             },
             fn() => "fast",
-        ])->wait();
+        ]).wait();
 
         $g_winner = select([
             fn() => "immediate",
             fn() {
-                Future::sleep(50)->wait();
+                Future::sleep(50).wait();
                 return "delayed";
             },
-        ])->wait();
+        ]).wait();
 
         return [$winner, $g_winner];
     "#;
@@ -560,7 +560,7 @@ fn test_future_select_and_global_select() {
 fn test_future_sleep_timer() {
     let src = r#"
         $f = Future::sleep(5);
-        $res = $f->wait();
+        $res = $f.wait();
         return $res;
     "#;
     let result = run_source(src).expect("sleep should complete");
@@ -571,16 +571,16 @@ fn test_future_sleep_timer() {
 fn test_future_timeout_facade_and_instance() {
     let src = r#"
         $slow = Future::run(fn() {
-            Future::sleep(100)->wait();
+            Future::sleep(100).wait();
             return "done";
         });
-        $fallback = Future::timeout($slow, 10, "timed_out")->wait();
+        $fallback = Future::timeout($slow, 10, "timed_out").wait();
 
         $slow2 = Future::run(fn() {
-            Future::sleep(100)->wait();
+            Future::sleep(100).wait();
             return "done2";
         });
-        $fallback2 = $slow2->timeout(10, "instance_timed_out")->wait();
+        $fallback2 = $slow2.timeout(10, "instance_timed_out").wait();
 
         return [$fallback, $fallback2];
     "#;
@@ -597,7 +597,7 @@ fn test_future_timeout_facade_and_instance() {
 #[test]
 fn test_task_blocking_thread_pool() {
     let src = r#"
-        $res = Task::blocking(fn() => 21 * 2)->wait();
+        $res = Task::blocking(fn() => 21 * 2).wait();
         return $res;
     "#;
     let result = run_source(src).expect("Task::blocking should execute and return result");
@@ -608,20 +608,20 @@ fn test_task_blocking_thread_pool() {
 fn test_semaphore_concurrency_control() {
     let src = r#"
         $sem = Semaphore::create(2);
-        $initial_available = $sem->available();
-        $total_permits = $sem->permits();
+        $initial_available = $sem.available();
+        $total_permits = $sem.permits();
 
-        $ok1 = $sem->tryAcquire();
-        $ok2 = $sem->tryAcquire();
-        $ok3 = $sem->tryAcquire(); // should fail since limit is 2
+        $ok1 = $sem.tryAcquire();
+        $ok2 = $sem.tryAcquire();
+        $ok3 = $sem.tryAcquire(); // should fail since limit is 2
 
-        $mid_available = $sem->available();
+        $mid_available = $sem.available();
 
-        $sem->release();
-        $ok4 = $sem->tryAcquire(); // should now succeed
+        $sem.release();
+        $ok4 = $sem.tryAcquire(); // should now succeed
 
-        $sem->release();
-        $run_res = $sem->run(fn() => 999);
+        $sem.release();
+        $run_res = $sem.run(fn() => 999);
 
         return [
             $initial_available,
@@ -664,10 +664,10 @@ fn test_semaphore_scoped_with() {
 fn test_future_timeout_completes_before_deadline() {
     let src = r#"
         $fast = Future::run(fn() => 100);
-        $res1 = Future::timeout($fast, 1000, 999)->wait();
+        $res1 = Future::timeout($fast, 1000, 999).wait();
 
         $fast2 = Future::run(fn() => 200);
-        $res2 = $fast2->timeout(1000, 999)->wait();
+        $res2 = $fast2.timeout(1000, 999).wait();
 
         return [$res1, $res2];
     "#;
@@ -684,12 +684,12 @@ fn test_future_combinators_fluent_chaining() {
         $chained = Future::join([
             fn() => 10,
             fn() => 20,
-        ])->then(fn($vals) => $vals[0] + $vals[1])->wait();
+        ]).then(fn($vals) => $vals[0] + $vals[1]).wait();
 
         $chained_timeout = join([
             fn() => 5,
             fn() => 7,
-        ])->timeout(500, [0, 0])->then(fn($vals) => $vals[0] * $vals[1])->wait();
+        ]).timeout(500, [0, 0]).then(fn($vals) => $vals[0] * $vals[1]).wait();
 
         return [$chained, $chained_timeout];
     "#;
@@ -704,10 +704,10 @@ fn test_future_combinators_fluent_chaining() {
 fn test_async_global_helper() {
     let src = r#"
         $f1 = async(fn() => 123);
-        $v1 = $f1->wait();
+        $v1 = $f1.wait();
 
-        $f2 = async(fn() => 50)->then(fn($x) => $x * 2);
-        $v2 = $f2->wait();
+        $f2 = async(fn() => 50).then(fn($x) => $x * 2);
+        $v2 = $f2.wait();
 
         return [$v1, $v2];
     "#;
@@ -725,10 +725,10 @@ fn test_future_select_with_futures_and_closures() {
         $winner = Future::select([
             $ready,
             fn() {
-                Future::sleep(50)->wait();
+                Future::sleep(50).wait();
                 return "delayed";
             },
-        ])->wait();
+        ]).wait();
 
         return $winner;
     "#;
@@ -739,7 +739,7 @@ fn test_future_select_with_futures_and_closures() {
 #[test]
 fn test_future_sleep_fluent_chaining() {
     let src = r#"
-        $res = Future::sleep(5)->then(fn() => "slept_successfully")->wait();
+        $res = Future::sleep(5).then(fn() => "slept_successfully").wait();
         return $res;
     "#;
     let result = run_source(src).expect("Future::sleep should chain with then");

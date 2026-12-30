@@ -548,6 +548,9 @@ pub enum Token<'s> {
     #[token("?->")]
     NullsafeArrow,
 
+    #[token("?.")]
+    NullsafeDot,
+
     #[token("->")]
     Arrow,
 
@@ -883,6 +886,7 @@ impl<'s> Token<'s> {
             Token::MagicNamespace => "__NAMESPACE__",
             Token::DoubleColon => "::",
             Token::NullsafeArrow => "?->",
+            Token::NullsafeDot => "?.",
             Token::Arrow => "->",
             Token::DoubleArrow => "=>",
             Token::Ellipsis => "...",

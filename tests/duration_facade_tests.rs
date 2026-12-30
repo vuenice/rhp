@@ -14,21 +14,21 @@ fn strings(res: PhpValue) -> Vec<String> {
 fn test_duration_factories_spec_and_humans() {
     clear_runtime_closure_macros();
     let code = r#"
-        $h = Duration::hours(2)->minutes(30);
-        $iso = Duration::fromString("P1Y2M3DT4H5M6S")->spec();
-        $words = Duration::fromString("2 hours 30 minutes")->forHumans();
-        $cascaded = Duration::minutes(90)->cascade()->spec();
-        $created = Duration::create(1, 2, 0, 3, 4, 5, 6)->spec();
-        $neg = Duration::hours(-5)->spec();
-        $days = Duration::days(45)->forHumans();
-        $short = Duration::hours(2)->minutes(5)->forHumans(["short" => true]);
-        $parts = Duration::days(45)->forHumans(["parts" => 1]);
-        $ago = Duration::days(3)->invert()->forHumans(["syntax" => Duration::DIFF_RELATIVE_TO_NOW]);
+        $h = Duration::hours(2).minutes(30);
+        $iso = Duration::fromString("P1Y2M3DT4H5M6S").spec();
+        $words = Duration::fromString("2 hours 30 minutes").forHumans();
+        $cascaded = Duration::minutes(90).cascade().spec();
+        $created = Duration::create(1, 2, 0, 3, 4, 5, 6).spec();
+        $neg = Duration::hours(-5).spec();
+        $days = Duration::days(45).forHumans();
+        $short = Duration::hours(2).minutes(5).forHumans(["short" => true]);
+        $parts = Duration::days(45).forHumans(["parts" => 1]);
+        $ago = Duration::days(3).invert().forHumans(["syntax" => Duration::DIFF_RELATIVE_TO_NOW]);
         return [
-            $h->spec(),
-            $h->forHumans(),
-            $h->hours,
-            $h->minutes,
+            $h.spec(),
+            $h.forHumans(),
+            $h.hours,
+            $h.minutes,
             $iso,
             $words,
             $cascaded,
@@ -64,17 +64,17 @@ fn test_duration_factories_spec_and_humans() {
 fn test_duration_arithmetic_compare_and_total() {
     clear_runtime_closure_macros();
     let code = r#"
-        $sum = Duration::hours(2)->add(Duration::minutes(30))->spec();
-        $sub = Duration::hours(2)->sub(Duration::minutes(30))->spec();
-        $half = Duration::hours(1)->divide(2)->forHumans();
-        $double = Duration::minutes(30)->times(2)->spec();
-        $eq = Duration::hours(1)->eq(Duration::minutes(60));
-        $gt = Duration::hours(3)->gt(Duration::hours(2));
-        $total_hours = Duration::minutes(90)->total("hours");
-        $total_days = Duration::months(1)->totalDays();
-        $fmt = Duration::create(1, 2, 0, 3, 4, 5, 6)->format("%y years %m months");
-        $between = Duration::hours(2)->between(Duration::hours(1), Duration::hours(3));
-        $empty = Duration::seconds(0)->isEmpty();
+        $sum = Duration::hours(2).add(Duration::minutes(30)).spec();
+        $sub = Duration::hours(2).sub(Duration::minutes(30)).spec();
+        $half = Duration::hours(1).divide(2).forHumans();
+        $double = Duration::minutes(30).times(2).spec();
+        $eq = Duration::hours(1).eq(Duration::minutes(60));
+        $gt = Duration::hours(3).gt(Duration::hours(2));
+        $total_hours = Duration::minutes(90).total("hours");
+        $total_days = Duration::months(1).totalDays();
+        $fmt = Duration::create(1, 2, 0, 3, 4, 5, 6).format("%y years %m months");
+        $between = Duration::hours(2).between(Duration::hours(1), Duration::hours(3));
+        $empty = Duration::seconds(0).isEmpty();
         return [$sum, $sub, $half, $double, $eq, $gt, $total_hours, $total_days, $fmt, $between, $empty];
     "#;
     let res = run_source(code).expect("duration arithmetic");
@@ -106,13 +106,13 @@ fn test_duration_with_time() {
     clear_runtime_closure_macros();
     let code = r#"
         $t = Time::parse("2024-01-01 00:00:00");
-        $t->add(Duration::days(2)->hours(3));
-        $added = $t->toDateTimeString();
+        $t.add(Duration::days(2).hours(3));
+        $added = $t.toDateTimeString();
         $a = Time::parse("2024-01-01 00:00:00");
         $b = Time::parse("2024-03-01 00:00:00");
-        $diff = $a->diff($b);
-        $back = Time::parse("2024-03-01 00:00:00")->sub(Duration::months(2))->toDateString();
-        return [$added, $diff->spec(), $diff->forHumans(), $back, $diff instanceof Duration];
+        $diff = $a.diff($b);
+        $back = Time::parse("2024-03-01 00:00:00").sub(Duration::months(2)).toDateString();
+        return [$added, $diff.spec(), $diff.forHumans(), $back, $diff instanceof Duration];
     "#;
     let got = strings(run_source(code).expect("duration with time"));
     assert_eq!(got[0], "2024-01-03 03:00:00");

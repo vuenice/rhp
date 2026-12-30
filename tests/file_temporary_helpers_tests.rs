@@ -196,14 +196,14 @@ fn test_afile_temp_helpers() {
 
     let code = r#"
         $fut_dir = AFile::sysGetTempDir();
-        $sys_tmp = $fut_dir->wait();
+        $sys_tmp = $fut_dir.wait();
 
         $fut_file = AFile::tempnam(null, "async_tmp_");
-        $file_path = $fut_file->wait();
+        $file_path = $fut_file.wait();
         $file_exists = File::exists($file_path);
 
         $fut_tdir = AFile::createTempDirectory(null, "async_tdir_", "0700");
-        $tdir_path = $fut_tdir->wait();
+        $tdir_path = $fut_tdir.wait();
         $tdir_exists = File::isDirectory($tdir_path);
 
         // Clean up
@@ -246,9 +246,9 @@ fn test_realpath() {
 
         // 3. AFile async realpath
         $afut1 = AFile::realpath(".");
-        $ares1 = $afut1->wait();
+        $ares1 = $afut1.wait();
         $afut2 = AFile::realpath("/non_existent_path_rhp_xyz_12345");
-        $ares2 = $afut2->wait();
+        $ares2 = $afut2.wait();
 
         return [
             $p1, $p2, $bad1,

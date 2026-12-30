@@ -163,9 +163,9 @@ fn test_instanceof_in_if_condition() {
         }
         class Guest {}
 
-        fun checkUser($obj: mixed): string {
+        fun checkUser($obj: mixed) -> string {
             if ($obj instanceof User) {
-                return "is_user:" + $obj->name;
+                return "is_user:" + $obj.name;
             } else {
                 return "not_user";
             }

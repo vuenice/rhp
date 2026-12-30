@@ -2134,7 +2134,7 @@ if ($path == "/json") {
     fn test_fiber_http_request_multiplexing_and_isolation() {
         let src = r#"
 $before = Request::query("id") ?? "missing";
-Future::sleep(60)->wait();
+Future::sleep(60).wait();
 $after = Request::query("id") ?? "missing";
 $hdr = Request::header("X-Req-Id") ?? "none";
 Response::header("X-Out-Id", string($before));
@@ -2227,7 +2227,7 @@ if ((Request::server("PATH_INFO") ?? "/") == "/db") {
     $batch = ADB::selectBatch([
         ["SELECT 1", []],
         ["SELECT 2", []],
-    ])->wait();
+    ]).wait();
     $f1 = ADB::select("SELECT 1", []);
     $f2 = ADB::select("SELECT 2", []);
     $all = Future::all([$f1, $f2]);

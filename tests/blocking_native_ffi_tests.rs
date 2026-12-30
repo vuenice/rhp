@@ -21,16 +21,16 @@ fn test_attribute_parsing_and_blocking_detection() {
     let rust_code = r#"
 // Native cryptographic helper with blocking and non-blocking exports
 #[blocking]
-pub fn argon2_hash(pwd: &str, salt: &str) -> String {
+pub fn argon2_hash(pwd: &str, salt: &str).String {
     format!("argon2id:${}:${}", salt, pwd)
 }
 
-pub fn quick_crc32(data: &str) -> u32 {
+pub fn quick_crc32(data: &str).u32 {
     data.len() as u32
 }
 
 #[rhp::blocking]
-pub fn scrypt_hash(pwd: &str) -> String {
+pub fn scrypt_hash(pwd: &str).String {
     format!("scrypt:{}", pwd)
 }
 "#;
@@ -124,7 +124,7 @@ fn test_compiled_cdylib_blocking_execution_fiber_suspension() {
         // 1. Synchronous fast call (non-blocking)
         $fast = HeavyHash::hash_fast("quick_string");
 
-        // 2. Synchronous heavy call (marked #[blocking] -> spawned on blocking thread pool)
+        // 2. Synchronous heavy call (marked #[blocking].spawned on blocking thread pool)
         $heavy = HeavyHash::hash_heavy("secret_passphrase");
 
         return Arr::list([$fast, $heavy]);

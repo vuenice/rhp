@@ -19,11 +19,11 @@ fn test_exit_executes_shutdown_functions_and_destructors() {
             public $name: string;
 
             public fun __construct($name: string) {
-                $this->name = $name;
+                $this.name = $name;
             }
 
             public fun __destruct() {
-                print("destruct:" + $this->name + ";");
+                print("destruct:" + $this.name + ";");
             }
         }
 
@@ -183,10 +183,10 @@ fn test_normal_completion_also_runs_shutdown_and_destructors() {
         class AutoClean {
             public $id: string;
             public fun __construct($id: string) {
-                $this->id = $id;
+                $this.id = $id;
             }
             public fun __destruct() {
-                print("clean:" + $this->id + ";");
+                print("clean:" + $this.id + ";");
             }
         }
 

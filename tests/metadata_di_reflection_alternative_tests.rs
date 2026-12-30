@@ -20,11 +20,11 @@ fn test_metadata_table_emitted_at_compile_time() {
 
             #[Inject]
             public fun __construct($gateway: PaymentGateway, $logger: Logger) {
-                $this->name = "orders";
+                $this.name = "orders";
             }
 
             #[Get('/{id}')]
-            public fun show($id: int): string {
+            public fun show($id: int) -> string {
                 return "order_{$id}";
             }
         }
@@ -75,21 +75,21 @@ fn test_dependency_injection_compile_time_factories() {
         class DatabaseConnection {
             public $dsn: string;
             public fun __construct() {
-                $this->dsn = "sqlite::memory:";
+                $this.dsn = "sqlite::memory:";
             }
         }
 
         class UserRepository {
             public $db: DatabaseConnection;
             public fun __construct($db: DatabaseConnection) {
-                $this->db = $db;
+                $this.db = $db;
             }
         }
 
         class UserService {
             public $users: UserRepository;
             public fun __construct($users: UserRepository) {
-                $this->users = $users;
+                $this.users = $users;
             }
         }
     "#;
@@ -169,11 +169,11 @@ fn test_method_injection_and_handler_shim_resolution() {
             public $id: int = 0;
             public $name: string = "";
 
-            public static fun resolveRouteBinding($value: string): ?User {
+            public static fun resolveRouteBinding($value: string) -> ?User {
                 if ($value == "42") {
                     $u = new User();
-                    $u->id = 42;
-                    $u->name = "Alice";
+                    $u.id = 42;
+                    $u.name = "Alice";
                     return $u;
                 }
                 return null;
@@ -185,8 +185,8 @@ fn test_method_injection_and_handler_shim_resolution() {
         }
 
         class UserController {
-            public fun show($req: Request, $user: User, $postId: int, $mailer: Mailer): string {
-                return "User {$user->name} post {$postId} with {$mailer->driver}";
+            public fun show($req: Request, $user: User, $postId: int, $mailer: Mailer) -> string {
+                return "User {$user.name} post {$postId} with {$mailer.driver}";
             }
         }
     "#;
@@ -296,13 +296,13 @@ fn test_method_injection_and_handler_shim_resolution() {
 fn test_container_swapping_for_zero_reflection_testing() {
     let source = r#"
         class StripeGateway {
-            public fun charge(): string {
+            public fun charge() -> string {
                 return "charged_live_stripe";
             }
         }
 
         class FakeGateway extends StripeGateway {
-            public fun charge(): string {
+            public fun charge() -> string {
                 return "charged_fake_mock";
             }
         }
@@ -310,11 +310,11 @@ fn test_container_swapping_for_zero_reflection_testing() {
         class OrderCheckout {
             public $gateway: StripeGateway;
             public fun __construct($gateway: StripeGateway) {
-                $this->gateway = $gateway;
+                $this.gateway = $gateway;
             }
 
-            public fun process(): string {
-                return $this->gateway->charge();
+            public fun process() -> string {
+                return $this.gateway.charge();
             }
         }
     "#;
@@ -356,7 +356,7 @@ fn test_app_facade_container_integration_in_script() {
         App::swap('NotificationService', new MockNotificationService());
 
         $resolved = App::make('NotificationService');
-        print($resolved->channel);
+        print($resolved.channel);
     "#;
 
     let module = compile_source(source).expect("Compilation must succeed");
@@ -373,20 +373,20 @@ fn test_build_time_attribute_registry_discovery() {
         #[Policy('Post')]
         class PostController {
             #[Get('/posts', name: 'posts.index')]
-            public fun index(): string {
+            public fun index() -> string {
                 return "index";
             }
 
             #[Post('/posts', middleware: ['auth', 'throttle'])]
-            public fun store(): string {
+            public fun store() -> string {
                 return "store";
             }
 
             #[Command('posts:cleanup', description: 'Prune old posts')]
-            public fun cleanup(): void {}
+            public fun cleanup() -> void {}
 
             #[Listener('PostPublished')]
-            public fun onPostPublished(): void {}
+            public fun onPostPublished() -> void {}
         }
 
         #[mockable]

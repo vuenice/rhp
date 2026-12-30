@@ -54,9 +54,9 @@ pub fn generate_type_declarations(pkg_dir: &Path) -> Result<PathBuf> {
         content.push_str("     */\n");
         content.push_str(&format!("    final class {} {{\n", facade));
         content.push_str("        private fun __construct() {}\n\n");
-        content.push_str("        public static fun connect(string $uri): int {}\n");
-        content.push_str("        public static fun query(int $handle, string $action, array $params = []): mixed {}\n");
-        content.push_str("        public static fun close(int $handle): bool {}\n");
+        content.push_str("        public static fun connect(string $uri) -> int {}\n");
+        content.push_str("        public static fun query(int $handle, string $action, array $params = []) -> mixed {}\n");
+        content.push_str("        public static fun close(int $handle) -> bool {}\n");
         content.push_str("    }\n\n");
     }
 

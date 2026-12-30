@@ -10,19 +10,19 @@ fn test_option_a_prefix_nullable_and_reject_unsafe_member_access() {
             public $name: string;
             public $address: ?Address = null;
             public fun __construct($name: string) {
-                $this->name = $name;
+                $this.name = $name;
             }
         }
 
-        fun greet($user: ?User): string {
+        fun greet($user: ?User) -> string {
             if ($user == null) {
                 return "Guest";
             }
-            return $user->name;
+            return $user.name;
         }
 
-        fun city($user: ?User): string {
-            return $user?->address?->city ?? "Unknown";
+        fun city($user: ?User) -> string {
+            return $user?.address?.city ?? "Unknown";
         }
 
         $g1 = greet(null);
@@ -38,8 +38,8 @@ fn test_option_a_prefix_nullable_and_reject_unsafe_member_access() {
         class User {
             public $name: string = "Alice";
         }
-        fun greet($user: ?User): string {
-            return $user->name;
+        fun greet($user: ?User) -> string {
+            return $user.name;
         }
     "#;
     let err = run_source(unsafe_src).expect_err("Expected compile error for -> on ?User");
@@ -60,7 +60,7 @@ fn test_no_implicit_null_coercion() {
 
     for (body, label) in cases {
         let src = format!(
-            "fun f($x: ?string): int|string {{ {body} }}"
+            "fun f($x: ?string) -> int|string {{ {body} }}"
         );
         let err = run_source(&src).expect_err(&format!("Expected NullCoercionForbidden for {label}"));
         assert!(
@@ -75,19 +75,19 @@ fn test_no_implicit_null_coercion() {
 fn test_truthiness_zero_string_and_if_narrowing() {
     // "0" must be truthy (only "" and 0 are falsy), and if ($x) / if (!$x) must narrow ?string -> string
     let ok_src = r#"
-        fun checkStr($x: ?string): string {
+        fun checkStr($x: ?string) -> string {
             if (!$x) {
                 return "empty-or-null";
             }
             return "val:" + $x;
         }
-        fun checkTruthy($x: ?string): string {
+        fun checkTruthy($x: ?string) -> string {
             if ($x) {
                 return $x;
             }
             return "falsy";
         }
-        fun castStr($x: ?string): string {
+        fun castStr($x: ?string) -> string {
             return string($x);
         }
         $a = checkStr("0");
@@ -120,17 +120,17 @@ fn test_flow_narrowing_readonly_vs_mutable_properties() {
         class Holder {
             public readonly $user: ?User;
             public fun __construct($user: ?User) {
-                $this->user = $user;
+                $this.user = $user;
             }
-            public fun getName(): string {
-                if ($this->user == null) {
+            public fun getName() -> string {
+                if ($this.user == null) {
                     return "Guest";
                 }
-                return $this->user->name;
+                return $this.user.name;
             }
         }
         $h = new Holder(new User());
-        $n = $h->getName();
+        $n = $h.getName();
     "#;
     let res = run_source(readonly_ok);
     assert!(
@@ -146,13 +146,13 @@ fn test_flow_narrowing_readonly_vs_mutable_properties() {
         class Holder {
             public $user: ?User;
             public fun __construct($user: ?User) {
-                $this->user = $user;
+                $this.user = $user;
             }
-            public fun getName(): string {
-                if ($this->user == null) {
+            public fun getName() -> string {
+                if ($this.user == null) {
                     return "Guest";
                 }
-                return $this->user->name;
+                return $this.user.name;
             }
         }
     "#;
@@ -170,9 +170,9 @@ fn test_debug_expect_escape_hatch_and_no_bang_syntax() {
         class User {
             public $name: string = "Alice";
         }
-        fun getName($u: ?User): string {
+        fun getName($u: ?User) -> string {
             Debug::expect($u != null, "authenticated user missing");
-            return $u->name;
+            return $u.name;
         }
         $a = getName(new User());
     "#;
@@ -183,9 +183,9 @@ fn test_debug_expect_escape_hatch_and_no_bang_syntax() {
         class User {
             public $name: string = "Alice";
         }
-        fun getName($u: ?User): string {
+        fun getName($u: ?User) -> string {
             Debug::expect($u != null, "missing user record");
-            return $u->name;
+            return $u.name;
         }
         getName(null);
     "#;
@@ -199,7 +199,7 @@ fn test_debug_expect_escape_hatch_and_no_bang_syntax() {
 
     // Postfix `$u!` syntax must NOT be accepted
     let bang_src = r#"
-        fun f($u: ?User): string {
+        fun f($u: ?User) -> string {
             return $u!->name;
         }
     "#;
@@ -212,7 +212,7 @@ fn test_debug_expect_escape_hatch_and_no_bang_syntax() {
 #[test]
 fn test_valid_null_coalesce_in_concat_and_interpolation() {
     let ok_src = r#"
-        fun greet($x: ?string): string {
+        fun greet($x: ?string) -> string {
             $a = "hi " + ($x ?? "");
             $b = "hi {$x ?? ''}";
             return $a + " / " + $b;
@@ -254,7 +254,7 @@ fn test_uninitialized_property_rejected() {
 fn test_dict_indexing_returns_nullable_and_has_distinguishes_missing() {
     // Returning $dict["a"] directly as string (without ?? or narrowing) must fail
     let bad_src = r#"
-        fun getFirst(): string {
+        fun getFirst() -> string {
             $d = Arr::dict(["a" => "hello"]);
             return $d["a"];
         }
@@ -276,8 +276,8 @@ fn test_dict_indexing_returns_nullable_and_has_distinguishes_missing() {
 
     // Using ?? and ->has() works and distinguishes missing from null
     let ok_src = r#"
-        fun lookup($d: Dict, $k: string): mixed {
-            if (!$d->has($k)) {
+        fun lookup($d: Dict, $k: string) -> mixed {
+            if (!$d.has($k)) {
                 return "missing";
             }
             return $d[$k] ?? "explicit-null";
@@ -298,7 +298,7 @@ fn test_dict_indexing_returns_nullable_and_has_distinguishes_missing() {
 #[test]
 fn test_mixed_requires_narrowing() {
     let bad_src = r#"
-        fun len($x: mixed): int {
+        fun len($x: mixed) -> int {
             return $x + 1;
         }
     "#;
@@ -313,12 +313,12 @@ fn test_mixed_requires_narrowing() {
         class Box {
             public $val: int = 42;
         }
-        fun extract($x: mixed): int {
+        fun extract($x: mixed) -> int {
             if (is_int($x)) {
                 return $x + 1;
             }
             if ($x instanceof Box) {
-                return $x->val;
+                return $x.val;
             }
             return 0;
         }

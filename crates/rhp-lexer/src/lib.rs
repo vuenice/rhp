@@ -134,42 +134,51 @@ impl<'s> Iterator for Lexer<'s> {
         let inner_range = self.inner.span();
         let range = (inner_range.start + self.base_offset)..(inner_range.end + self.base_offset);
 
-        // Handle numeric literal directly followed by `..` (e.g. `0..10`), which Logos eagerly matches as `0.`
+        // Handle numeric literal directly followed by `..` (e.g. `0..10`), `...`, or `.ident`/`.{` (e.g. `42.toString()`),
+        // which Logos eagerly matches as `0.` (`InvalidNumericLiteral`).
         if let Err(LexError::InvalidNumericLiteral(_)) = item {
             let matched = &self.source[range.start..range.end];
-            if matched.ends_with('.') && self.source[range.end..].starts_with('.') {
-                let num_str = &matched[..matched.len() - 1];
-                let num_start = range.start;
-                let num_end = range.start + num_str.len();
-                self.advance_position_to(num_start);
-                let num_line = self.curr_line;
-                let num_col = self.curr_col;
-                self.advance_position_to(num_end);
-                let num_span = Span::new(self.file_id, num_start, num_end, num_line, num_col);
-                let num_tok = SpannedToken::new(Token::IntLiteral(num_str), num_span);
-
+            if matched.ends_with('.') {
                 let rem = &self.source[range.end..];
-                let (dot_tok, dot_len) = if rem.starts_with("..") {
-                    (Token::Ellipsis, 3)
-                } else {
-                    (Token::DotDot, 2)
-                };
+                let next_byte = rem.as_bytes().first().copied();
+                let is_dot_member = next_byte.is_some_and(|b| {
+                    b.is_ascii_alphabetic() || b == b'_' || b == b'{' || b >= 0x80
+                });
+                if rem.starts_with('.') || is_dot_member {
+                    let num_str = &matched[..matched.len() - 1];
+                    let num_start = range.start;
+                    let num_end = range.start + num_str.len();
+                    self.advance_position_to(num_start);
+                    let num_line = self.curr_line;
+                    let num_col = self.curr_col;
+                    self.advance_position_to(num_end);
+                    let num_span = Span::new(self.file_id, num_start, num_end, num_line, num_col);
+                    let num_tok = SpannedToken::new(Token::IntLiteral(num_str), num_span);
 
-                let dot_start = num_end;
-                let dot_end = dot_start + dot_len;
-                self.advance_position_to(dot_start);
-                let dot_line = self.curr_line;
-                let dot_col = self.curr_col;
-                self.advance_position_to(dot_end);
-                let dot_span = Span::new(self.file_id, dot_start, dot_end, dot_line, dot_col);
-                let dot_spanned = SpannedToken::new(dot_tok, dot_span);
+                    let (dot_tok, dot_len) = if rem.starts_with("..") {
+                        (Token::Ellipsis, 3)
+                    } else if rem.starts_with('.') {
+                        (Token::DotDot, 2)
+                    } else {
+                        (Token::Dot, 1)
+                    };
 
-                self.queue.push_back(dot_spanned);
+                    let dot_start = num_end;
+                    let dot_end = dot_start + dot_len;
+                    self.advance_position_to(dot_start);
+                    let dot_line = self.curr_line;
+                    let dot_col = self.curr_col;
+                    self.advance_position_to(dot_end);
+                    let dot_span = Span::new(self.file_id, dot_start, dot_end, dot_line, dot_col);
+                    let dot_spanned = SpannedToken::new(dot_tok, dot_span);
 
-                self.base_offset = dot_end;
-                self.inner = Token::lexer(&self.source[dot_end..]);
+                    self.queue.push_back(dot_spanned);
 
-                return Some(Ok(num_tok));
+                    self.base_offset = dot_end;
+                    self.inner = Token::lexer(&self.source[dot_end..]);
+
+                    return Some(Ok(num_tok));
+                }
             }
         }
 

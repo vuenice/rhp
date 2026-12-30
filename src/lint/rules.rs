@@ -85,7 +85,7 @@ pub const ALL_RULES: &[RuleMeta] = &[
         code: "no-self-assignment",
         category: RuleCategory::Correctness,
         description: "Flags assigning a variable or property to itself, which has no effect.",
-        good_example: "$this->name = $name;",
+        good_example: "$this.name = $name;",
         bad_example: "$name = $name;",
     },
     RuleMeta {
@@ -93,7 +93,7 @@ pub const ALL_RULES: &[RuleMeta] = &[
         code: "no-empty-catch-clause",
         category: RuleCategory::Safety,
         description: "Flags empty `catch` blocks that silently swallow exceptions.",
-        good_example: "try { run(); } catch (Exception $e) { Log::error($e->getMessage()); }",
+        good_example: "try { run(); } catch (Exception $e) { Log::error($e.getMessage()); }",
         bad_example: "try { run(); } catch (Exception $e) {}",
     },
     RuleMeta {
@@ -204,9 +204,9 @@ pub const ALL_RULES: &[RuleMeta] = &[
         name: "Redundant Void Return",
         code: "redundant-void-return",
         category: RuleCategory::Redundancy,
-        description: "Flags explicit `: void` return type annotations where void is already implied.",
-        good_example: "function logEvent() {}",
-        bad_example: "function logEvent(): void {}",
+        description: "Flags explicit `-> void` return type annotations where void is already implied.",
+        good_example: "fun logEvent() {}",
+        bad_example: "fun logEvent() -> void {}",
     },
     RuleMeta {
         name: "Division Stored In Int",
@@ -228,8 +228,8 @@ pub const ALL_RULES: &[RuleMeta] = &[
         name: "Canonical Method Call",
         code: "canonical-method-call",
         category: RuleCategory::Consistency,
-        description: "Always prefer `->method()` on values over legacy global functions. Use `string($val)->method()` when type conversion + copy is needed.",
-        good_example: "$s->lowerCase(); string($name)->lowerCase(); $arr->map($fn);",
+        description: "Always prefer `.method()` on values over legacy global functions. Use `string($val).method()` when type conversion + copy is needed.",
+        good_example: "$s.lowerCase(); string($name).lowerCase(); $arr.map($fn);",
         bad_example: "strtolower($s); array_map($fn, $arr);",
     },
     RuleMeta {
@@ -703,7 +703,7 @@ fn format_receiver(expr: &Expr<'_>, source: &str, string_cast_if_complex: bool) 
 }
 
 /// Pillar A canonicalization:
-/// 1. Prefer `->method()` on values (using `string($expr)->method()` when conversion/copy is needed).
+/// 1. Prefer `.method()` on values (using `string($expr).method()` when conversion/copy is needed).
 /// 2. Prefer static `Facade::method()` when not a member method.
 fn canonical_call_replacement(
     name: &str,
@@ -721,49 +721,49 @@ fn canonical_call_replacement(
         ("strlen", 1) => {
             let recv = format_receiver(&args[0].value, source, true);
             Some((
-                format!("{}->len()", recv),
+                format!("{}.len()", recv),
                 "canonical-method-call",
-                "Prefer `->len()` over `strlen()`. Use `string($x)->len()` if conversion/copy is needed.".to_string(),
+                "Prefer `.len()` over `strlen()`. Use `string($x).len()` if conversion/copy is needed.".to_string(),
             ))
         }
         ("strtolower", 1) => {
             let recv = format_receiver(&args[0].value, source, true);
             Some((
-                format!("{}->lowerCase()", recv),
+                format!("{}.lowerCase()", recv),
                 "canonical-method-call",
-                "Prefer `->lowerCase()` over `strtolower()`. Use `string($x)->lowerCase()` if conversion/copy is needed.".to_string(),
+                "Prefer `.lowerCase()` over `strtolower()`. Use `string($x).lowerCase()` if conversion/copy is needed.".to_string(),
             ))
         }
         ("strtoupper", 1) => {
             let recv = format_receiver(&args[0].value, source, true);
             Some((
-                format!("{}->upperCase()", recv),
+                format!("{}.upperCase()", recv),
                 "canonical-method-call",
-                "Prefer `->upperCase()` over `strtoupper()`. Use `string($x)->upperCase()` if conversion/copy is needed.".to_string(),
+                "Prefer `.upperCase()` over `strtoupper()`. Use `string($x).upperCase()` if conversion/copy is needed.".to_string(),
             ))
         }
         ("trim", 1) => {
             let recv = format_receiver(&args[0].value, source, true);
             Some((
-                format!("{}->trim()", recv),
+                format!("{}.trim()", recv),
                 "canonical-method-call",
-                "Prefer `->trim()` over `trim()`.".to_string(),
+                "Prefer `.trim()` over `trim()`.".to_string(),
             ))
         }
         ("ltrim", 1) => {
             let recv = format_receiver(&args[0].value, source, true);
             Some((
-                format!("{}->ltrim()", recv),
+                format!("{}.ltrim()", recv),
                 "canonical-method-call",
-                "Prefer `->ltrim()` over `ltrim()`.".to_string(),
+                "Prefer `.ltrim()` over `ltrim()`.".to_string(),
             ))
         }
         ("rtrim", 1) => {
             let recv = format_receiver(&args[0].value, source, true);
             Some((
-                format!("{}->rtrim()", recv),
+                format!("{}.rtrim()", recv),
                 "canonical-method-call",
-                "Prefer `->rtrim()` over `rtrim()`.".to_string(),
+                "Prefer `.rtrim()` over `rtrim()`.".to_string(),
             ))
         }
         // 2-arg & 3-arg string member methods
@@ -771,36 +771,36 @@ fn canonical_call_replacement(
             let sep = arg_src(0)?;
             let recv = format_receiver(&args[1].value, source, true);
             Some((
-                format!("{}->split({})", recv, sep),
+                format!("{}.split({})", recv, sep),
                 "canonical-method-call",
-                "Prefer `->split()` over `explode()`.".to_string(),
+                "Prefer `.split()` over `explode()`.".to_string(),
             ))
         }
         ("str_contains", 2) => {
             let recv = format_receiver(&args[0].value, source, true);
             let needle = arg_src(1)?;
             Some((
-                format!("{}->contains({})", recv, needle),
+                format!("{}.contains({})", recv, needle),
                 "canonical-method-call",
-                "Prefer `->contains()` over `str_contains()`.".to_string(),
+                "Prefer `.contains()` over `str_contains()`.".to_string(),
             ))
         }
         ("str_starts_with", 2) => {
             let recv = format_receiver(&args[0].value, source, true);
             let prefix = arg_src(1)?;
             Some((
-                format!("{}->startsWith({})", recv, prefix),
+                format!("{}.startsWith({})", recv, prefix),
                 "canonical-method-call",
-                "Prefer `->startsWith()` over `str_starts_with()`.".to_string(),
+                "Prefer `.startsWith()` over `str_starts_with()`.".to_string(),
             ))
         }
         ("str_ends_with", 2) => {
             let recv = format_receiver(&args[0].value, source, true);
             let suffix = arg_src(1)?;
             Some((
-                format!("{}->endsWith({})", recv, suffix),
+                format!("{}.endsWith({})", recv, suffix),
                 "canonical-method-call",
-                "Prefer `->endsWith()` over `str_ends_with()`.".to_string(),
+                "Prefer `.endsWith()` over `str_ends_with()`.".to_string(),
             ))
         }
         ("str_replace", 3) => {
@@ -808,86 +808,86 @@ fn canonical_call_replacement(
             let repl = arg_src(1)?;
             let recv = format_receiver(&args[2].value, source, true);
             Some((
-                format!("{}->replace({}, {})", recv, search, repl),
+                format!("{}.replace({}, {})", recv, search, repl),
                 "canonical-method-call",
-                "Prefer `->replace()` over `str_replace()`.".to_string(),
+                "Prefer `.replace()` over `str_replace()`.".to_string(),
             ))
         }
         // Array / collection member methods
         ("count", 1) => {
             let recv = format_receiver(&args[0].value, source, false);
             Some((
-                format!("{}->len()", recv),
+                format!("{}.len()", recv),
                 "canonical-method-call",
-                "Prefer `->len()` over `count()`.".to_string(),
+                "Prefer `.len()` over `count()`.".to_string(),
             ))
         }
         ("implode", 2) => {
             let sep = arg_src(0)?;
             let recv = format_receiver(&args[1].value, source, false);
             Some((
-                format!("{}->join({})", recv, sep),
+                format!("{}.join({})", recv, sep),
                 "canonical-method-call",
-                "Prefer `->join()` over `implode()`.".to_string(),
+                "Prefer `.join()` over `implode()`.".to_string(),
             ))
         }
         ("array_map", 2) => {
             let cb = arg_src(0)?;
             let recv = format_receiver(&args[1].value, source, false);
             Some((
-                format!("{}->map({})", recv, cb),
+                format!("{}.map({})", recv, cb),
                 "canonical-method-call",
-                "Prefer `->map()` over `array_map()`.".to_string(),
+                "Prefer `.map()` over `array_map()`.".to_string(),
             ))
         }
         ("array_filter", 2) => {
             let recv = format_receiver(&args[0].value, source, false);
             let cb = arg_src(1)?;
             Some((
-                format!("{}->filter({})", recv, cb),
+                format!("{}.filter({})", recv, cb),
                 "canonical-method-call",
-                "Prefer `->filter()` over `array_filter()`.".to_string(),
+                "Prefer `.filter()` over `array_filter()`.".to_string(),
             ))
         }
         ("array_reverse", 1) => {
             let recv = format_receiver(&args[0].value, source, false);
             Some((
-                format!("{}->reverse()", recv),
+                format!("{}.reverse()", recv),
                 "canonical-method-call",
-                "Prefer `->reverse()` over `array_reverse()`.".to_string(),
+                "Prefer `.reverse()` over `array_reverse()`.".to_string(),
             ))
         }
         ("array_unique", 1) => {
             let recv = format_receiver(&args[0].value, source, false);
             Some((
-                format!("{}->unique()", recv),
+                format!("{}.unique()", recv),
                 "canonical-method-call",
-                "Prefer `->unique()` over `array_unique()`.".to_string(),
+                "Prefer `.unique()` over `array_unique()`.".to_string(),
             ))
         }
         ("array_keys", 1) => {
             let recv = format_receiver(&args[0].value, source, false);
             Some((
-                format!("{}->keys()", recv),
+                format!("{}.keys()", recv),
                 "canonical-method-call",
-                "Prefer `->keys()` over `array_keys()`.".to_string(),
+                "Prefer `.keys()` over `array_keys()`.".to_string(),
             ))
         }
         ("array_values", 1) => {
             let recv = format_receiver(&args[0].value, source, false);
             Some((
-                format!("{}->values()", recv),
+                format!("{}.values()", recv),
                 "canonical-method-call",
-                "Prefer `->values()` over `array_values()`.".to_string(),
+                "Prefer `.values()` over `array_values()`.".to_string(),
             ))
         }
         ("in_array", 2) => {
             let needle = arg_src(0)?;
             let recv = format_receiver(&args[1].value, source, false);
             Some((
-                format!("{}->contains({})", recv, needle),
+                format!("{}.contains({})", recv, needle),
                 "canonical-method-call",
-                "Prefer `->contains()` over `in_array()`.".to_string(),
+                "Prefer `.contains()` over `in_array()`.".to_string(),
             ))
         }
         // Facade static calls (when not a member method)
@@ -2063,7 +2063,7 @@ fun check($flag) {
 
         // 1. Assigned in only one branch -> conditional-uninitialized-leak
         let src_uninit = r#"
-            fun demo($cond: bool): int {
+            fun demo($cond: bool) -> int {
                 if ($cond) {
                     $x = 10;
                 }
@@ -2082,7 +2082,7 @@ fun check($flag) {
 
         // 2. Assigned in all branches -> block-scope-leak
         let src_all = r#"
-            fun demo($cond: bool): int {
+            fun demo($cond: bool) -> int {
                 if ($cond) {
                     $x = 1;
                 } else {
@@ -2100,7 +2100,7 @@ fun check($flag) {
 
         // 3. Hoisted declaration before if -> no leak warning
         let src_hoisted = r#"
-            fun demo($cond: bool): int {
+            fun demo($cond: bool) -> int {
                 $x = 0;
                 if ($cond) {
                     $x = 1;

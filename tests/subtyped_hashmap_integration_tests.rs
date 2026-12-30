@@ -71,7 +71,7 @@ fn test_hashmap_complex_keys_support() {
         class Entity {
             public $id: int;
             public fun __construct($id: int) {
-                $this->id = $id;
+                $this.id = $id;
             }
         }
 
@@ -97,7 +97,7 @@ fn test_hashmap_complex_keys_support() {
         $getFloat = $map[3.14];
         $getStr = $map['normal_string'];
         $getBool = $map[true];
-        $count = $map->count();
+        $count = $map.count();
 
         return [
             $getEntity1,
@@ -141,30 +141,30 @@ fn test_hashmap_crud_and_fluent_methods() {
         $map = Arr::hashMap();
 
         // 1. put() and get()
-        $map->put('name', 'Antigravity');
-        $map->put('version', 2);
-        $name = $map->get('name');
-        $version = $map->get('version');
-        $fallback = $map->get('missing', 'default_val');
+        $map.put('name', 'Antigravity');
+        $map.put('version', 2);
+        $name = $map.get('name');
+        $version = $map.get('version');
+        $fallback = $map.get('missing', 'default_val');
 
         // 2. has() / contains() / hasKey()
-        $hasName = $map->has('name');
-        $containsVer = $map->contains('version');
-        $hasMissing = $map->hasKey('missing');
+        $hasName = $map.has('name');
+        $containsVer = $map.contains('version');
+        $hasMissing = $map.hasKey('missing');
 
         // 3. pull() removes and returns value
-        $pulledVer = $map->pull('version', 0);
-        $hasVerAfterPull = $map->has('version');
+        $pulledVer = $map.pull('version', 0);
+        $hasVerAfterPull = $map.has('version');
 
         // 4. remove() / forget()
-        $map->put('temp', 'to_delete');
-        $map->remove('temp');
-        $hasTemp = $map->has('temp');
+        $map.put('temp', 'to_delete');
+        $map.remove('temp');
+        $hasTemp = $map.has('temp');
 
         // 5. count(), isEmpty(), isNotEmpty()
-        $count = $map->count();
-        $empty = $map->isEmpty();
-        $notEmpty = $map->isNotEmpty();
+        $count = $map.count();
+        $empty = $map.isEmpty();
+        $notEmpty = $map.isNotEmpty();
 
         return [
             $name, $version, $fallback,
@@ -205,11 +205,11 @@ fn test_hashmap_keys_values_entries() {
             'y' => 20,
         ]);
 
-        $keys = $map->keys();
-        $values = $map->values();
-        $count = $map->count();
+        $keys = $map.keys();
+        $values = $map.values();
+        $count = $map.count();
 
-        return [$count, $keys->count(), $values->count()];
+        return [$count, $keys.count(), $values.count()];
     "#;
 
     let res = run_source(source).expect("Keys and values extraction should succeed");
@@ -236,24 +236,24 @@ fn test_hashmap_fluent_higher_order_methods() {
         ]);
 
         // 1. map: transforms values
-        $doubled = $map->map(fn($v, $k) => $v * 2);
-        $doubledA = $doubled->get('a');
-        $doubledB = $doubled->get('b');
+        $doubled = $map.map(fn($v, $k) => $v * 2);
+        $doubledA = $doubled.get('a');
+        $doubledB = $doubled.get('b');
 
         // 2. filter: keeps entries matching predicate
-        $filtered = $map->filter(fn($v, $k) => $v >= 30);
-        $filteredCount = $filtered->count();
-        $filteredHasA = $filtered->has('a');
-        $filteredHasC = $filtered->has('c');
+        $filtered = $map.filter(fn($v, $k) => $v >= 30);
+        $filteredCount = $filtered.count();
+        $filteredHasA = $filtered.has('a');
+        $filteredHasC = $filtered.has('c');
 
         // 3. reject: drops entries matching predicate
-        $rejected = $map->reject(fn($v, $k) => $v >= 30);
-        $rejectedCount = $rejected->count();
-        $rejectedHasA = $rejected->has('a');
-        $rejectedHasC = $rejected->has('c');
+        $rejected = $map.reject(fn($v, $k) => $v >= 30);
+        $rejectedCount = $rejected.count();
+        $rejectedHasA = $rejected.has('a');
+        $rejectedHasC = $rejected.has('c');
 
         // 4. reduce: folds over entries
-        $sum = $map->reduce(fn($acc, $v, $k) => $acc + $v, 0);
+        $sum = $map.reduce(fn($acc, $v, $k) => $acc + $v, 0);
 
         // 5. diff & intersect against another map
         $other = Arr::hashMap([
@@ -261,20 +261,20 @@ fn test_hashmap_fluent_higher_order_methods() {
             'c' => 888,
             'z' => 777,
         ]);
-        $diff = $map->diff($other); // keys in $map but not in $other: 'a', 'd'
-        $diffCount = $diff->count();
-        $diffHasA = $diff->has('a');
-        $diffHasB = $diff->has('b');
+        $diff = $map.diff($other); // keys in $map but not in $other: 'a', 'd'
+        $diffCount = $diff.count();
+        $diffHasA = $diff.has('a');
+        $diffHasB = $diff.has('b');
 
-        $intersect = $map->intersect($other); // keys in both: 'b', 'c'
-        $intersectCount = $intersect->count();
-        $intersectHasB = $intersect->has('b');
-        $intersectHasA = $intersect->has('a');
+        $intersect = $map.intersect($other); // keys in both: 'b', 'c'
+        $intersectCount = $intersect.count();
+        $intersectHasB = $intersect.has('b');
+        $intersectHasA = $intersect.has('a');
 
         // 6. merge
-        $merged = $map->merge($other);
-        $mergedCount = $merged->count(); // 'a', 'b', 'c', 'd', 'z' = 5
-        $mergedValB = $merged->get('b'); // updated from $other
+        $merged = $map.merge($other);
+        $mergedCount = $merged.count(); // 'a', 'b', 'c', 'd', 'z' = 5
+        $mergedValB = $merged.get('b'); // updated from $other
 
         return [
             $doubledA, $doubledB,
@@ -319,7 +319,7 @@ fn test_hashmap_foreach_iteration_with_complex_keys() {
     let source = r#"
         class KeyItem {
             public $val: int;
-            public fun __construct($v: int) { $this->val = $v; }
+            public fun __construct($v: int) { $this.val = $v; }
         }
 
         $map = Arr::hashMap();
@@ -337,7 +337,7 @@ fn test_hashmap_foreach_iteration_with_complex_keys() {
             }
             $keyCount++;
             if ($k instanceof KeyItem) {
-                $keysSum += $k->val;
+                $keysSum += $k.val;
             }
         }
 
@@ -369,11 +369,11 @@ fn test_hashmap_type_boundary_contracts() {
 
     // 1. Strict `hashmap $m` declaration, parameter, and return type contracts
     let valid_source = r#"
-        fun processMap($m: hashmap): int {
-            return $m->count();
+        fun processMap($m: hashmap) -> int {
+            return $m.count();
         }
 
-        fun createMap(): hashmap {
+        fun createMap() -> hashmap {
             return Arr::hashMap([
                 'x' => 1,
                 'y' => 2,
@@ -389,8 +389,8 @@ fn test_hashmap_type_boundary_contracts() {
 
     // 2. Strict `map $m` alias
     let valid_alias_source = r#"
-        fun processMapAlias($m: map): int {
-            return $m->count();
+        fun processMapAlias($m: map) -> int {
+            return $m.count();
         }
 
         $myMap: map = Arr::map(['a' => 10, 'b' => 20, 'c' => 30]);
@@ -402,8 +402,8 @@ fn test_hashmap_type_boundary_contracts() {
 
     // 3. Passing integer to fun expecting `hashmap` must fail
     let invalid_scalar_source = r#"
-        fun requireHashMap($m: hashmap): int {
-            return $m->count();
+        fun requireHashMap($m: hashmap) -> int {
+            return $m.count();
         }
 
         requireHashMap(42);
@@ -420,8 +420,8 @@ fn test_hashmap_type_boundary_contracts() {
 
     // 4. Passing sequential List to fun expecting `hashmap` must fail
     let invalid_list_source = r#"
-        fun requireHashMap($m: hashmap): int {
-            return $m->count();
+        fun requireHashMap($m: hashmap) -> int {
+            return $m.count();
         }
 
         requireHashMap(Arr::list([1, 2, 3]));
@@ -442,11 +442,11 @@ fn test_hashmap_permissive_parent_array_type_acceptance() {
     clear_runtime_closure_macros();
 
     let source = r#"
-        fun countAnyCollection($items: array): int {
-            return $items->count();
+        fun countAnyCollection($items: array) -> int {
+            return $items.count();
         }
 
-        fun returnHashMapAsArray(): array {
+        fun returnHashMapAsArray() -> array {
             return Arr::hashMap([
                 'host' => '127.0.0.1',
                 'port' => 8080,
@@ -476,7 +476,7 @@ fn test_arr_macro_registration_and_hashmap_execution() {
 
     let source = r#"
         Arr::macro('countPlusFifty', fn() {
-            return $this->count() + 50;
+            return $this.count() + 50;
         });
 
         $map = Arr::hashMap([
@@ -484,7 +484,7 @@ fn test_arr_macro_registration_and_hashmap_execution() {
             'b' => 2,
         ]);
 
-        return $map->countPlusFifty();
+        return $map.countPlusFifty();
     "#;
 
     let res = run_source(source).expect("Macro execution on HashMap should succeed");
@@ -501,7 +501,7 @@ fn test_hashmap_laravel_facade_and_json() {
         $c = Arr::count($map);
         $hasKey = Arr::has($map, 'name');
         $hasMissing = Arr::has($map, 'missing');
-        $json = $map->toJson();
+        $json = $map.toJson();
 
         return [$c, $hasKey, $hasMissing, $json];
     "#;

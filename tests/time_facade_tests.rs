@@ -9,15 +9,15 @@ fn test_time_create_parse_and_formatting() {
 
     let code = r#"
         $d1 = Time::create(2024, 5, 20, 14, 30, 45);
-        $s_datetime = $d1->toDateTimeString();
-        $s_date = $d1->toDateString();
-        $s_dat = $d1->toDatString();
-        $s_time = $d1->toTimeString();
-        $s_formatted = $d1->toFormattedDateString();
-        $s_custom = $d1->format("Y/m/d H:i");
+        $s_datetime = $d1.toDateTimeString();
+        $s_date = $d1.toDateString();
+        $s_dat = $d1.toDatString();
+        $s_time = $d1.toTimeString();
+        $s_formatted = $d1.toFormattedDateString();
+        $s_custom = $d1.format("Y/m/d H:i");
 
         $parsed = Time::parse("2024-12-25 08:00:00");
-        $parsed_str = $parsed->toDateTimeString();
+        $parsed_str = $parsed.toDateTimeString();
 
         return [
             $s_datetime,
@@ -27,12 +27,12 @@ fn test_time_create_parse_and_formatting() {
             $s_formatted,
             $s_custom,
             $parsed_str,
-            $d1->year,
-            $d1->month,
-            $d1->day,
-            $d1->hour,
-            $d1->minute,
-            $d1->second,
+            $d1.year,
+            $d1.month,
+            $d1.day,
+            $d1.hour,
+            $d1.minute,
+            $d1.second,
         ];
     "#;
 
@@ -65,29 +65,29 @@ fn test_time_fluent_add_and_sub() {
     let code = r#"
         $d = Time::parse("2024-01-15 10:00:00");
         
-        $d->addDay();
-        $after_add_day = $d->toDateString();
+        $d.addDay();
+        $after_add_day = $d.toDateString();
 
-        $d->addDays(5);
-        $after_add_days = $d->toDateString();
+        $d.addDays(5);
+        $after_add_days = $d.toDateString();
 
-        $d->subDay();
-        $after_sub_day = $d->toDateString();
+        $d.subDay();
+        $after_sub_day = $d.toDateString();
 
-        $d->subDays(3);
-        $after_sub_days = $d->toDateString();
+        $d.subDays(3);
+        $after_sub_days = $d.toDateString();
 
-        $d->addWeek();
-        $after_add_week = $d->toDateString();
+        $d.addWeek();
+        $after_add_week = $d.toDateString();
 
-        $d->addMonth();
-        $after_add_month = $d->toDateString();
+        $d.addMonth();
+        $after_add_month = $d.toDateString();
 
-        $d->addYear();
-        $after_add_year = $d->toDateString();
+        $d.addYear();
+        $after_add_year = $d.toDateString();
 
         // Chaining
-        $chained = Time::parse("2024-06-01 12:00:00")->addDays(4)->subHours(2)->toDateTimeString();
+        $chained = Time::parse("2024-06-01 12:00:00").addDays(4).subHours(2).toDateTimeString();
 
         return [
             $after_add_day,
@@ -125,26 +125,26 @@ fn test_time_last_of_month_and_boundaries() {
     let code = r#"
         // Leap year February
         $feb = Time::parse("2024-02-10 15:30:00");
-        $feb_last = $feb->lastOfMonth()->toDateTimeString();
+        $feb_last = $feb.lastOfMonth().toDateTimeString();
 
         // Non-leap year February
         $feb2023 = Time::parse("2023-02-05 10:00:00");
-        $feb2023_last = $feb2023->lastOfMonth()->toDateTimeString();
+        $feb2023_last = $feb2023.lastOfMonth().toDateTimeString();
 
         // January
         $jan = Time::parse("2024-01-15 00:00:00");
-        $jan_first = $jan->startOfMonth()->toDateTimeString();
-        $jan_last = $jan->endOfMonth()->toDateTimeString();
+        $jan_first = $jan.startOfMonth().toDateTimeString();
+        $jan_last = $jan.endOfMonth().toDateTimeString();
 
         // Start / End of day
         $day = Time::parse("2024-07-20 16:45:12");
-        $start_day = $day->startOfDay()->toDateTimeString();
-        $end_day = $day->endOfDay()->toDateTimeString();
+        $start_day = $day.startOfDay().toDateTimeString();
+        $end_day = $day.endOfDay().toDateTimeString();
 
         // Start / End of year
         $year = Time::parse("2024-07-20 16:45:12");
-        $start_year = $year->startOfYear()->toDateTimeString();
-        $end_year = $year->endOfYear()->toDateTimeString();
+        $start_year = $year.startOfYear().toDateTimeString();
+        $end_year = $year.endOfYear().toDateTimeString();
 
         return [
             $feb_last,
@@ -184,8 +184,8 @@ fn test_time_static_direct_calls() {
         $date = Time::toDateString();
         $dat = Time::toDatString();
         $time = Time::toTimeString();
-        $tomorrow = Time::addDay()->toDateString();
-        $last_month = Time::lastOfMonth()->toDateTimeString();
+        $tomorrow = Time::addDay().toDateString();
+        $last_month = Time::lastOfMonth().toDateTimeString();
 
         return [
             $datetime,
@@ -223,21 +223,21 @@ fn test_time_comparisons_and_differences() {
         $past = Time::parse("2024-05-10 12:00:00");
         $future = Time::parse("2024-05-20 12:00:00");
 
-        $is_past = $past->isPast();
-        $is_future = $future->isFuture();
-        $is_today = $now->isToday();
-        $is_leap = Time::parse("2024-01-01")->isLeapYear();
-        $is_not_leap = Time::parse("2023-01-01")->isLeapYear();
+        $is_past = $past.isPast();
+        $is_future = $future.isFuture();
+        $is_today = $now.isToday();
+        $is_leap = Time::parse("2024-01-01").isLeapYear();
+        $is_not_leap = Time::parse("2023-01-01").isLeapYear();
 
-        $gt = $future->gt($past);
-        $lt = $past->lt($future);
-        $between = $now->between($past, $future);
+        $gt = $future.gt($past);
+        $lt = $past.lt($future);
+        $between = $now.between($past, $future);
 
-        $diff_days = $future->diffInDays($past);
-        $diff_hours = $future->diffInHours($past);
+        $diff_days = $future.diffInDays($past);
+        $diff_hours = $future.diffInHours($past);
 
-        $for_humans_past = $past->diffForHumans();
-        $for_humans_future = $future->diffForHumans();
+        $for_humans_past = $past.diffForHumans();
+        $for_humans_future = $future.diffForHumans();
 
         return [
             $is_past,
@@ -293,7 +293,7 @@ fn test_time_constants_and_echo_and_macros() {
         $str = "Event on: {$d}";
 
         // Macro test
-        Time::macro('toCustomTag', fn($obj) => "TAG:" + $obj->toDateString());
+        Time::macro('toCustomTag', fn($obj) => "TAG:" + $obj.toDateString());
         $macro_res = Time::toCustomTag($d);
 
         return [
@@ -343,7 +343,7 @@ fn test_now_helper_lowering() {
     let code = r#"
         Time::setTestNow(Time::create(2025, 1, 15, 10, 30, 0));
         $n = now();
-        $formatted = $n->toDateTimeString();
+        $formatted = $n.toDateTimeString();
         Time::clearTestNow();
         return [$n instanceof Time, $formatted];
     "#;

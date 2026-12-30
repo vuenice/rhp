@@ -804,23 +804,43 @@ fn format_line_spacing(line: &str) -> String {
             continue;
         }
 
-        // Arrow `->` and nullsafe `?->`
-        if c == '?' && i + 2 < n && chars[i + 1] == '-' && chars[i + 2] == '>' {
+        // Member access `.` and nullsafe `?.`
+        if c == '?' && i + 1 < n && chars[i + 1] == '.' {
             while output.ends_with(' ') {
                 output.pop();
             }
-            output.push_str("?->");
-            i += 3;
+            output.push_str("?.");
+            i += 2;
             while i < n && (chars[i] == ' ' || chars[i] == '\t') {
                 i += 1;
             }
             continue;
         }
-        if c == '-' && i + 1 < n && chars[i + 1] == '>' {
+        if c == '.'
+            && !(i + 1 < n && chars[i + 1] == '.')
+            && !(i > 0 && chars[i - 1] == '.')
+            && !(i > 0 && chars[i - 1].is_ascii_digit() && i + 1 < n && chars[i + 1].is_ascii_digit())
+        {
             while output.ends_with(' ') {
                 output.pop();
             }
-            output.push_str("->");
+            output.push('.');
+            i += 1;
+            while i < n && (chars[i] == ' ' || chars[i] == '\t') {
+                i += 1;
+            }
+            continue;
+        }
+
+        // Return type arrow `->`
+        if c == '-' && i + 1 < n && chars[i + 1] == '>' {
+            while output.ends_with(' ') || output.ends_with('\t') {
+                output.pop();
+            }
+            if !output.is_empty() && !output.ends_with('\n') {
+                output.push(' ');
+            }
+            output.push_str("-> ");
             i += 2;
             while i < n && (chars[i] == ' ' || chars[i] == '\t') {
                 i += 1;
@@ -1709,7 +1729,7 @@ fn move_trailing_operators(source: &str) -> String {
                 let target_leading = &target_line[..target_leading_len];
                 let target_content = target_line.trim_start();
 
-                let new_target = if op == "->" || op == "?->" {
+                let new_target = if op == "." || op == "?." {
                     format!("{}{}{}", target_leading, op, target_content)
                 } else {
                     format!("{}{} {}", target_leading, op, target_content)
@@ -1731,7 +1751,7 @@ fn extract_trailing_operator(code: &str) -> Option<(&str, &str)> {
     }
 
     let candidate_ops = [
-        "?->", "===", "!==", "<=", ">=", "->", "&&", "||", "??", "==", "!=",
+        "?.", "===", "!==", "<=", ">=", "&&", "||", "??", "==", "!=",
         "+", "-", "*", "/", "%", ".", "?", ":"
     ];
 
@@ -1782,7 +1802,7 @@ fn is_valid_trailing_op(trimmed: &str, before_op: &str, op: &str) -> bool {
             }
         }
         "?" => {
-            if trimmed.ends_with("??") || trimmed.ends_with("?->") {
+            if trimmed.ends_with("??") || trimmed.ends_with("?.") {
                 return false;
             }
             let last_char = before_op.trim_end().chars().last();
@@ -1844,7 +1864,7 @@ fn is_pos_inside_string(s: &str, target_byte_pos: usize) -> bool {
 
 fn starts_with_continuation_op(line: &str) -> bool {
     let trimmed = line.trim_start();
-    if trimmed.starts_with("->") || trimmed.starts_with("?->") {
+    if trimmed.starts_with("?.") {
         return true;
     }
     if trimmed.starts_with("&&") || trimmed.starts_with("||") || trimmed.starts_with("??") {
@@ -1864,14 +1884,14 @@ fn starts_with_continuation_op(line: &str) -> bool {
             return true;
         }
     }
-    if trimmed.starts_with('?') && !trimmed.starts_with("??") && !trimmed.starts_with("?->") {
+    if trimmed.starts_with('?') && !trimmed.starts_with("??") && !trimmed.starts_with("?.") {
         return true;
     }
     if trimmed.starts_with(':') && !trimmed.starts_with("::") {
         return true;
     }
     if (trimmed.starts_with('+') && !trimmed.starts_with("++"))
-        || (trimmed.starts_with('-') && !trimmed.starts_with("--") && !trimmed.starts_with("->"))
+        || (trimmed.starts_with('-') && !trimmed.starts_with("--"))
         || (trimmed.starts_with('*') && !trimmed.starts_with("*/"))
         || (trimmed.starts_with('/') && !trimmed.starts_with("//") && !trimmed.starts_with("/*"))
         || trimmed.starts_with('%')
@@ -1892,8 +1912,8 @@ fn ends_with_continuation_op(line: &str) -> bool {
     }
     trimmed.ends_with('=')
         || trimmed.ends_with("=>")
-        || trimmed.ends_with("->")
-        || trimmed.ends_with("?->")
+        || trimmed.ends_with("?.")
+        || trimmed.ends_with('.')
         || trimmed.ends_with("&&")
         || trimmed.ends_with("||")
         || trimmed.ends_with("??")
@@ -2131,8 +2151,8 @@ fn should_add_semicolon(
     }
 
     let op_ends = [
-        "=", "=>", "+=", "-=", "*=", "/=", "%=", ".=", "??=",
-        "+", "-", "*", "/", "%", ".", "->", "?->", "::",
+        "=", "=>", "+=", "-=", "*=", "/=", "%=", "??=",
+        "+", "-", "*", "/", "%", ".", "?.", "::",
         "&&", "||", "??", "?", ":", "|", "&", "^",
         "===", "!==", "==", "!=", "<=", ">="
     ];

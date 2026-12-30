@@ -40,25 +40,25 @@ fn test_closure_capturing_this_into_property_rejected_at_compile_time() {
     class Service {
         public $handler;
 
-        public fun register(): void {
-            $this->handler = fn(): int {
-                return $this->compute();
+        public fun register() -> void {
+            $this.handler = fn() -> int {
+                return $this.compute();
             };
         }
 
-        public fun compute(): int {
+        public fun compute() -> int {
             return 42;
         }
     }
     "#;
 
     let res = parse_and_check(script);
-    assert!(res.is_err(), "Assigning closure capturing $this into $this->property must fail");
+    assert!(res.is_err(), "Assigning closure capturing $this into $this.property must fail");
     let err = res.err().unwrap();
     if let FrontendError::Type(te) = err {
         match te.kind {
             TypeErrorKind::CyclicClosureCaptureForbidden { ref target } => {
-                assert!(target.contains("$this->handler"));
+                assert!(target.contains("$this.handler"));
             }
             other => panic!("Expected CyclicClosureCaptureForbidden, got {:?}", other),
         }
@@ -73,23 +73,23 @@ fn test_arrow_function_capturing_this_into_property_rejected_at_compile_time() {
     class Listener {
         public $callback;
 
-        public fun bind(): void {
-            $this->callback = fn(): int => $this->getValue();
+        public fun bind() -> void {
+            $this.callback = fn() -> int => $this.getValue();
         }
 
-        public fun getValue(): int {
+        public fun getValue() -> int {
             return 100;
         }
     }
     "#;
 
     let res = parse_and_check(script);
-    assert!(res.is_err(), "Assigning arrow function capturing $this into $this->property must fail");
+    assert!(res.is_err(), "Assigning arrow function capturing $this into $this.property must fail");
     let err = res.err().unwrap();
     if let FrontendError::Type(te) = err {
         match te.kind {
             TypeErrorKind::CyclicClosureCaptureForbidden { ref target } => {
-                assert!(target.contains("$this->callback"));
+                assert!(target.contains("$this.callback"));
             }
             other => panic!("Expected CyclicClosureCaptureForbidden, got {:?}", other),
         }
@@ -104,8 +104,8 @@ fn test_static_closure_assigned_to_property_is_allowed() {
     class SafeService {
         public $transformer;
 
-        public fun register(): void {
-            $this->transformer = static fn($x: int): int => $x * 2;
+        public fun register() -> void {
+            $this.transformer = static fn($x: int) -> int => $x * 2;
         }
     }
     "#;
@@ -118,8 +118,8 @@ fn test_static_closure_assigned_to_property_is_allowed() {
 fn test_explicit_use_this_capture_rejected_at_compile_time() {
     let script = r#"
     class Worker {
-        public fun run(): void {
-            $fn = fn() use ($this): int {
+        public fun run() -> void {
+            $fn = fn() use ($this) -> int {
                 return 1;
             };
         }
@@ -147,8 +147,8 @@ fn test_bidirectional_parent_link_without_weak_reference_rejected() {
     class Node {
         public $parent;
 
-        public fun attach($p: Node): void {
-            $this->parent = $p;
+        public fun attach($p: Node) -> void {
+            $this.parent = $p;
         }
     }
     "#;
@@ -174,8 +174,8 @@ fn test_bidirectional_parent_link_with_weak_wrapper_is_allowed() {
     class Node {
         public $parent;
 
-        public fun attach($p: Node): void {
-            $this->parent = Weak::to($p);
+        public fun attach($p: Node) -> void {
+            $this.parent = Weak::to($p);
         }
     }
     "#;
@@ -234,20 +234,20 @@ fn test_weak_facade_runtime_get_and_is_valid() {
         class ChildNode {
             public $parentRef;
 
-            public fun setParent($p: ParentNode): void {
-                $this->parentRef = Weak::to($p);
+            public fun setParent($p: ParentNode) -> void {
+                $this.parentRef = Weak::to($p);
             }
 
-            public fun getParentName(): string {
-                $p = $this->parentRef->get();
+            public fun getParentName() -> string {
+                $p = $this.parentRef.get();
                 if ($p != null) {
-                    return $p->name;
+                    return $p.name;
                 }
                 return "detached";
             }
 
-            public fun isParentAlive(): bool {
-                return $this->parentRef->isValid();
+            public fun isParentAlive() -> bool {
+                return $this.parentRef.isValid();
             }
         }
         "#,
@@ -257,10 +257,10 @@ fn test_weak_facade_runtime_get_and_is_valid() {
     let script = r#"
         $parent = new ParentNode();
         $child = new ChildNode();
-        $child->setParent($parent);
+        $child.setParent($parent);
 
-        $alive = $child->isParentAlive();
-        $name = $child->getParentName();
+        $alive = $child.isParentAlive();
+        $name = $child.getParentName();
 
         return [$alive, $name];
     "#;
@@ -362,7 +362,7 @@ fn test_memory_arena_stats_telemetry_in_scripts() {
 fn test_worker_request_executes_with_instant_arena_drop() {
     let parent = ParentProcess::boot(
         r#"
-        fun handleRequest($payload: string): string {
+        fun handleRequest($payload: string) -> string {
             $temp = Str::upper($payload) + " PROCESSED";
             return $temp;
         }
@@ -402,7 +402,7 @@ fn test_parent_state_unaffected_by_repeated_worker_requests() {
         class GlobalConfig {
             public static $appName: string = "RHP Enterprise";
         }
-        fun getAppName(): string {
+        fun getAppName() -> string {
             return GlobalConfig::$appName;
         }
         "#,

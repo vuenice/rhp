@@ -4,20 +4,20 @@ use rhp::{compile_source, run_source_with_vm, PhpValue};
 fn test_attribute_override_standard_syntax() {
     let source = r#"
         class Animal {
-            public fun speak(): string {
+            public fun speak() -> string {
                 return "sound";
             }
         }
 
         class Dog extends Animal {
             #[Override]
-            public fun speak(): string {
+            public fun speak() -> string {
                 return "woof";
             }
         }
 
         $dog = new Dog();
-        $res = $dog->speak();
+        $res = $dog.speak();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution must succeed");
@@ -28,20 +28,20 @@ fn test_attribute_override_standard_syntax() {
 fn test_attribute_root_override_with_leading_backslash() {
     let source = r#"
         class Vehicle {
-            public fun drive(): string {
+            public fun drive() -> string {
                 return "vroom";
             }
         }
 
         class Car extends Vehicle {
             #[\Override]
-            public fun drive(): string {
+            public fun drive() -> string {
                 return "zoom";
             }
         }
 
         $car = new Car();
-        $res = $car->drive();
+        $res = $car.drive();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution must succeed");
@@ -52,14 +52,14 @@ fn test_attribute_root_override_with_leading_backslash() {
 fn test_invalid_override_without_parent_method_rejected() {
     let source = r#"
         class BaseService {
-            public fun execute(): int {
+            public fun execute() -> int {
                 return 10;
             }
         }
 
         class MyService extends BaseService {
             #[Override]
-            public fun nonExistent(): int {
+            public fun nonExistent() -> int {
                 return 20;
             }
         }
@@ -77,7 +77,7 @@ fn test_root_class_invalid_override_rejected() {
     let source = r#"
         class StandaloneService {
             #[Override]
-            public fun orphanedMethod(): int {
+            public fun orphanedMethod() -> int {
                 return 42;
             }
         }
@@ -94,13 +94,13 @@ fn test_root_class_invalid_override_rejected() {
 fn test_final_class_extension_forbidden() {
     let source = r#"
         final class ClosedClass {
-            public fun secret(): int {
+            public fun secret() -> int {
                 return 42;
             }
         }
 
         class SubClass extends ClosedClass {
-            public fun secret(): int {
+            public fun secret() -> int {
                 return 99;
             }
         }
@@ -117,13 +117,13 @@ fn test_final_class_extension_forbidden() {
 fn test_trait_method_collision_detected_and_enforced() {
     let source = r#"
         trait TraitA {
-            public fun sharedMethod(): string {
+            public fun sharedMethod() -> string {
                 return "A";
             }
         }
 
         trait TraitB {
-            public fun sharedMethod(): string {
+            public fun sharedMethod() -> string {
                 return "B";
             }
         }
@@ -144,13 +144,13 @@ fn test_trait_method_collision_detected_and_enforced() {
 fn test_trait_method_collision_resolved_by_insteadof() {
     let source = r#"
         trait TraitA {
-            public fun sharedMethod(): string {
+            public fun sharedMethod() -> string {
                 return "A";
             }
         }
 
         trait TraitB {
-            public fun sharedMethod(): string {
+            public fun sharedMethod() -> string {
                 return "B";
             }
         }
@@ -162,7 +162,7 @@ fn test_trait_method_collision_resolved_by_insteadof() {
         }
 
         $obj = new ResolvedClass();
-        $res = $obj->sharedMethod();
+        $res = $obj.sharedMethod();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution must succeed when resolved with insteadof");
@@ -173,13 +173,13 @@ fn test_trait_method_collision_resolved_by_insteadof() {
 fn test_trait_method_collision_resolved_by_class_override() {
     let source = r#"
         trait TraitA {
-            public fun sharedMethod(): string {
+            public fun sharedMethod() -> string {
                 return "A";
             }
         }
 
         trait TraitB {
-            public fun sharedMethod(): string {
+            public fun sharedMethod() -> string {
                 return "B";
             }
         }
@@ -187,13 +187,13 @@ fn test_trait_method_collision_resolved_by_class_override() {
         class ResolvedClass {
             use TraitA, TraitB;
 
-            public fun sharedMethod(): string {
+            public fun sharedMethod() -> string {
                 return "Resolved";
             }
         }
 
         $obj = new ResolvedClass();
-        $res = $obj->sharedMethod();
+        $res = $obj.sharedMethod();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("Execution must succeed when class overrides collision");
@@ -204,26 +204,26 @@ fn test_trait_method_collision_resolved_by_class_override() {
 fn test_final_class_and_cha_devirtualization_guarantee() {
     let source = r#"
         final class GuaranteedFinalModel {
-            public fun compute(): int {
+            public fun compute() -> int {
                 return 100;
             }
         }
 
         class OpenModelWithoutOverrides {
-            public fun calculate(): int {
+            public fun calculate() -> int {
                 return 200;
             }
         }
 
         class BaseWithOverride {
-            public fun run(): int {
+            public fun run() -> int {
                 return 1;
             }
         }
 
         class ChildOverride extends BaseWithOverride {
             #[Override]
-            public fun run(): int {
+            public fun run() -> int {
                 return 2;
             }
         }
@@ -247,23 +247,23 @@ fn test_non_reserved_identifiers_open_sealed_override() {
     // Proves 100% PHP compatibility: open, sealed, and override are NOT reserved keywords
     let source = r#"
         class ResourceHandler {
-            public fun open(): string {
+            public fun open() -> string {
                 return "opened";
             }
 
-            public fun sealed(): string {
+            public fun sealed() -> string {
                 return "sealed_box";
             }
 
-            public fun override(): string {
+            public fun override() -> string {
                 return "override_flag";
             }
         }
 
         $handler = new ResourceHandler();
-        $r1 = $handler->open();
-        $r2 = $handler->sealed();
-        $r3 = $handler->override();
+        $r1 = $handler.open();
+        $r2 = $handler.sealed();
+        $r3 = $handler.override();
     "#;
 
     let (vm, _) = run_source_with_vm(source).expect("open, sealed, override must be valid method names in standard PHP");

@@ -38,7 +38,7 @@ fn test_reflect_class_exists_user_classes_enums_traits_interfaces() {
         }
 
         interface GreeterInterface {
-            public fun greet(): string;
+            public fun greet() -> string;
         }
 
         enum Status: string {
@@ -108,7 +108,7 @@ fn test_reflect_class_exists_builtin_classes_and_facades() {
 #[test]
 fn test_reflect_function_exists_user_functions_and_builtins() {
     let source = r#"
-        fun calculateTotal($a: int, $b: int): int {
+        fun calculateTotal($a: int, $b: int) -> int {
             return $a + $b;
         }
 
@@ -159,7 +159,7 @@ fn test_php_syntax_class_exists_and_function_exists_rewriting() {
             public $title: string = 'News';
         }
 
-        fun publishArticle(): string {
+        fun publishArticle() -> string {
             return 'published';
         }
 
@@ -195,7 +195,7 @@ fn test_reflect_method_aliases_and_namespaced_classes() {
                 public $id: int = 42;
             }
 
-            fun getCustomer(): string {
+            fun getCustomer() -> string {
                 return 'Customer42';
             }
         }
