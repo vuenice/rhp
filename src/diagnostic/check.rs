@@ -4,9 +4,9 @@ use std::fs;
 use std::path::Path;
 
 use crate::ast::Program;
-use crate::lexer::{span::SourceFile, Lexer};
+use crate::lexer::{span::SourceFile, Lexer, Span};
 use crate::lint::run_typecheck;
-use crate::parser::{CombinatorStream, Parser};
+use crate::parser::{CombinatorStream, ParseError, Parser};
 
 use super::{builder::DiagnosticBuilder, Diagnostic};
 
@@ -216,31 +216,28 @@ pub fn check_template_source(source: &str, file_name: &str, max_errors: usize) -
             break;
         }
 
-        match &spanned.token {
-            crate::rade::lexer::Token::RawRhp(inner_code) => {
-                check_inner_rhp_block(
-                    inner_code,
-                    &source_file,
-                    spanned.line,
-                    spanned.column,
-                    file_name,
-                    max_errors,
-                    &builder,
-                    &mut diagnostics,
-                );
-            }
-            crate::rade::lexer::Token::EchoEscaped(expr) | crate::rade::lexer::Token::EchoRaw(expr) => {
-                check_inner_rhp_expr(
-                    expr,
-                    &source_file,
-                    spanned.line,
-                    spanned.column,
-                    file_name,
-                    &builder,
-                    &mut diagnostics,
-                );
-            }
-            _ => {}
+        let (open_tag, code) = match &spanned.token {
+            crate::rade::lexer::Token::RawRhp(code) => ("<@?", code),
+            crate::rade::lexer::Token::EchoEscaped(code) => ("<@", code),
+            crate::rade::lexer::Token::EchoRaw(code) => ("<@!", code),
+            _ => continue,
+        };
+        // The scanner trims the code, so skip the whitespace that separates it from the tag.
+        let after_tag = builder.template_offset(spanned.line, spanned.column) + open_tag.len();
+        let padded = source.get(after_tag..).unwrap_or("");
+        let code_offset = after_tag + (padded.len() - padded.trim_start().len());
+
+        if matches!(spanned.token, crate::rade::lexer::Token::RawRhp(_)) {
+            check_inner_rhp_block(
+                code,
+                code_offset,
+                file_name,
+                max_errors,
+                &builder,
+                &mut diagnostics,
+            );
+        } else {
+            check_inner_rhp_expr(code, code_offset, file_name, &builder, &mut diagnostics);
         }
     }
 
@@ -251,11 +248,10 @@ pub fn check_template_source(source: &str, file_name: &str, max_errors: usize) -
     diagnostics
 }
 
+/// Check the code of a `<@? ... @>` block that starts at byte `code_offset` of the template.
 fn check_inner_rhp_block(
     inner_code: &str,
-    source_file: &SourceFile,
-    block_line: usize,
-    block_col: usize,
+    code_offset: usize,
     file_name: &str,
     max_errors: usize,
     builder: &DiagnosticBuilder,
@@ -266,64 +262,38 @@ fn check_inner_rhp_block(
         return;
     }
 
-    let leading_newlines = inner_code
-        .chars()
-        .take_while(|c| c.is_whitespace())
-        .filter(|&c| c == '\n')
-        .count();
-    let code_line = block_line + leading_newlines;
-    let code_col = if leading_newlines == 0 {
-        block_col + 4
-    } else {
-        if let Some(first_non_ws) = inner_code.lines().nth(leading_newlines) {
-            first_non_ws.chars().take_while(|c| c.is_whitespace()).count() + 1
-        } else {
-            1
-        }
-    };
-
     // 1. Lexing phase
     let tokens = match Lexer::tokenize_with_file_id(trimmed, 0) {
         Ok(toks) => toks,
-        Err(lex_err) => {
-            let mut diag = builder.from_lex_error(&lex_err);
-            adjust_diagnostic_span(&mut diag, code_line, code_col, source_file);
-            diagnostics.push(diag);
+        Err(mut lex_err) => {
+            lex_err.span = shift_span(lex_err.span, code_offset);
+            diagnostics.push(builder.from_lex_error(&lex_err));
             return;
         }
     };
 
     // 2. Parsing phase
     let mut parser = Parser::new(tokens, 0).with_file_path(file_name);
-    let parsed_program = match parser.parse_program() {
-        Ok(prog) => Some(prog),
-        Err(parse_err) => {
-            let mut diag = builder.from_parse_error(&parse_err);
-            adjust_diagnostic_span(&mut diag, code_line, code_col, source_file);
-            diagnostics.push(diag);
-            None
-        }
-    };
+    if let Err(parse_err) = parser.parse_program() {
+        diagnostics.push(builder.from_parse_error(&shift_parse_error(parse_err, code_offset)));
+        return;
+    }
 
     // 3. Typecheck & boundary verification phase
-    if parsed_program.is_some() {
-        let issues = run_typecheck(trimmed, file_name);
-        for issue in issues {
-            if diagnostics.len() >= max_errors {
-                break;
-            }
-            let mut diag = builder.from_issue(&issue);
-            adjust_diagnostic_span(&mut diag, code_line, code_col, source_file);
-            diagnostics.push(diag);
+    for mut issue in run_typecheck(trimmed, file_name) {
+        if diagnostics.len() >= max_errors {
+            break;
         }
+        issue.span.start += code_offset;
+        issue.span.end += code_offset;
+        diagnostics.push(builder.from_issue(&issue));
     }
 }
 
+/// Check the expression of an echo tag that starts at byte `code_offset` of the template.
 fn check_inner_rhp_expr(
     expr: &str,
-    source_file: &SourceFile,
-    start_line: usize,
-    start_col: usize,
+    code_offset: usize,
     file_name: &str,
     builder: &DiagnosticBuilder,
     diagnostics: &mut Vec<Diagnostic>,
@@ -337,77 +307,28 @@ fn check_inner_rhp_expr(
     if let Ok(tokens) = Lexer::tokenize_with_file_id(&stmt_code, 0) {
         let mut parser = Parser::new(tokens, 0).with_file_path(file_name);
         if let Err(parse_err) = parser.parse_stmt() {
-            let mut diag = builder.from_parse_error(&parse_err);
-            adjust_diagnostic_span(&mut diag, start_line, start_col + 2, source_file);
-            diagnostics.push(diag);
+            diagnostics.push(builder.from_parse_error(&shift_parse_error(parse_err, code_offset)));
         }
     }
 }
 
-fn adjust_diagnostic_span(
-    diag: &mut Diagnostic,
-    start_line: usize,
-    start_col: usize,
-    source_file: &SourceFile,
-) {
-    let err_line = if diag.span.start.line == 1 {
-        diag.span.start.col = diag.span.start.col.saturating_add(start_col.saturating_sub(1));
-        start_line
-    } else {
-        start_line + diag.span.start.line - 1
-    };
-    diag.span.start.line = err_line;
-
-    if diag.span.end.line == 1 {
-        diag.span.end.col = diag.span.end.col.saturating_add(start_col.saturating_sub(1));
-        diag.span.end.line = start_line;
-    } else {
-        diag.span.end.line = start_line + diag.span.end.line - 1;
+/// Move the byte range of a span inside embedded code to its place in the template.
+///
+/// `DiagnosticBuilder` derives lines and columns from the byte range alone.
+fn shift_span(span: Span, offset: usize) -> Span {
+    Span {
+        start: span.start + offset,
+        end: span.end + offset,
+        ..span
     }
+}
 
-    if let Some(line_byte) = source_file.line_start_offset(diag.span.start.line) {
-        diag.span.start.byte = line_byte + diag.span.start.col.saturating_sub(1);
+fn shift_parse_error(mut err: ParseError, offset: usize) -> ParseError {
+    err.span = shift_span(err.span, offset);
+    if let Some((span, _)) = &mut err.secondary_label {
+        *span = shift_span(*span, offset);
     }
-    if let Some(line_byte) = source_file.line_start_offset(diag.span.end.line) {
-        diag.span.end.byte = line_byte + diag.span.end.col.saturating_sub(1);
-    }
-
-    for label in &mut diag.labels {
-        if label.span.line == 1 {
-            label.span.col = label.span.col.saturating_add(start_col.saturating_sub(1));
-            label.span.line = start_line;
-        } else {
-            label.span.line = start_line + label.span.line - 1;
-        }
-        if let Some(line_byte) = source_file.line_start_offset(label.span.line) {
-            label.span.byte = Some(line_byte + label.span.col.saturating_sub(1));
-        }
-    }
-
-    let total_lines = source_file.line_count();
-    let context_start = err_line.saturating_sub(1).max(1);
-    let context_end = (err_line + 1).min(total_lines);
-
-    let mut lines = Vec::new();
-    for line_num in context_start..=context_end {
-        if let Some(text) = source_file.get_line(line_num) {
-            let marker = if line_num == err_line {
-                Some(super::SnippetMarker {
-                    col: diag.span.start.col,
-                    len: diag.span.end.col.saturating_sub(diag.span.start.col).max(1),
-                })
-            } else {
-                None
-            };
-            lines.push(super::SnippetLine {
-                line: line_num,
-                text: text.to_string(),
-                marker,
-            });
-        }
-    }
-    diag.snippet = lines;
-    diag.rendered = Some(super::render::render_human(diag));
+    err
 }
 
 /// Apply all `MachineApplicable` suggestion edits from `diagnostics` to disk.
