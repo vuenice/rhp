@@ -12,6 +12,7 @@ pub mod ir;
 pub mod jit;
 pub use rhp_lexer as lexer;
 pub mod lint;
+pub mod lsp;
 pub mod parser;
 pub mod metadata;
 pub mod pkg;
