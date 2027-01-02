@@ -25,6 +25,7 @@ fn print_help() {
             "    lint [PATH] [OPTIONS]            Lint, auto-format, auto-type variables, enforce casing (supports --stream / --format=ndjson)\n",
             "    check [PATH] [OPTIONS]           Check syntax and type boundary contracts (supports --format=json / --json, --fix)\n",
             "    inspect [PATH] [OPTIONS]         Dump compact JSON symbol, contract, and effect graph (--json, --pretty)\n",
+            "    lsp                              Start the language server for editors (Language Server Protocol over stdio)\n",
             "    test [PATH] [OPTIONS]            Run colocated `test \"name\" {{ ... }}` blocks (supports --json)\n",
             "    explain <CODE> [OPTIONS]         Explain a compiler diagnostic code (e.g. 'rhp explain RHP0102')\n",
             "    spec [OPTIONS]                   Display language spec (--agent for compact AI spec, --write-agents for AGENTS.md)\n\n",
@@ -144,6 +145,9 @@ fn main() {
         }
         "inspect" => {
             handle_run_inspect(&args[2..]);
+        }
+        "lsp" => {
+            handle_lsp(&args[2..]);
         }
         "test" => {
             handle_run_test(&args[2..]);
@@ -596,6 +600,21 @@ fn handle_run_inspect(sub_args: &[String]) {
             process::exit(1);
         }
     }
+}
+
+/// Handle `rhp lsp`. Editors may append arguments such as `--stdio`, which is the only transport.
+fn handle_lsp(sub_args: &[String]) {
+    if sub_args.iter().any(|arg| arg == "--help" || arg == "-h") {
+        println!(
+            concat!(
+                "rhp lsp\n\n",
+                "Starts a Language Server Protocol server on stdin and stdout, for editors.\n",
+                "Supports diagnostics, formatting, and document symbols.\n"
+            )
+        );
+        process::exit(0);
+    }
+    process::exit(rhp::lsp::run_stdio());
 }
 
 /// Handle `rhp test [PATH] [--json]`

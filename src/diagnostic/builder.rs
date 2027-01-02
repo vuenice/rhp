@@ -36,6 +36,32 @@ impl<'a> DiagnosticBuilder<'a> {
         }
     }
 
+    /// Byte offset of a 1-based position reported by the Rade scanner, which counts characters, not
+    /// UTF-16 code units, and breaks lines on `\n` only.
+    pub(crate) fn template_offset(&self, line: usize, col: usize) -> usize {
+        let source = self.file.source.as_str();
+        let line_start = match line.checked_sub(2) {
+            Some(nth) => source
+                .match_indices('\n')
+                .nth(nth)
+                .map_or(source.len(), |(i, _)| i + 1),
+            None => 0,
+        };
+        source[line_start..]
+            .char_indices()
+            .nth(col.saturating_sub(1))
+            .map_or(source.len(), |(i, _)| line_start + i)
+    }
+
+    /// One-character span at a position reported by the Rade scanner.
+    fn template_span(&self, line: usize, col: usize) -> DiagnosticSpan {
+        DiagnosticSpan {
+            file: self.file.name.clone(),
+            start: self.position_at(self.template_offset(line, col)),
+            end: self.position_at(self.template_offset(line, col + 1)),
+        }
+    }
+
     /// Extract contextual snippet lines (~2 lines) surrounding the error.
     pub fn extract_snippet(&self, span: &Span) -> Vec<SnippetLine> {
         let (err_line, _) = self.file.line_col(span.start);
@@ -550,14 +576,10 @@ impl<'a> DiagnosticBuilder<'a> {
             ),
         };
 
-        let span = DiagnosticSpan {
-            file: self.file.name.clone(),
-            start: Position::new(line, col, 0),
-            end: Position::new(line, col + 1, 0),
-        };
+        let span = self.template_span(line, col);
 
         let labels = vec![DiagnosticLabel {
-            span: LabelSpan::new(line, col),
+            span: LabelSpan::with_byte(span.start.line, span.start.col, span.start.byte),
             text: message.clone(),
             primary: true,
         }];
@@ -632,14 +654,10 @@ impl<'a> DiagnosticBuilder<'a> {
             ),
         };
 
-        let span = DiagnosticSpan {
-            file: self.file.name.clone(),
-            start: Position::new(line, col, 0),
-            end: Position::new(line, col + 1, 0),
-        };
+        let span = self.template_span(line, col);
 
         let labels = vec![DiagnosticLabel {
-            span: LabelSpan::new(line, col),
+            span: LabelSpan::with_byte(span.start.line, span.start.col, span.start.byte),
             text: message.clone(),
             primary: true,
         }];

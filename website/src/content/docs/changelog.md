@@ -8,6 +8,7 @@ order: 2
 ## Unreleased
 
 - Continuous optimizations and performance benchmarks.
+- Added `rhp lsp`, a language server with diagnostics, formatting, and document symbols.
 
 ## v0.2.4-alpha.1 (December 2026)
 

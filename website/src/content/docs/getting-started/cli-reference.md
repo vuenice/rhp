@@ -143,6 +143,16 @@ rhp lint src/ --no-case-change
 
 ---
 
+### `rhp lsp`
+
+Starts the language server that editors use for diagnostics, formatting, and document symbols. It speaks the Language Server Protocol over stdin and stdout and is normally started by the editor, not by hand. See [Editor Setup & LSP](/docs/tooling/editor-setup).
+
+```bash
+rhp lsp
+```
+
+---
+
 ### `rhp migrate [PATH] [OPTIONS]`
 
 Migrates legacy PHP codebases to modern RHP conventions:
