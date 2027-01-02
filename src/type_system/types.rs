@@ -922,6 +922,23 @@ impl RhpType {
             _ => false,
         }
     }
+
+    /// Returns true if two types can be compared with relational operators (`<`, `<=`, `>`, `>=`, `<=>`).
+    /// Mixed-type relational comparisons are rejected at compile time.
+    pub fn is_relationally_comparable_to(&self, other: &RhpType) -> bool {
+        if matches!(self, RhpType::Dynamic) || matches!(other, RhpType::Dynamic) {
+            return true;
+        }
+        matches!(
+            (self, other),
+            (RhpType::Int, RhpType::Int)
+                | (RhpType::Float, RhpType::Float)
+                | (RhpType::String, RhpType::String)
+                | (RhpType::Bytes, RhpType::Bytes)
+                | (RhpType::Rune, RhpType::Rune)
+                | (RhpType::Bool, RhpType::Bool)
+        )
+    }
 }
 
 impl fmt::Display for RhpType {

@@ -104,7 +104,7 @@ rhp --version
 
 Output:
 ```text
-rhp 0.2.4-alpha.1
+rhp 0.2.5-alpha.1
 ```
 
 Display CLI usage options:

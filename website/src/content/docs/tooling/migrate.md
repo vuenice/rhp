@@ -728,3 +728,67 @@ When run with `--format=json`, `rhp migrate` outputs structured migration teleme
 | `fn($opt = 1, $req)` | `fn($req, $opt = 1)` | Required before optional |
 | `fn(b: 2, a: 1)` | `fn('b' => 2, 'a' => 1)` | Arrow named arguments, source order kept |
 | `fn(c: 3, a: 1)` (omitting `$b`) | `fn('c' => 3, 'a' => 1)` | Omitted names keep their defaults |
+
+---
+
+## PHP Logic That Can Break When Migrating to RHP
+
+Beyond syntactic rewrites, RHP enforces stricter typing, ownership, and runtime semantics than PHP. The following PHP patterns can either fail compilation/typechecking or silently behave differently at runtime if not reviewed during migration.
+
+### 1. Equality, Truthiness & Relational Comparisons
+
+> **Loose vs. Strict Equality (`==`, `!=`, `switch`)**: In RHP, `==` and `!=` perform **strict equality** without type coercion. `rhp migrate` rewrites `===`/`!==` to `==`/`!=`, preserving strict checks, **but leaves PHP's loose `==`/`!=` untouched**.
+
+- **Loose `==` / `!=` flips results**: `"123" == 123`, `0 == false`, `"" == null`, `1 == true`, and `["a"] == [0 => "a"]` all evaluate to `true` in PHP and **`false`** in RHP.
+- **`switch` uses strict equality**: `switch` compares cases using strict `==` rather than PHP's loose comparison. `switch ($_GET['id']) { case 1: ... }` will **miss `case 1:`** when the input is `"1"`.
+- **String `"0"` truthiness**: In RHP, string truthiness checks `!s.isEmpty()`. In PHP, `if ("0")` and `(bool)"0"` are **`false`**; in RHP they are **`true`**.
+- **`empty("false")`**: RHP treats `"false"` as empty (`true`), whereas PHP's `empty("false")` is **`false`**.
+- **Mixed-type `<`, `<=`, `>`, `>=`, `<=>` give a compile error**: RHP rejects mixed-type relational comparisons (such as `int < float`, `int <= string`, `bool >= int`, `?int < int`, or `mixed <=> int`) at compile time. Additionally, numeric strings like `"10" > "2"` compare lexicographically (`false`) in RHP instead of numerically (`true`) as in PHP.
+- **`NAN == NAN`**: RHP's strict equality returns `true` for `(NAN, NAN)`, whereas PHP's `NAN === NAN` is `false`.
+
+### 2. String Concatenation (`.`) Rewritten to `+`
+
+`rhp migrate` rewrites `.` and `.=` to `+` and `+=`, while RHP's `+` operator only concatenates when **both** operands are `string`:
+
+- **`"id=" . $id` (mixed string + non-string)**: Rewritten to `"id=" + $id`. If `$id` is `int`, `float`, `bool`, or `null`, RHP throws a runtime/type error (unlike PHP, which coerces to string).
+- **`10 . 20` (int `.` int)**: Rewritten to `10 + 20`, silently evaluating to **`30`** instead of **`"1020"`**.
+- **`"10" + "20"` (PHP numeric string addition)**: In PHP this is `30`; in RHP `string + string` silently concatenates to **`"1020"`**.
+- **`$arr1 + $arr2` (PHP array union)**: Throws an invalid binary operands error in RHP.
+
+### 3. Numeric Arithmetic, Casts, `++`/`--` & Bitwise Ops
+
+- **No int-to-float promotion on overflow**: Integer arithmetic is checked 64-bit (`i64`) and throws an `IntegerOverflow` error on overflow instead of promoting to `float` like PHP.
+- **Dirty numeric string casts**: `int("123abc")` parses the full trimmed string and returns **`0`** on failure in RHP, instead of PHP's **`123`**.
+- **`(array)$obj` cast**: Casting a non-array value to `array` wraps it in a 1-element list `[$obj]` instead of converting object properties into an associative array.
+- **String `++` and `null--`**: Incrementing non-numeric strings (`"a"++`) errors instead of producing `"b"`, and `null--` returns `0` instead of staying `null`.
+- **Bitwise ops on strings**: Bitwise operators (`&`, `|`, `^`) coerce operands to `i64` (defaulting to `0`), turning `"a" & "b"` into `0` instead of bytewise string operations.
+
+### 4. Arrays (`List` / `Dict` / `HashMap`) & String Indexing
+
+- **`List[-1]` / `List["0"]`**: Throws a runtime `TypeError` (`List index must be a non-negative integer`). PHP coerces `"0"` to `0`.
+- **`Dict[0]`**: Throws a runtime `TypeError` (`Dict key must be a string, got int`).
+- **No key coercion in `HashMap`**: `map["1"]` and `map[1]` are distinct keys in RHP, whereas PHP arrays normalize `"1"` to `1`.
+- **String indexing `$s[$i]`**: RHP indexes by **UTF-8 character** for non-ASCII strings (PHP indexes by byte), returns **`null`** for negative indices (`$s[-1]`) instead of the last byte, and returns **`null`** out-of-bounds instead of `""`.
+- **`Bytes` indexing `$b[0]`**: Returns an `int` (`0..255`), not a 1-byte string.
+
+### 5. References, Closures & Memory Ownership
+
+- **References forbidden**: Pass-by-reference (`&$param`) and closure capture-by-reference (`use (&$var)`) are compile-time errors (`PassByReferenceForbidden`, `ClosureReferenceCaptureForbidden`). Any PHP logic relying on mutating caller variables via `&$out` (e.g., `preg_match` out-params, recursive accumulators, `foreach ($arr as &$v)`) must be refactored to return values.
+- **Closure auto-capture after `use (...)` stripping**: `rhp migrate` converts `function (...) use (...)` to `fn (...)` and strips `use (...)`. In RHP, closures with empty `use` lists **auto-capture** any variable referenced in the body that exists in the outer scope. If a PHP closure without `use ($x)` happened to use a local `$x` that also existed in the outer function, RHP captures the outer `$x` instead of starting with `null`/undefined.
+- **Cyclic references forbidden**: Assigning a closure that captures `$this` to a property (`CyclicClosureCaptureForbidden`) or creating parent-child backlinks like `$child->parent = $this` (`CyclicReferenceRisk`) fails typechecking unless rewritten with `Weak::to($this)` or `static fn`.
+
+### 6. Type System & Dynamic PHP Constructs
+
+- **Variable type changes**: Reassigning a variable to a different type (`$x = "a"; $x = 1;`) triggers `VariableTypeMismatch`.
+- **Dynamic calls & string callbacks**: `$fn()` (`DynamicCallForbidden`), `usort($a, 'my_cmp')` / `array_map('trim', $a)` (`StringCallbackForbidden`), variable variables (`$$var`), `eval()`, and `goto` are rejected.
+- **`stdClass` / `json_decode($s, false)`**: Migrated to `dict`; subsequent `$obj->prop` accesses fail with `DictPropertyAccessForbidden` (must use `$obj['prop']`).
+- **`isset()` / `unset()`**: `isset($bareVar)` (`BareVariableIssetForbidden`) and `unset($obj)` (`CannotUnsetObject`) are compile errors.
+- **Null safety**: `NullableMemberAccess`, `NullCoercionForbidden`, `UninitializedProperty`, and `MixedRequiresNarrowing` reject implicit PHP null handling.
+
+### 7. Migrator Heuristic Rewrites & Runtime Model
+
+- **`$GLOBALS` rewriting**: `$GLOBALS['foo']` becomes `$foo` inside functions (which can collide with or miss local scope), and `$GLOBALS[$k]` becomes `$$k` (unsupported).
+- **Parameter reordering (PHP < 8)**: Moving required parameters before optional ones and swapping positional call sites can affect interface/subclass signature compatibility, dynamic calls, or argument evaluation order with side effects.
+- **`@` suppression removal**: Stripping `@` exposes runtime errors that PHP code previously ignored.
+- **Value-returning `include`/`require`**: Converting legacy `include`/`require` to `use`/`namespace` cannot preserve `$cfg = require 'config.php';` or conditional includes.
+

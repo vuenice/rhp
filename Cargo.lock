@@ -1258,7 +1258,7 @@ dependencies = [
 
 [[package]]
 name = "rhp"
-version = "0.2.4-alpha.1"
+version = "0.2.5-alpha.1"
 dependencies = [
  "base64",
  "chardetng",
@@ -1300,7 +1300,7 @@ dependencies = [
 
 [[package]]
 name = "rhp-ast"
-version = "0.2.4-alpha.1"
+version = "0.2.5-alpha.1"
 dependencies = [
  "rhp-lexer",
  "serde",
@@ -1309,7 +1309,7 @@ dependencies = [
 
 [[package]]
 name = "rhp-collections"
-version = "0.2.4-alpha.1"
+version = "0.2.5-alpha.1"
 dependencies = [
  "indexmap",
  "rustc-hash",
@@ -1317,7 +1317,7 @@ dependencies = [
 
 [[package]]
 name = "rhp-diagnostic"
-version = "0.2.4-alpha.1"
+version = "0.2.5-alpha.1"
 dependencies = [
  "serde",
  "serde_json",
@@ -1325,7 +1325,7 @@ dependencies = [
 
 [[package]]
 name = "rhp-lexer"
-version = "0.2.4-alpha.1"
+version = "0.2.5-alpha.1"
 dependencies = [
  "logos",
  "rhp-collections",

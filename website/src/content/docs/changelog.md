@@ -9,6 +9,21 @@ order: 2
 
 - Continuous optimizations and performance benchmarks.
 
+## v0.2.5-alpha.1 (January 2027)
+
+The v0.2.5-alpha.1 release introduces ergonomic syntax modernizations, immutable `#const` contracts, `#let` scoping, and updated documentation:
+
+### Highlights:
+- **Language & Syntax Modernization:**
+  - Switched member access to dot syntax (`.`) and return type annotations to `->` arrows.
+  - Replaced `function` declarations with `fun`, unified closures under `fn`, and added `#let` scope support with `rhp migrate` updates.
+  - Added the `#const` contract directive for immutable variable bindings.
+- **Type System & Stability:**
+  - Resolved unparameterized `array` type hints to `Array<Dynamic>` and fixed workspace type-system and heredoc/byte integration tests.
+- **Website & Documentation:**
+  - Added the Language Comparison page under Getting Started (covering PHP, Rade, OOP, Swoole, `#throws`, and Zero AI tooling).
+  - Updated homepage performance benchmarks with latest 8-worker results.
+
 ## v0.2.4-alpha.1 (December 2026)
 
 The v0.2.4-alpha.1 release delivers workspace crate modularization, runtime/VM/JIT optimizations, and container packaging:

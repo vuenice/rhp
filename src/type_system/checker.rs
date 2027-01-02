@@ -6346,14 +6346,50 @@ impl TypeChecker {
                 Ok(RhpType::Bool)
             }
 
-            // Relational comparisons
+            // Relational comparisons & Spaceship `<=>`
             BinaryOp::Lt
             | BinaryOp::Gt
             | BinaryOp::LtEq
-            | BinaryOp::GtEq => Ok(RhpType::Bool),
-
-            // Spaceship `<=>`
-            BinaryOp::Spaceship => Ok(RhpType::Int),
+            | BinaryOp::GtEq
+            | BinaryOp::Spaceship => {
+                if !left_ty.is_relationally_comparable_to(right_ty) {
+                    if matches!(left_ty, RhpType::Mixed) || matches!(right_ty, RhpType::Mixed) {
+                        return Err(TypeError::new(
+                            TypeErrorKind::MixedRequiresNarrowing {
+                                op: op.to_string(),
+                            },
+                            span,
+                        ));
+                    }
+                    if left_ty.is_explicitly_nullable() || right_ty.is_explicitly_nullable() {
+                        let nullable_ty = if left_ty.is_explicitly_nullable() {
+                            left_ty
+                        } else {
+                            right_ty
+                        };
+                        return Err(TypeError::new(
+                            TypeErrorKind::NullCoercionForbidden {
+                                type_name: nullable_ty.to_string(),
+                                context: format!("relational comparison '{}'", op),
+                            },
+                            span,
+                        ));
+                    }
+                    return Err(TypeError::new(
+                        TypeErrorKind::InvalidBinaryOperation {
+                            op: op.to_string(),
+                            left_type: left_ty.to_string(),
+                            right_type: right_ty.to_string(),
+                        },
+                        span,
+                    ));
+                }
+                if matches!(op, BinaryOp::Spaceship) {
+                    Ok(RhpType::Int)
+                } else {
+                    Ok(RhpType::Bool)
+                }
+            }
 
             // Logical operations
             BinaryOp::LogicalAnd
@@ -8114,6 +8150,68 @@ mod nested_decl_tests {
         }
         "#;
         check_src(src).expect("conditional class/enum/fun declarations should not panic");
+    }
+}
+
+#[cfg(test)]
+mod relational_comparison_tests {
+    use super::*;
+    use crate::parser::parse;
+
+    fn check_src(src: &str) -> Result<TypeCheckResult, TypeError> {
+        let program = parse(src).expect("parse should succeed");
+        TypeChecker::new().check_program(&program)
+    }
+
+    #[test]
+    fn rejects_mixed_type_relational_and_spaceship_comparisons() {
+        for expr in [
+            "1 < 1.5;",
+            "10 <= \"2\";",
+            "\"10\" > 2;",
+            "true >= 1;",
+            "1 <=> 1.5;",
+            "10 <=> \"10\";",
+        ] {
+            let err = check_src(expr).expect_err(&format!("expected compile error for `{}`", expr));
+            assert!(
+                matches!(err.kind, TypeErrorKind::InvalidBinaryOperation { .. }),
+                "expected InvalidBinaryOperation for `{}`, got {:?}",
+                expr,
+                err
+            );
+        }
+    }
+
+    #[test]
+    fn rejects_nullable_and_mixed_relational_comparisons() {
+        let nullable_src = "fun f($x: ?int) -> bool { return $x < 5; }";
+        let err = check_src(nullable_src).expect_err("expected compile error for nullable < int");
+        assert!(
+            matches!(err.kind, TypeErrorKind::NullCoercionForbidden { .. }),
+            "expected NullCoercionForbidden, got {:?}",
+            err
+        );
+
+        let mixed_src = "fun f($x: mixed) -> int { return $x <=> 5; }";
+        let err = check_src(mixed_src).expect_err("expected compile error for mixed <=> int");
+        assert!(
+            matches!(err.kind, TypeErrorKind::MixedRequiresNarrowing { .. }),
+            "expected MixedRequiresNarrowing, got {:?}",
+            err
+        );
+    }
+
+    #[test]
+    fn allows_same_type_relational_comparisons() {
+        let src = r#"
+        $a: bool = 1 < 2;
+        $b: bool = 1.5 <= 2.5;
+        $c: bool = "a" > "b";
+        $d: int = 10 <=> 20;
+        $e: int = "a" <=> "b";
+        "#;
+        check_src(src).expect("same-type relational comparisons should succeed");
     }
 }
 
