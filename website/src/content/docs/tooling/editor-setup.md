@@ -77,6 +77,16 @@ vim.api.nvim_create_autocmd("BufWritePre", {
 
 ---
 
+## Porta
+
+[Porta](https://github.com/janalis/porta) is a terminal IDE for PHP projects. Since v0.2.8 it knows `.rhp` files: it can run them, and highlights them when its bundled `tempest` plugin is on.
+
+Its bundled `rhp` plugin lints and fixes the current file with `rhp lint`. To use it, turn on **rhp** under **Settings → Plugins**. For diagnostics as you type, **Reformat File**, and document symbols, also turn on **Language server** on the same page: Porta then starts `rhp lsp`.
+
+See the [plugin's guide](https://janalis.github.io/porta/plugins/rhp/).
+
+---
+
 ## Other Editors
 
 Any editor with a generic LSP client can use the server:

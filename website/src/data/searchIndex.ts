@@ -208,9 +208,9 @@ const rawSearchIndex: SearchItem[] = [
   {
     title: "Editor Setup & LSP",
     section: "Tooling",
-    description: "The rhp lsp language server, Neovim setup, and planned editor integrations.",
+    description: "The rhp lsp language server, Neovim and Porta setup, and planned editor integrations.",
     url: "/docs/tooling/editor-setup",
-    keywords: ["editor", "vscode", "neovim", "lsp", "language server", "tree-sitter", "syntax highlighting"]
+    keywords: ["editor", "vscode", "neovim", "porta", "lsp", "language server", "tree-sitter", "syntax highlighting"]
   },
   {
     title: "Playground App",
